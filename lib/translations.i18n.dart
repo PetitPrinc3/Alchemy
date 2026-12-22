@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:i18n_extension/i18n_extension.dart';
 
-import '../languages/crowdin.dart';
+import 'languages/crowdin.dart';
+import 'languages/additions.dart';
 import 'languages/en_us.dart';
 
 List<Language> languages = [
@@ -41,9 +42,19 @@ List<Language> languages = [
 List<Locale> get supportedLocales => languages.map((l) => l.getLocale).toList();
 
 extension Localization on String {
-  static final _t = Translations.byLocale('en-US') + language_en_us + crowdin;
+  static final _t = Translations.byLocale('en-US') +
+      language_en_us +
+      crowdin +
+      additions;
 
   String get i18n => localize(this, _t);
+
+  /// This text where it is translated. Elsewhere [known], a close one that every
+  /// language has: better than English in the middle of a page.
+  String i18nOr(String known) {
+    final String text = i18n;
+    return text != this || I18n.locale.languageCode == 'en' ? text : known.i18n;
+  }
 }
 
 class Language {

@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The flask of the app, exactly where and as lib/ui/logo.dart draws it on its first frame:
+     the launch screen turns into the one of the app without a cut. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="2302.2"
+    android:viewportHeight="2302.2">
+    <group
+        android:translateX="766.1"
+        android:translateY="756.6">
+        <path
+            android:pathData="M211,0H559V46C516,52 490,84 490,134V424L752,838C806,924 790,1000 706,1000H64C-20,1000 -36,924 18,838L280,424V134C280,84 254,52 211,46Z"
+            android:strokeColor="#000000"
+            android:strokeLineJoin="round"
+            android:strokeWidth="68" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M211,0H559V46C516,52 490,84 490,134V424L752,838C806,924 790,1000 706,1000H64C-20,1000 -36,924 18,838L280,424V134C280,84 254,52 211,46Z" />
+        <group>
+            <clip-path android:pathData="M211,0H559V46C516,52 490,84 490,134V424L752,838C806,924 790,1000 706,1000H64C-20,1000 -36,924 18,838L280,424V134C280,84 254,52 211,46Z" />
+            <path
+                android:fillColor="#33A4E0"
+                android:pathData="M-60,1100L-60,654.8L-46,648.8L-32,643.3L-18,638.5L-4,634.7L10,632.0L24,630.4L38,630.0L52,630.9L66,633.0L80,636.2L94,640.5L108,645.5L122,651.3L136,657.5L150,664.0L164,670.5L178,676.7L192,682.5L206,687.5L220,691.8L234,695.0L248,697.1L262,698.0L276,697.6L290,696.0L304,693.3L318,689.5L332,684.7L346,679.2L360,673.2L374,666.8L388,660.3L402,653.9L416,647.9L430,642.5L444,637.9L458,634.3L472,631.7L486,630.3L500,630.1L514,631.1L528,633.4L542,636.8L556,641.1L570,646.3L584,652.2L598,658.5L612,664.9L626,671.4L640,677.5L654,683.2L668,688.2L682,692.3L696,695.4L710,697.3L724,698.0L738,697.5L752,695.7L766,692.8L780,688.8L794,684.0L808,678.4L822,672.3L830,1100Z" />
+            <!-- A rim of glass around the liquid: half of it is outside of the clip -->
+            <path
+                android:pathData="M211,0H559V46C516,52 490,84 490,134V424L752,838C806,924 790,1000 706,1000H64C-20,1000 -36,924 18,838L280,424V134C280,84 254,52 211,46Z"
+                android:strokeColor="#FFFFFF"
+                android:strokeLineJoin="round"
+                android:strokeWidth="52" />
+        </group>
+        <path
+            android:fillColor="#33A4E0"
+            android:pathData="M245.4,587a40.6,40.6 0 1,0 81.2,0a40.6,40.6 0 1,0 -81.2,0ZM408.0,522a31,31 0 1,0 62.0,0a31,31 0 1,0 -62.0,0ZM336.0,413a24,24 0 1,0 48.0,0a24,24 0 1,0 -48.0,0ZM447.4,-100a40.6,40.6 0 1,0 81.2,0a40.6,40.6 0 1,0 -81.2,0ZM279.0,-95a24,24 0 1,0 48.0,0a24,24 0 1,0 -48.0,0ZM342.5,-211a33.5,33.5 0 1,0 67.0,0a33.5,33.5 0 1,0 -67.0,0Z" />
+    </group>
+</vector>

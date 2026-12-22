@@ -1,0 +1,111 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_background"
+    android:clipToOutline="true"
+    android:orientation="vertical"
+    android:padding="6dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/loved"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackground"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:background="@drawable/shortcut_gold"
+                android:importantForAccessibility="no"
+                android:padding="10dp"
+                android:src="@drawable/ic_heart_on_gold" />
+
+            <TextView
+                style="@style/ShortcutLabel"
+                android:text="@string/shortcut_loved" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/flow"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackground"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:background="@drawable/shortcut_liquid"
+                android:importantForAccessibility="no"
+                android:padding="10dp"
+                android:src="@drawable/ic_wave_on_liquid" />
+
+            <TextView
+                style="@style/ShortcutLabel"
+                android:text="@string/shortcut_flow" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/offline"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackground"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:background="@drawable/shortcut_surface"
+                android:importantForAccessibility="no"
+                android:padding="10dp"
+                android:src="@drawable/ic_download" />
+
+            <TextView
+                style="@style/ShortcutLabel"
+                android:text="@string/shortcut_offline" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/search"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:background="?android:attr/selectableItemBackground"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <ImageView
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:background="@drawable/shortcut_surface"
+                android:importantForAccessibility="no"
+                android:padding="10dp"
+                android:src="@drawable/ic_search" />
+
+            <TextView
+                style="@style/ShortcutLabel"
+                android:text="@string/shortcut_search" />
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

@@ -1,0 +1,7 @@
+<resources>
+    <color name="alchemy_night">#FF0C1030</color>
+    <color name="alchemy_surface">#FF1B2150</color>
+    <color name="alchemy_liquid">#FF3BB2F6</color>
+    <color name="alchemy_gold">#FFFFC44D</color>
+    <color name="alchemy_on_gold">#FF2E1C00</color>
+</resources>

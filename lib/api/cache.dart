@@ -1,6 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
-import 'dart:io';
 
 import 'package:json_annotation/json_annotation.dart';
 import 'package:logging/logging.dart';
@@ -8,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../api/definitions.dart';
+import '../utils/json_file.dart';
 
 part 'cache.g.dart';
 
@@ -57,6 +56,10 @@ class Cache {
   @JsonKey(defaultValue: [])
   List<Track> history = [];
 
+  /// Best scores of the blind tests played on this device, by playlist
+  @JsonKey(defaultValue: {})
+  Map<String, int> blindTestScores = {};
+
   //All sorting cached
   @JsonKey(defaultValue: [])
   List<Sorting> sorts = [];
@@ -94,10 +97,29 @@ class Cache {
   Cache({this.libraryTracks});
 
   //Wrapper to test if track is favorite against cache
-  bool checkTrackFavorite(Track t) {
-    if ((t.favorite ?? false)) return true;
-    if (libraryTracks == null || libraryTracks!.isEmpty) return false;
-    return libraryTracks!.contains(t.id);
+  bool checkTrackFavorite(Track t) =>
+      (t.favorite ?? false) || _libraryIds.contains(t.id);
+
+  void setTrackFavorite(String id, bool isFavorite) {
+    final List<String> ids = libraryTracks ??= [];
+    ids.remove(id);
+    if (isFavorite) ids.add(id);
+  }
+
+  Set<String> _ids = const {};
+  List<String>? _idsSource;
+  int _idsLength = -1;
+
+  /// Asked for each row of every list: not something to search in a list of
+  /// thousands.
+  Set<String> get _libraryIds {
+    final List<String>? source = libraryTracks;
+    if (!identical(source, _idsSource) || source?.length != _idsLength) {
+      _idsSource = source;
+      _idsLength = source?.length ?? -1;
+      _ids = {...?source};
+    }
+    return _ids;
   }
 
   //Add to history
@@ -124,6 +146,9 @@ class Cache {
           .add(SearchHistoryItem(item, SearchHistoryItemType.PLAYLIST));
     }
 
+    if (searchHistory!.length > 50) {
+      searchHistory!.removeRange(0, searchHistory!.length - 50);
+    }
     await save();
   }
 
@@ -133,36 +158,31 @@ class Cache {
         (await getApplicationDocumentsDirectory()).path, 'metacache.json');
   }
 
-  static Future wipe() async {
-    String cacheFilePath = await Cache.getPath();
-    if (await File(cacheFilePath).exists()) {
-      await File(cacheFilePath).delete();
-      Logger.root.info('Wiped cache !');
-    } else {
-      Logger.root.severe('Cache may be inaccessible.');
-    }
-  }
+  static Future wipe() async => _file?.delete();
 
   static Future<Cache> load() async {
-    File file = File(await Cache.getPath());
-    //Doesn't exist, create new
-    if (!(await file.exists())) {
-      Cache c = Cache();
-      await c.save();
-      return c;
+    _file = JsonFile(await Cache.getPath());
+    final Object? saved = await _file!.read();
+    if (saved is! Map<String, dynamic>) return Cache();
+    try {
+      return Cache.fromJson(saved);
+    } catch (e, st) {
+      // Only a cache: starting empty beats not starting at all
+      Logger.root.severe('Unreadable cache, starting fresh', e, st);
+      return Cache();
     }
-    Map<String, dynamic> cacheJson = {};
-    String fileContent = await file.readAsString();
-    if (fileContent.isNotEmpty) {
-      cacheJson = jsonDecode(fileContent);
-    }
-    return Cache.fromJson(cacheJson);
   }
 
-  Future save() async {
-    File file = File(await Cache.getPath());
-    file.writeAsString(jsonEncode(toJson()));
-  }
+  static JsonFile? _file;
+  static Future<void>? _pendingSave;
+
+  /// Calls made close together share one write.
+  Future<void> save() => _pendingSave ??=
+          Future<void>.delayed(const Duration(milliseconds: 400)).then((_) {
+        _pendingSave = null;
+        // `cache` rather than `this`: it is replaced when the user logs out
+        return _file?.write(cache.toJson());
+      });
 
   //JSON
   factory Cache.fromJson(Map<String, dynamic> json) => _$CacheFromJson(json);

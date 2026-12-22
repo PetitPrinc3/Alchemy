@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="downloads_channel">Téléchargements</string>
+    <string name="downloads_channel_description">Progression des téléchargements</string>
+    <string name="downloads_running">Téléchargement en cours</string>
+    <string name="downloads_count">%1$d sur %2$d</string>
+    <string name="downloads_paused">Téléchargements en pause</string>
+    <plurals name="downloads_left">
+        <item quantity="one">%d titre restant</item>
+        <item quantity="many">%d titres restants</item>
+        <item quantity="other">%d titres restants</item>
+    </plurals>
+    <plurals name="downloads_done">
+        <item quantity="one">%d titre disponible hors ligne</item>
+        <item quantity="many">%d titres disponibles hors ligne</item>
+        <item quantity="other">%d titres disponibles hors ligne</item>
+    </plurals>
+    <plurals name="downloads_failed">
+        <item quantity="one">%d téléchargement a échoué</item>
+        <item quantity="many">%d téléchargements ont échoué</item>
+        <item quantity="other">%d téléchargements ont échoué</item>
+    </plurals>
+    <string name="downloads_done_title">Téléchargements terminés</string>
+    <string name="downloads_pause">Pause</string>
+    <string name="downloads_resume">Reprendre</string>
+</resources>

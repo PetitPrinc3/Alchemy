@@ -1,0 +1,29 @@
+<resources>
+    <!-- Button of the player: 48 dp to touch, whatever the size of the icon -->
+    <style name="WidgetButton">
+        <item name="android:layout_width">48dp</item>
+        <item name="android:layout_height">48dp</item>
+        <item name="android:background">?android:attr/selectableItemBackgroundBorderless</item>
+        <item name="android:padding">12dp</item>
+        <item name="android:scaleType">fitCenter</item>
+    </style>
+    <style name="WidgetTitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:ellipsize">end</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:textColor">#FFFFFFFF</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+    <style name="WidgetArtist" parent="WidgetTitle">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textColor">#E6FFFFFF</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+    <style name="ShortcutLabel" parent="WidgetTitle">
+        <item name="android:layout_marginTop">4dp</item>
+        <item name="android:gravity">center</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+</resources>

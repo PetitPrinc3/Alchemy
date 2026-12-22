@@ -2,25 +2,25 @@ allprojects {
     repositories {
         google()
         mavenCentral()
-        maven { url 'https://jitpack.io' }
+        maven { url = 'https://jitpack.io' }
     }
 }
 
-rootProject.buildDir = '../build'
+def newBuildDir = rootProject.layout.buildDirectory.dir('../../build').get()
+rootProject.layout.buildDirectory.value(newBuildDir)
 subprojects {
-    project.buildDir = "${rootProject.buildDir}/${project.name}"
+    project.layout.buildDirectory.value(newBuildDir.dir(project.name))
 
     // This will make sure all the sub projects have an android namespace,
     // if not it will read it from AndroidManifest.xml
-    // Also sets the compileSdk to 35 and the target javaVersion to 17 
+    // Also sets the compileSdk to 36 and the target javaVersion to 17 
     // (needs to be changed manually to the latest in the future)
     afterEvaluate {
-        println("Processing submodule: ${project.name}")
         // check if android block is available
         if (it.hasProperty('android')) {
 
             if (it.android.namespace == null) {
-                def manifest = groovy.util.XmlSlurper.parse(file(it.android.sourceSets.main.manifest.srcFile))
+                def manifest = new groovy.xml.XmlSlurper().parse(file(it.android.sourceSets.main.manifest.srcFile))
                 def packageName = manifest.@package.text()
                 println("Setting ${packageName} as android namespace")
                 android.namespace = packageName
@@ -29,20 +29,18 @@ subprojects {
             def javaVersion = JavaVersion.VERSION_17
             
             android {
-                def androidApiVersion = 35 
+                // Must follow the compileSdk that plugins expect (Flutter's default).
+                // A lower value breaks sqflite & co: BAKLAVA, Locale.of(), threadId()...
+                // are API 36 symbols.
+                def androidApiVersion = 36
                 compileSdk androidApiVersion
-                defaultConfig {
-                    targetSdk androidApiVersion
-                }
                 compileOptions {
                     sourceCompatibility javaVersion
                     targetCompatibility javaVersion
                 }
-                tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
-                    kotlinOptions {
-                        jvmTarget = javaVersion.toString()
-                    }
-                }
+            }
+            tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
+                compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
             }
         }
     }
@@ -52,5 +50,5 @@ subprojects {
 }
 
 tasks.register("clean", Delete) {
-    delete rootProject.buildDir
+    delete rootProject.layout.buildDirectory
 }

@@ -1,0 +1,4 @@
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="@color/alchemy_night" />
+    <corners android:radius="@dimen/widget_radius" />
+</shape>

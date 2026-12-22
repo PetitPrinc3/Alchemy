@@ -41,6 +41,11 @@ Cache _$CacheFromJson(Map<String, dynamic> json) =>
               ?.map((e) => Track.fromJson(e as Map<String, dynamic>))
               .toList() ??
           []
+      ..blindTestScores =
+          (json['blindTestScores'] as Map<String, dynamic>?)?.map(
+            (k, e) => MapEntry(k, (e as num).toInt()),
+          ) ??
+          {}
       ..sorts =
           (json['sorts'] as List<dynamic>?)
               ?.map((e) => Sorting.fromJson(e as Map<String, dynamic>))
@@ -70,6 +75,7 @@ Map<String, dynamic> _$CacheToJson(Cache instance) => <String, dynamic>{
   'libraryTracks': instance.libraryTracks,
   'recognitionHistory': instance.recognitionHistory,
   'history': instance.history,
+  'blindTestScores': instance.blindTestScores,
   'sorts': instance.sorts,
   'searchHistory2': Cache._searchHistoryToJson(instance.searchHistory),
   'searchSections': instance.searchSections,

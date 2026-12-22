@@ -1,724 +1,275 @@
 import 'dart:async';
-import 'dart:io';
 
-import 'package:alchemy/fonts/alchemy_icons.dart';
-import 'package:alchemy/service/audio_service.dart';
-import 'package:alchemy/settings.dart';
-import 'package:filesize/filesize.dart';
 import 'package:flutter/material.dart';
-import 'package:get_it/get_it.dart';
-import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
-import 'package:alchemy/main.dart';
-import 'package:figma_squircle/figma_squircle.dart';
 
+import '../api/definitions.dart';
 import '../api/download.dart';
+import '../fonts/line_icons.dart';
 import '../translations.i18n.dart';
+import '../utils/connectivity.dart';
+import 'components.dart';
 import 'elements.dart';
-import 'cached_image.dart';
+import 'log_screen.dart';
+import 'theme.dart';
+import 'tiles.dart';
 
+/// Queue of the download service: what runs, waits, failed or is done.
 class DownloadsScreen extends StatefulWidget {
   const DownloadsScreen({super.key});
 
   @override
-  _DownloadsScreenState createState() => _DownloadsScreenState();
+  State<DownloadsScreen> createState() => _DownloadsScreenState();
 }
 
 class _DownloadsScreenState extends State<DownloadsScreen> {
-  List<Download> downloads = [];
-  StreamSubscription? _stateSubscription;
-
-  //Sublists
-  List<Download> get downloading => downloads
-      .where((d) =>
-          d.state == DownloadState.DOWNLOADING || d.state == DownloadState.POST)
-      .toList();
-  List<Download> get queued =>
-      downloads.where((d) => d.state == DownloadState.NONE).toList();
-  List<Download> get failed => downloads
-      .where((d) =>
-          d.state == DownloadState.ERROR ||
-          d.state == DownloadState.DEEZER_ERROR)
-      .toList();
-  List<Download> get finished =>
-      downloads.where((d) => d.state == DownloadState.DONE).toList();
-
-  Future _load() async {
-    //Load downloads
-    List<Download> d = await downloadManager.getDownloads();
-    setState(() {
-      downloads = d;
-    });
-  }
+  List<Download>? _downloads;
+  StreamSubscription<dynamic>? _events;
 
   @override
   void initState() {
-    _load();
-
-    //Subscribe to state update
-    _stateSubscription = downloadManager.serviceEvents.stream.listen((e) {
-      if (e is Map && e.containsKey('action')) {
-        if (e['action'] == 'onStateChange') {
-          // A change in queue size or running state might mean a download finished,
-          // or the user paused/resumed. Reload the list to get latest states.
-          _load();
-        } else if (e['action'] == 'onProgress') {
-          if (mounted) {
-            setState(() {
-              final List<dynamic> progressUpdates = e['data'];
-              for (final update in progressUpdates) {
-                final index = downloads.indexWhere((d) => d.id == update['id']);
-                if (index != -1) {
-                  downloads[index].updateFromJson(update);
-                }
-              }
-            });
-          }
-        }
-      }
-    });
-
     super.initState();
+    _load();
+    _events = downloadManager.serviceEvents.stream.listen(_onEvent);
   }
 
   @override
   void dispose() {
-    _stateSubscription?.cancel();
-    _stateSubscription = null;
+    _events?.cancel();
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-        appBar: FreezerAppBar(
-          'Downloads'.i18n,
-          actions: [
-            IconButton(
-              icon: Icon(
-                Icons.delete_sweep,
-                semanticLabel: 'Clear all'.i18n,
-              ),
-              onPressed: () async {
-                await downloadManager.removeDownloads(DownloadState.ERROR);
-                await downloadManager
-                    .removeDownloads(DownloadState.DEEZER_ERROR);
-                await downloadManager.removeDownloads(DownloadState.DONE);
-                await downloadManager.removeDownloads(DownloadState.NONE);
-                await _load();
-              },
-            ),
-            IconButton(
-              icon: Icon(
-                downloadManager.running ? Icons.stop : Icons.play_arrow,
-                semanticLabel:
-                    downloadManager.running ? 'Stop'.i18n : 'Start'.i18n,
-              ),
-              onPressed: () {
-                setState(() {
-                  if (downloadManager.running) {
-                    downloadManager.stop();
-                  } else {
-                    downloadManager.start();
-                  }
-                });
-              },
-            )
-          ],
-        ),
-        body: ListView(
-          children: [
-            //downloading
-            ...List.generate(
-                downloading.length,
-                (int i) => DownloadTile(
-                      downloading[i],
-                      updateCallback: () => _load(),
-                    )),
-            //Queued
-            if (queued.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.symmetric(
-                    vertical: MediaQuery.of(context).size.width * 0.02,
-                    horizontal: MediaQuery.of(context).size.width * 0.05),
-                child: Column(
-                  children: [
-                    Container(
-                      clipBehavior: Clip.hardEdge,
-                      decoration: ShapeDecoration(
-                        color: settings.theme == Themes.Light
-                            ? Colors.black.withAlpha(30)
-                            : Colors.white.withAlpha(30),
-                        shape: SmoothRectangleBorder(
-                          borderRadius: SmoothBorderRadius(
-                            cornerRadius: 25,
-                            cornerSmoothing: 0.6,
-                          ),
-                        ),
-                      ),
-                      child: ExpansionTile(
-                          shape: const Border(),
-                          initiallyExpanded: true,
-                          title: Text('Queue'),
-                          trailing: CircleAvatar(
-                            radius: 12,
-                            backgroundColor: Colors.blue,
-                            foregroundColor: Colors.white,
-                            child: Text(
-                              queued.length.toString(),
-                              style: TextStyle(
-                                  fontSize: 10, fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              mainAxisSize: MainAxisSize.max,
-                              spacing: MediaQuery.of(context).size.width * 0.05,
-                              children: [
-                                SizedBox(
-                                  width:
-                                      MediaQuery.of(context).size.width * 0.6,
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(25),
-                                    onTap: () async {
-                                      await downloadManager
-                                          .removeDownloads(DownloadState.NONE);
-                                      await _load();
-                                    },
-                                    child: Padding(
-                                      padding: EdgeInsets.all(
-                                          MediaQuery.of(context).size.width *
-                                              0.01),
-                                      child: Align(
-                                        alignment: Alignment.center,
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.start,
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Padding(
-                                              padding: const EdgeInsets.only(
-                                                  right: 12.0, top: 4.0),
-                                              child: Icon(AlchemyIcons.trash,
-                                                  size: 20),
-                                            ),
-                                            Text(
-                                              'Clear queue',
-                                              style: const TextStyle(
-                                                  fontSize: 18,
-                                                  fontWeight: FontWeight.w600),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            SizedBox(
-                              height: MediaQuery.of(context).size.width * 0.02,
-                            ),
-                            ...List.generate(
-                              queued.length,
-                              (int i) => DownloadTile(
-                                queued[i],
-                                updateCallback: () => _load(),
-                              ),
-                            ),
-                          ]),
-                    ),
-                  ],
-                ),
-              ),
-
-            if (failed.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.symmetric(
-                    vertical: MediaQuery.of(context).size.width * 0.02,
-                    horizontal: MediaQuery.of(context).size.width * 0.05),
-                child: Column(
-                  children: [
-                    Container(
-                      clipBehavior: Clip.hardEdge,
-                      decoration: ShapeDecoration(
-                        color: settings.theme == Themes.Light
-                            ? Colors.black.withAlpha(30)
-                            : Colors.white.withAlpha(30),
-                        shape: SmoothRectangleBorder(
-                          borderRadius: SmoothBorderRadius(
-                            cornerRadius: 25,
-                            cornerSmoothing: 0.6,
-                          ),
-                        ),
-                      ),
-                      child: ExpansionTile(
-                        shape: const Border(),
-                        title: Text('Failed downloads'),
-                        trailing: CircleAvatar(
-                          radius: 12,
-                          backgroundColor: Colors.red,
-                          foregroundColor: Colors.white,
-                          child: Text(
-                            failed.length.toString(),
-                            style: TextStyle(
-                                fontSize: 10, fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                        children: [
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            crossAxisAlignment: CrossAxisAlignment.center,
-                            mainAxisSize: MainAxisSize.max,
-                            spacing: MediaQuery.of(context).size.width * 0.05,
-                            children: [
-                              SizedBox(
-                                width: MediaQuery.of(context).size.width / 3,
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(25),
-                                  onTap: () async {
-                                    await downloadManager.retryDownloads();
-                                    await _load();
-                                    downloadManager.start();
-                                  },
-                                  child: Padding(
-                                    padding: EdgeInsets.all(
-                                        MediaQuery.of(context).size.width *
-                                            0.01),
-                                    child: Align(
-                                      alignment: Alignment.center,
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.start,
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                                right: 12.0, top: 4.0),
-                                            child: Icon(
-                                                AlchemyIcons.repeat_small,
-                                                size: 20),
-                                          ),
-                                          Text(
-                                            'Retry',
-                                            style: const TextStyle(
-                                                fontSize: 18,
-                                                fontWeight: FontWeight.w600),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              SizedBox(
-                                width: MediaQuery.of(context).size.width / 3,
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(25),
-                                  onTap: () async {
-                                    await downloadManager
-                                        .removeDownloads(DownloadState.ERROR);
-                                    await downloadManager.removeDownloads(
-                                        DownloadState.DEEZER_ERROR);
-                                    await _load();
-                                  },
-                                  child: Padding(
-                                    padding: EdgeInsets.all(
-                                        MediaQuery.of(context).size.width *
-                                            0.01),
-                                    child: Align(
-                                      alignment: Alignment.center,
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.start,
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                                right: 12.0, top: 4.0),
-                                            child: Icon(AlchemyIcons.trash,
-                                                size: 20),
-                                          ),
-                                          Text(
-                                            'Clear',
-                                            style: const TextStyle(
-                                                fontSize: 18,
-                                                fontWeight: FontWeight.w600),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          SizedBox(
-                            height: MediaQuery.of(context).size.width * 0.02,
-                          ),
-                          ...List.generate(
-                              failed.length,
-                              (int i) => DownloadTile(
-                                    failed[i],
-                                    updateCallback: () => _load(),
-                                  ))
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-
-            if (finished.isNotEmpty)
-              Padding(
-                padding: EdgeInsets.symmetric(
-                    vertical: MediaQuery.of(context).size.width * 0.02,
-                    horizontal: MediaQuery.of(context).size.width * 0.05),
-                child: Column(
-                  children: [
-                    Container(
-                      clipBehavior: Clip.hardEdge,
-                      decoration: ShapeDecoration(
-                        color: settings.theme == Themes.Light
-                            ? Colors.black.withAlpha(30)
-                            : Colors.white.withAlpha(30),
-                        shape: SmoothRectangleBorder(
-                          borderRadius: SmoothBorderRadius(
-                            cornerRadius: 25,
-                            cornerSmoothing: 0.6,
-                          ),
-                        ),
-                      ),
-                      child: ExpansionTile(
-                          shape: const Border(),
-                          title: Text('Downloaded tracks'),
-                          trailing: CircleAvatar(
-                            radius: 12,
-                            backgroundColor: Colors.green,
-                            foregroundColor: Colors.white,
-                            child: Text(
-                              finished.length.toString(),
-                              style: TextStyle(
-                                  fontSize: 10, fontWeight: FontWeight.w600),
-                            ),
-                          ),
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.center,
-                              mainAxisSize: MainAxisSize.max,
-                              spacing: MediaQuery.of(context).size.width * 0.05,
-                              children: [
-                                SizedBox(
-                                  width:
-                                      MediaQuery.of(context).size.width * 0.6,
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(25),
-                                    onTap: () async {
-                                      await downloadManager.retryDownloads();
-                                      await _load();
-                                      downloadManager.start();
-                                    },
-                                    child: Padding(
-                                      padding: EdgeInsets.all(
-                                          MediaQuery.of(context).size.width *
-                                              0.01),
-                                      child: Align(
-                                        alignment: Alignment.center,
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.start,
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Padding(
-                                              padding: const EdgeInsets.only(
-                                                  right: 12.0, top: 4.0),
-                                              child: Icon(AlchemyIcons.trash,
-                                                  size: 20),
-                                            ),
-                                            Text(
-                                              'Clear history',
-                                              style: const TextStyle(
-                                                  fontSize: 18,
-                                                  fontWeight: FontWeight.w600),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            SizedBox(
-                              height: MediaQuery.of(context).size.width * 0.02,
-                            ),
-                            ...List.generate(
-                              finished.length,
-                              (int i) => DownloadTile(
-                                finished[i],
-                                updateCallback: () => _load(),
-                              ),
-                            ),
-                          ]),
-                    ),
-                  ],
-                ),
-              ),
-
-            ListenableBuilder(
-                listenable: playerBarState,
-                builder: (BuildContext context, Widget? child) {
-                  return AnimatedPadding(
-                    duration: Duration(milliseconds: 200),
-                    padding:
-                        EdgeInsets.only(bottom: playerBarState.state ? 80 : 0),
-                  );
-                }),
-          ],
-        ));
-  }
-}
-
-class DownloadTile extends StatefulWidget {
-  final Download download;
-  final Function updateCallback;
-  const DownloadTile(this.download, {super.key, required this.updateCallback});
-
-  @override
-  State<DownloadTile> createState() => _DownloadTileState();
-}
-
-class _DownloadTileState extends State<DownloadTile> {
-  String subtitle() {
-    String out = '';
-    final download = widget.download;
-
-    if (download.state != DownloadState.DOWNLOADING &&
-        download.state != DownloadState.POST) {
-      //Download type
-      if (download.private ?? false) {
-        out += 'Offline'.i18n;
-      } else {
-        out += 'External'.i18n;
-      }
-      out += ' | ';
-    }
-
-    if (download.state == DownloadState.POST) {
-      return 'Post processing...'.i18n;
-    }
-
-    //Quality
-    if (download.quality == 9) out += 'FLAC';
-    if (download.quality == 3) out += 'MP3 320kbps';
-    if (download.quality == 1) out += 'MP3 128kbps';
-
-    //Downloading show progress
-    if (download.state == DownloadState.DOWNLOADING) {
-      out +=
-          ' | ${filesize(download.received, 2)} / ${filesize(download.filesize, 2)}';
-      double progress =
-          download.received!.toDouble() / download.filesize!.toDouble();
-      out += ' ${(progress * 100.0).toStringAsFixed(2)}%';
-    }
-
-    return out;
+  Future<void> _load() async {
+    final List<Download> downloads = await downloadManager.getDownloads();
+    if (mounted) setState(() => _downloads = downloads);
   }
 
-  Future onClick(BuildContext context) async {
-    final download = widget.download;
-    if (download.state != DownloadState.DOWNLOADING &&
-        download.state != DownloadState.POST) {
-      if (!(download.isEpisode ?? false)) {
-        GetIt.I<AudioPlayerHandler>().playFromMediaId(download.trackId ?? '');
-      }
-    }
-  }
-
-  Future onHold(BuildContext context) async {
-    final download = widget.download;
-    if (download.state != DownloadState.DOWNLOADING &&
-        download.state != DownloadState.POST) {
-      showDialog(
-          context: context,
-          builder: (context) {
-            return AlertDialog(
-              title: Text('Delete'.i18n),
-              content:
-                  Text('Are you sure you want to delete this download?'.i18n),
-              actions: [
-                if (download.state == DownloadState.ERROR ||
-                    download.state == DownloadState.DEEZER_ERROR)
-                  TextButton(
-                    child: Text('View Log'.i18n),
-                    onPressed: () {
-                      Navigator.of(context).pop(); // Close dialog
-                      Navigator.of(context).push(MaterialPageRoute(
-                        builder: (context) => const DownloadLogViewer(),
-                      ));
-                    },
-                  ),
-                TextButton(
-                  child: Text('Cancel'.i18n),
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-                TextButton(
-                  child: Text('Delete'.i18n),
-                  onPressed: () async {
-                    await downloadManager.removeDownload(download.id!);
-                    widget.updateCallback();
-                    if (context.mounted) Navigator.of(context).pop();
-                  },
-                )
-              ],
-            );
-          });
-    }
-  }
-
-  //Trailing icon with state
-  Widget trailing() {
-    final download = widget.download;
-    switch (download.state) {
-      case DownloadState.NONE:
-        return const Icon(
-          Icons.query_builder,
-        );
-      case DownloadState.DOWNLOADING:
-        return const Icon(Icons.download_rounded);
-      case DownloadState.POST:
-        return const Icon(Icons.miscellaneous_services);
-      case DownloadState.DONE:
-        return const Icon(
-          Icons.done,
-          color: Colors.green,
-        );
-      case DownloadState.DEEZER_ERROR:
-        return Tooltip(
-          message:
-              'A Deezer-related error occurred (e.g. content unavailable).\nCheck log for more details.'
-                  .i18n,
-          child: const Icon(Icons.error, color: Colors.blue),
-        );
-      case DownloadState.ERROR:
-        return Tooltip(
-          message: 'A general error occurred. Check log for more details.'.i18n,
-          child: const Icon(Icons.error, color: Colors.red),
-        );
-      default:
-        return Container();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final download = widget.download;
-    return Column(
-      children: [
-        ListTile(
-          dense: true,
-          title: Text(
-            download.title!,
-            maxLines: 1,
-            overflow: TextOverflow.clip,
-          ),
-          subtitle:
-              Text(subtitle(), maxLines: 1, overflow: TextOverflow.ellipsis),
-          leading: Container(
-            width: 48,
-            height: 48,
-            clipBehavior: Clip.hardEdge,
-            decoration: ShapeDecoration(
-              shape: SmoothRectangleBorder(
-                borderRadius: SmoothBorderRadius(
-                  cornerRadius: 10,
-                  cornerSmoothing: 1,
-                ),
-              ),
-            ),
-            child: CachedImage(
-              url: download.image!,
-              width: 48,
-            ),
-          ),
-          onTap: () => onClick(context),
-          onLongPress: () => onHold(context),
-          trailing: trailing(),
-        ),
-        if (download.state == DownloadState.DOWNLOADING)
-          LinearProgressIndicator(
-            value: download.progress,
-            backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-          ),
-        if (download.state == DownloadState.POST)
-          const LinearProgressIndicator(),
-      ],
-    );
-  }
-}
-
-class DownloadLogViewer extends StatefulWidget {
-  const DownloadLogViewer({super.key});
-
-  @override
-  _DownloadLogViewerState createState() => _DownloadLogViewerState();
-}
-
-class _DownloadLogViewerState extends State<DownloadLogViewer> {
-  List<String> data = [];
-
-  //Load log from file
-  Future _load() async {
-    String path =
-        p.join((await getExternalStorageDirectory())!.path, 'download.log');
-    File file = File(path);
-    if (await file.exists()) {
-      String d = await file.readAsString();
+  void _onEvent(dynamic event) {
+    if (event is! Map) return;
+    if (event['action'] == 'onStateChange') {
+      // One more is finished, or everything was paused
+      _load();
+    } else if (event['action'] == 'onProgress' && mounted) {
       setState(() {
-        data = d.replaceAll('\r', '').split('\n');
+        for (final dynamic update in event['data'] as List<dynamic>) {
+          _downloads
+              ?.where((d) => d.id == update['id'])
+              .firstOrNull
+              ?.updateFromJson(update as Map<dynamic, dynamic>);
+        }
       });
     }
   }
 
-  //Get color by log type
-  Color? color(String line) {
-    if (line.startsWith('E:')) return Colors.red;
-    if (line.startsWith('W:')) return Colors.orange[600];
-    return null;
+  List<Download> _in(Set<DownloadState> states) =>
+      _downloads?.where((d) => states.contains(d.state)).toList() ?? const [];
+
+  Future<void> _remove(Set<DownloadState> states) async {
+    for (final DownloadState state in states) {
+      await downloadManager.removeDownloads(state);
+    }
+    await _load();
   }
 
+  Future<void> _retry() async {
+    await downloadManager.retryDownloads();
+    await downloadManager.start();
+    await _load();
+  }
+
+  static const Set<DownloadState> _failedStates = {
+    DownloadState.ERROR,
+    DownloadState.DEEZER_ERROR,
+  };
+
   @override
-  void initState() {
-    _load();
-    super.initState();
+  Widget build(BuildContext context) {
+    final List<Download> active =
+        _in({DownloadState.DOWNLOADING, DownloadState.POST});
+    final List<Download> waiting = _in({DownloadState.NONE});
+    final List<Download> failed = _in(_failedStates);
+    final List<Download> done = _in({DownloadState.DONE});
+    final bool isEmpty = _downloads != null && _downloads!.isEmpty;
+    return AlchemyPage(
+      title: 'In progress'.i18n,
+      actions: [
+        if (active.isNotEmpty || waiting.isNotEmpty)
+          IconButton(
+            icon: Icon(
+              downloadManager.running ? LineIcons.pause : LineIcons.play,
+              semanticLabel:
+                  downloadManager.running ? 'Pause'.i18n : 'Start'.i18n,
+            ),
+            onPressed: () async {
+              downloadManager.running
+                  ? await downloadManager.stop()
+                  : await downloadManager.start();
+              if (mounted) setState(() {});
+            },
+          ),
+      ],
+      onRefresh: _load,
+      children: [
+        if (_downloads == null) const LoadingRows(),
+        if (isEmpty)
+          StatusView(
+            icon: LineIcons.download,
+            title: 'Nothing in progress'.i18n,
+            message: 'What you download shows up here while it arrives.'.i18n,
+          ),
+        if (network.isOffline && waiting.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(pageMargin, 8, pageMargin, 0),
+            child: Text(
+              'Waiting for a connection.'.i18n,
+              style:
+                  TextStyle(color: AlchemyPalette.of(context).secondaryText),
+            ),
+          ),
+        ..._section('Downloading...'.i18n, active),
+        ..._section(
+          'Failed'.i18n,
+          failed,
+          actions: [
+            (LineIcons.refresh, 'Try again'.i18n, _retry),
+            (LineIcons.trash, 'Clear'.i18n, () => _remove(_failedStates)),
+          ],
+        ),
+        ..._section(
+          'Queue'.i18n,
+          waiting,
+          actions: [
+            (
+              LineIcons.trash,
+              'Clear'.i18n,
+              () => _remove({DownloadState.NONE}),
+            ),
+          ],
+        ),
+        ..._section(
+          'Done'.i18n,
+          done,
+          actions: [
+            (
+              LineIcons.trash,
+              'Clear the list'.i18n,
+              () => _remove({DownloadState.DONE}),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _section(
+    String title,
+    List<Download> downloads, {
+    List<(IconData, String, Future<void> Function())> actions = const [],
+  }) {
+    if (downloads.isEmpty) return const [];
+    return [
+      SectionTitle(
+        '$title (${downloads.length})',
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (IconData icon, String label, onPressed) in actions)
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: label,
+                icon: Icon(
+                  icon,
+                  size: 19,
+                  color: AlchemyPalette.of(context).secondaryText,
+                ),
+                onPressed: onPressed,
+              ),
+          ],
+        ),
+      ),
+      // The service may hold thousands of them
+      for (final Download download in downloads.take(200))
+        DownloadTile(
+          download,
+          key: ValueKey(download.id),
+          updateCallback: _load,
+        ),
+    ];
+  }
+}
+
+class DownloadTile extends StatelessWidget {
+  final Download download;
+  final VoidCallback updateCallback;
+  const DownloadTile(this.download, {super.key, required this.updateCallback});
+
+  bool get _isActive =>
+      download.state == DownloadState.DOWNLOADING ||
+      download.state == DownloadState.POST;
+
+  String get _subtitle => switch (download.state) {
+        DownloadState.DOWNLOADING =>
+          '${formatSize(download.received ?? 0)} / ${formatSize(download.filesize ?? 0)}',
+        DownloadState.POST => 'Post processing...'.i18n,
+        DownloadState.DEEZER_ERROR => 'Not available on Deezer'.i18n,
+        DownloadState.ERROR => 'Failed'.i18n,
+        _ => (download.private ?? false) ? 'Offline'.i18n : 'External'.i18n,
+      };
+
+  Future<void> _remove(BuildContext context) async {
+    final bool isSure = await confirm(
+      context,
+      title: 'Delete'.i18n,
+      message: 'Are you sure you want to delete this download?'.i18n,
+      action: 'Delete'.i18n,
+    );
+    if (!isSure) return;
+    await downloadManager.removeDownload(download.id!);
+    updateCallback();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-        appBar: FreezerAppBar('Download Log'.i18n),
-        body: ListView.builder(
-          itemCount: data.length,
-          itemBuilder: (context, i) {
-            return Padding(
-              padding: const EdgeInsets.all(8.0),
-              child: Text(
-                data[i],
-                style: TextStyle(fontSize: 14.0, color: color(data[i])),
+    final bool hasFailed = download.state == DownloadState.ERROR ||
+        download.state == DownloadState.DEEZER_ERROR;
+    return MediaRow(
+      image: ImageDetails(fullUrl: download.image),
+      title: download.title ?? '',
+      subtitle: _subtitle,
+      onTap: hasFailed ? () => push(context, const DownloadLogViewer()) : null,
+      onHold: _isActive ? null : () => _remove(context),
+      trailing: SizedBox.square(
+        dimension: 48,
+        child: Center(
+          child: switch (download.state) {
+            DownloadState.DOWNLOADING || DownloadState.POST => SizedBox.square(
+                dimension: 22,
+                child: CircularProgressIndicator(
+                  value: download.state == DownloadState.POST ||
+                          download.progress == 0
+                      ? null
+                      : download.progress.clamp(0, 1),
+                  strokeWidth: 2.5,
+                  backgroundColor: AlchemyPalette.of(context).raised,
+                ),
               ),
-            );
+            DownloadState.DONE => Icon(
+                LineIcons.check,
+                size: 20,
+                color: Theme.of(context).primaryColor,
+              ),
+            DownloadState.ERROR || DownloadState.DEEZER_ERROR => Icon(
+                LineIcons.warning,
+                size: 20,
+                color: Theme.of(context).colorScheme.error,
+              ),
+            _ => Icon(
+                LineIcons.clock,
+                size: 20,
+                color: AlchemyPalette.of(context).secondaryText,
+              ),
           },
-        ));
+        ),
+      ),
+    );
   }
 }

@@ -1,781 +1,848 @@
 import 'dart:async';
-import 'dart:math';
 
-import 'package:alchemy/api/cache.dart';
-import 'package:alchemy/main.dart';
-import 'package:alchemy/ui/blind_test.dart';
-import 'package:alchemy/ui/cached_image.dart';
-import 'package:alchemy/ui/card_carousel.dart';
-import 'package:alchemy/ui/notification_screen.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:get_it/get_it.dart';
-import 'package:alchemy/fonts/alchemy_icons.dart';
-import 'package:figma_squircle/figma_squircle.dart';
+import 'package:logging/logging.dart';
 
+import '../api/cache.dart';
 import '../api/deezer.dart';
 import '../api/definitions.dart';
+import '../api/music_library.dart';
+import '../api/offline_library.dart';
+import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
+import '../main.dart';
 import '../translations.i18n.dart';
-import '../ui/elements.dart';
-import '../ui/error.dart';
-import '../ui/menu.dart';
+import '../utils/connectivity.dart';
+import 'blind_test.dart';
+import 'cached_image.dart';
+import 'components.dart';
 import 'details_screens.dart';
+import 'downloaded_screen.dart';
+import 'elements.dart';
+import 'flow_row.dart';
+import 'library.dart';
+import 'menu.dart';
+import 'notification_screen.dart';
+import 'theme.dart';
 import 'tiles.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
   @override
-  _HomeScreenState createState() => _HomeScreenState();
+  State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  String displayName = '';
-  String imageUrl = '';
-
-  List<DeezerNotification>? notifications;
-  bool hasNewNotifications = false;
-
-  final ValueNotifier<bool> _isLoadingNotifier = ValueNotifier<bool>(false);
-
-  void _load() async {
-    _isLoadingNotifier.value = true;
-    await deezerAPI.rawAuthorize();
-
-    if (mounted) {
-      setState(() {
-        displayName = cache.userName;
-        imageUrl = ImageDetails.fromJson(cache.userPicture).fullUrl ??
-            ImageDetails.fromJson(cache.userPicture).thumbUrl ??
-            '';
-      });
-    }
-    _isLoadingNotifier.value = false;
-  }
-
-  void fetchNotifications() async {
-    List<DeezerNotification> noti = await deezerAPI.getNotifications();
-    if (mounted) {
-      setState(() {
-        notifications = noti;
-        hasNewNotifications =
-            noti.any((DeezerNotification n) => n.read == false);
-      });
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    if (cache.userName == '' || cache.userPicture == {}) {
-      _load();
-    } else {
-      if (mounted) {
-        setState(() {
-          displayName = cache.userName;
-          imageUrl = ImageDetails.fromJson(cache.userPicture).fullUrl ?? '';
-        });
-      }
-    }
-
-    fetchNotifications();
-  }
-
-  @override
-  void dispose() {
-    _isLoadingNotifier.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: Column(
-          children: [
-            const Padding(padding: EdgeInsets.only(top: 4.0)),
-            ListTile(
-              onTap: () {
-                deezerAPI.testFunction(context);
-              },
-              contentPadding: EdgeInsets.symmetric(
-                  horizontal: MediaQuery.of(context).size.width * 0.05),
-              leading: ClipRRect(
-                borderRadius: BorderRadius.circular(60),
-                child: Container(
-                  width: 60,
-                  height: 60,
-                  alignment: Alignment.center,
-                  child: ValueListenableBuilder<bool>(
-                    valueListenable: _isLoadingNotifier,
-                    builder: (context, isLoading, child) {
-                      return isLoading
-                          ? const CircularProgressIndicator()
-                          : CachedImage(
-                              url: ImageDetails.fromJson(cache.userPicture)
-                                      .fullUrl ??
-                                  '',
-                              circular: true,
-                              width: 56,
-                              height: 56,
-                            );
-                    },
-                  ),
-                ),
-              ),
-              title: Text(
-                'Hi $displayName',
-                style:
-                    const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              subtitle: const Text(
-                'Welcome back !',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
-              ),
-              trailing: SizedBox(
-                height: 60,
-                width: 60,
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: IconButton(
-                    splashRadius: 20,
-                    alignment: Alignment.center,
-                    onPressed: () async {
-                      await Navigator.of(context).push(MaterialPageRoute(
-                          builder: (context) =>
-                              NotificationScreen(notifications ?? [])));
-                      fetchNotifications();
-                    },
-                    icon: Icon(
-                      hasNewNotifications
-                          ? AlchemyIcons.bell_active
-                          : AlchemyIcons.bell,
-                      color: Theme.of(context).textTheme.titleMedium?.color,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Expanded(
-              // Wrap the HomePageScreen with Expanded
-              child: HomePageScreen(),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class HomePageScreen extends StatefulWidget {
-  final HomePage? homePage;
-  final DeezerChannel? channel;
-  const HomePageScreen({this.homePage, this.channel, super.key});
-
-  @override
-  _HomePageScreenState createState() => _HomePageScreenState();
-}
-
-class _HomePageScreenState extends State<HomePageScreen> {
-  bool _shouldPlayAnimation = false;
-  late List<Playlist> cards = [];
-  double cardSize = 0.0;
-
-  HomePage? _homePage;
-  bool _cancel = false;
-  bool _error = false;
-
-  final ValueNotifier<bool> _isHomePageLoadingNotifier =
-      ValueNotifier<bool>(true);
-
-  void _loadChannel() async {
-    HomePage? hp;
-    //Fetch channel from api
-    try {
-      hp = await deezerAPI.getChannel(widget.channel?.target ?? '');
-    } catch (e) {
-      if (kDebugMode) {
-        print(e);
-      }
-    }
-    if (hp == null) {
-      //On error
-      setState(() => _error = true);
-      return;
-    }
-    if (_cancel) return;
-    setState(() {
-      _homePage = hp;
-    });
-  }
-
-  void _loadHomePage() async {
-    _isHomePageLoadingNotifier.value = true;
-    //Load local
-    try {
-      HomePage hp = await HomePage().load();
-      if (_cancel) return;
-      setState(() => _homePage = hp);
-    } catch (e) {
-      if (kDebugMode) {
-        print(e);
-      }
-    }
-    //On background load from API
-    try {
-      HomePage hp = await deezerAPI.homePage();
-      if (_cancel) return;
-      if (hp.sections.isEmpty) return;
-      setState(() {
-        _homePage = hp;
-      });
-      //Save to cache
-      await _homePage?.save();
-    } catch (e) {
-      if (kDebugMode) {
-        print(e);
-      }
-    }
-
-    if (mounted) {
-      _isHomePageLoadingNotifier.value = false;
-    }
-  }
-
-  Future<void> _load() async {
-    if (widget.channel != null) {
-      _loadChannel();
-      return;
-    }
-    if (widget.channel == null && widget.homePage == null) {
-      _loadHomePage();
-      return;
-    }
-    if (widget.homePage?.sections == null ||
-        widget.homePage!.sections.isEmpty) {
-      _loadHomePage();
-      return;
-    }
-    //Already have data
-    setState(() {
-      _homePage = widget.homePage;
-    });
-  }
+  HomePage? _page;
+  bool _isLoading = true;
+  bool _isFresh = false;
+  List<DeezerNotification> _notifications = const [];
 
   @override
   void initState() {
     super.initState();
     _load();
-
-    SchedulerBinding.instance.addPostFrameCallback((_) {
-      setState(() {
-        cardSize = MediaQuery.of(context).orientation == Orientation.portrait
-            ? MediaQuery.of(context).size.width * 0.75
-            : MediaQuery.of(context).size.height * 0.75;
-      });
-    });
+    network.addListener(_onNetwork);
   }
 
   @override
   void dispose() {
-    _cancel = true;
-    _isHomePageLoadingNotifier.dispose();
+    network.removeListener(_onNetwork);
     super.dispose();
   }
 
+  void _onNetwork() {
+    if (!mounted) return;
+    setState(() {});
+    if (network.isOnline && !_isFresh && !_isLoading) _load();
+  }
+
+  /// The saved page at once, then the one of the day.
+  Future<void> _load() async {
+    _isLoading = true;
+    if (_page == null) {
+      try {
+        final HomePage saved = await HomePage().load();
+        if (mounted) setState(() => _page = saved);
+      } catch (_) {
+        // First run
+      }
+    }
+    if (await isConnected()) {
+      await Future.wait([_refresh(), _loadNotifications(), _loadPlaylists()]);
+    }
+    if (mounted) setState(() => _isLoading = false);
+  }
+
+  Future<void> _refresh() async {
+    try {
+      final HomePage page = await deezerAPI.homePage();
+      if (page.sections.isEmpty) return;
+      _isFresh = true;
+      if (mounted) setState(() => _page = page);
+      await page.save();
+    } catch (e) {
+      Logger.root.info('Home page not refreshed: $e');
+    }
+  }
+
+  Future<void> _loadNotifications() async {
+    try {
+      final List<DeezerNotification> items = await deezerAPI.getNotifications();
+      if (mounted) setState(() => _notifications = items);
+    } catch (e) {
+      Logger.root.info('Notifications not loaded: $e');
+    }
+  }
+
+  /// First run: the shortcuts are made of the playlists of the user, and the
+  /// library has not been opened yet.
+  Future<void> _loadPlaylists() async {
+    if (cache.favoritePlaylists.isNotEmpty) return;
+    try {
+      await for (final List<Playlist> items in musicLibrary.playlists()) {
+        cache.favoritePlaylists = items;
+        if (mounted) setState(() {});
+      }
+      await cache.save();
+    } catch (e) {
+      Logger.root.info('Playlists not loaded: $e');
+    }
+  }
+
+  /// Greeting that matches the time of day
+  String get _greeting {
+    final int hour = DateTime.now().hour;
+    if (hour < 5 || hour >= 18) return 'Good evening'.i18n;
+    if (hour < 12) return 'Good morning'.i18n;
+    return 'Good afternoon'.i18n;
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_error) return const ErrorScreen();
-    return ValueListenableBuilder<bool>(
-      valueListenable: _isHomePageLoadingNotifier,
-      builder: (context, isLoading, child) {
-        if (isLoading && _homePage == null) {
-          return const Center(
-            child: Padding(
-              padding: EdgeInsets.all(8.0),
-              child: CircularProgressIndicator(),
-            ),
-          );
-        }
-        if (_homePage == null) {
-          return const Center(
-            child: Padding(
-              padding: EdgeInsets.all(8.0),
-              child: Text('No data available'),
-            ),
-          );
-        }
-        cards = List.generate(_homePage?.mainSection?.items?.length ?? 0,
-            (int i) => _homePage?.mainSection?.items?[i]?.value);
-        return RefreshIndicator(
-          color: Theme.of(context).primaryColor,
-          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-          onRefresh: _load,
+    final HomePage? page = _page;
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: Refreshable(
+          _load,
           child: ListView(
-            shrinkWrap: true,
-            controller: ScrollController(),
-            // Wrapped with ListView
             children: [
-              if (_homePage?.flowSection != null)
-                HomepageRowSection(_homePage!.flowSection!),
-              if (_homePage?.mainSection != null)
-                ListTile(
-                  title: Padding(
-                    padding: const EdgeInsets.fromLTRB(8.0, 32.0, 8.0, 16.0),
-                    child: Text(
-                      _homePage?.mainSection?.title ?? '',
-                      textAlign: TextAlign.left,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                          fontSize: 22.0, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  subtitle: SizedBox(
-                    height: cardSize * 1.1,
-                    width: cardSize * 1.1,
-                    child: CardCarouselWidget(
-                        onCardStackAnimationComplete: (value) {
-                          setState(() {
-                            _shouldPlayAnimation = value;
-                          });
-                        },
-                        shouldStartCardStackAnimation: _shouldPlayAnimation,
-                        cardData: cards,
-                        animationDuration: const Duration(milliseconds: 600),
-                        downScrollDuration: const Duration(milliseconds: 200),
-                        secondCardOffsetEnd: cardSize * -0.1,
-                        secondCardOffsetStart: cardSize * 0.185,
-                        maxScrollDistance: cardSize,
-                        topCardOffsetStart: cardSize * -0.1,
-                        topCardYDrop: cardSize * 0.1,
-                        topCardScaleEnd: 0.6,
-                        onCardChange: (index) {},
-                        cardBuilder: (context, index, visibleIndex) {
-                          if (index < 0 || index >= cards.length) {
-                            return const SizedBox.shrink();
-                          }
-                          final card = cards[index];
-                          return AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 300),
-                            transitionBuilder:
-                                (Widget child, Animation<double> animation) {
-                              final bool isIncoming =
-                                  child.key == ValueKey<int>(visibleIndex);
-
-                              if (isIncoming) {
-                                return FadeTransition(
-                                  opacity: animation,
-                                  child: child,
-                                );
-                              } else {
-                                return child;
-                              }
-                            },
-                            child: SizedBox(
-                              height: cardSize,
-                              width: cardSize,
-                              child: Container(
-                                key: ValueKey<int>(visibleIndex),
-                                decoration: ShapeDecoration(
-                                  shape: SmoothRectangleBorder(
-                                    borderRadius: SmoothBorderRadius(
-                                      cornerRadius: 45,
-                                      cornerSmoothing: 1,
-                                    ),
-                                  ),
-                                ),
-                                clipBehavior: Clip.hardEdge,
-                                alignment: Alignment.center,
-                                child: InkWell(
-                                  customBorder: SmoothRectangleBorder(
-                                    borderRadius: SmoothBorderRadius(
-                                      cornerRadius: 45,
-                                      cornerSmoothing: 1,
-                                    ),
-                                  ),
-                                  onTap: () => {
-                                    Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                            builder: (context) =>
-                                                PlaylistDetails(card)))
-                                  },
-                                  onLongPress: () {
-                                    MenuSheet m = MenuSheet();
-                                    m.defaultPlaylistMenu(card,
-                                        context: context);
-                                  },
-                                  child: CachedImage(
-                                    url: card.image?.fullUrl ?? '',
-                                    height: cardSize,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                        }),
-                  ),
-                ),
-              ...List.generate(
-                _homePage?.sections.length ?? 0,
-                (i) {
-                  switch (_homePage!.sections[i].layout) {
-                    case HomePageSectionLayout.ROW:
-                      return HomepageRowSection(_homePage!.sections[i]);
-                    case HomePageSectionLayout.GRID:
-                      return HomePageGridSection(_homePage!.sections[i]);
-                    default:
-                      return HomepageRowSection(_homePage!.sections[i]);
-                  }
-                },
-              ),
-              Container(
-                height: 16.0,
-              ),
-              ListenableBuilder(
-                  listenable: playerBarState,
-                  builder: (BuildContext context, Widget? child) {
-                    return AnimatedPadding(
-                      duration: const Duration(milliseconds: 200),
-                      padding: EdgeInsets.only(
-                          bottom: playerBarState.state ? 80 : 0),
-                    );
-                  }),
+              _header(context),
+              _QuickAccess(page),
+              if (network.isOffline)
+                // What Deezer suggests cannot be played: this can
+                const _OfflineHome()
+              else ...[
+                if (page == null && _isLoading) ...[
+                  const SizedBox(height: 20),
+                  const LoadingRows(count: 5),
+                ] else if (page == null)
+                  StatusView.unavailable(onRetry: _load),
+                ..._sections(page),
+              ],
+              const MiniBarSpace(),
             ],
           ),
-        );
-      },
+        ),
+      ),
     );
   }
+
+  Widget _header(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(pageMargin, 20, pageMargin, 26),
+        child: Row(
+          children: [
+            Expanded(
+              child: FittedText(
+                cache.userName.isEmpty
+                    ? _greeting
+                    : '$_greeting,\n${cache.userName}',
+                size: 25,
+              ),
+            ),
+            const SizedBox(width: 6),
+            if (!network.isOffline)
+              IconButton(
+                tooltip: 'Notifications'.i18n,
+                onPressed: () async {
+                  await push(context, NotificationScreen(_notifications));
+                  await _loadNotifications();
+                },
+                icon: Badge(
+                  isLabelVisible: _notifications.any((n) => n.read == false),
+                  backgroundColor: AlchemyColors.gold,
+                  smallSize: 9,
+                  child: const Icon(LineIcons.bell),
+                ),
+              ),
+            const SizedBox(width: 2),
+            Semantics(
+              button: true,
+              label: 'Profile'.i18n,
+              child: GestureDetector(
+                onTap: () => selectedTab.value = 3,
+                child: Cover(
+                  ImageDetails.fromJson(cache.userPicture),
+                  size: 44,
+                  isRound: true,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
 }
 
-class HomepageRowSection extends StatelessWidget {
-  final HomePageSection section;
-  const HomepageRowSection(this.section, {super.key});
+List<Widget> _sections(HomePage? page) => [
+      if (page?.flowSection != null) HomeSection(page!.flowSection!),
+      if (page?.mainSection != null)
+        HomeSection(page!.mainSection!, cardSize: 210),
+      for (final HomePageSection section in page?.sections ?? const [])
+        HomeSection(section),
+    ];
+
+/// Page of a genre, a mood...
+class ChannelScreen extends StatefulWidget {
+  final DeezerChannel channel;
+  const ChannelScreen(this.channel, {super.key});
+
+  @override
+  State<ChannelScreen> createState() => _ChannelScreenState();
+}
+
+class _ChannelScreenState extends State<ChannelScreen> {
+  HomePage? _page;
+  bool _hasFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() => _hasFailed = false);
+    HomePage? page;
+    try {
+      if (await isConnected()) {
+        page = await deezerAPI.getChannel(widget.channel.target ?? '');
+      }
+    } catch (e) {
+      Logger.root.warning('Channel not loaded: $e');
+    }
+    if (!mounted) return;
+    setState(() {
+      _page = page ?? _page;
+      _hasFailed = page == null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlchemyPage(
+        title: widget.channel.title ?? '',
+        onRefresh: _load,
+        children: _page != null
+            ? _sections(_page)
+            : [
+                if (_hasFailed)
+                  StatusView.unavailable(onRetry: _load)
+                else
+                  const LoadingRows(),
+              ],
+      );
+}
+
+/// Six things one tap away: what is loved, what was played lately, the first
+/// playlists. Everything comes from the cache: it is there on the first frame.
+class _QuickAccess extends StatelessWidget {
+  final HomePage? page;
+  const _QuickAccess(this.page);
+
+  static const int _count = 6;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: Listenable.merge([offlineLibrary, network]),
+        builder: (context, _) => _build(context),
+      );
+
+  /// Albums, playlists and artists, the most useful first.
+  List<Object> _items() {
+    final bool isOffline = network.isOffline;
+    final List<Playlist> playlists = cache.favoritePlaylists
+        .where((p) => p.id != null && p.id != cache.favoritesPlaylistId)
+        .where((p) => !isOffline || offlineLibrary.hasPlaylist(p.id))
+        .toList();
+    if (isOffline) return playlists.take(4).toList();
+
+    final List<Album> albums = [];
+    final List<Artist> artists = [];
+    final Set<String?> seen = {null, ''};
+    for (final Track track in cache.history.reversed.take(200)) {
+      final Album? album = track.album;
+      if (album?.title != null && seen.add(album!.id)) {
+        albums.add(Album(
+          id: album.id,
+          title: album.title,
+          image: album.image?.thumb == null ? track.image : album.image,
+          artists: track.artists,
+        ));
+      }
+      final Artist? artist = track.artists?.firstOrNull;
+      if (artist?.image?.thumb != null && seen.add(artist!.id)) {
+        artists.add(artist);
+      }
+    }
+    final List<Object> suggested = [
+      for (final HomePageSection? section in [
+        page?.mainSection,
+        ...?page?.sections,
+      ])
+        for (final HomePageItem? item in section?.items ?? const [])
+          if (item?.value case final Object value
+              when value is Playlist || value is Album)
+            value,
+    ];
+    // A mix first, then whatever is left. A name comes once: an album and its
+    // playlist, side by side, look like a mistake
+    final Set<String> names = {};
+    return [
+      ...albums.take(2),
+      ...playlists.take(2),
+      ...artists.take(1),
+      ...playlists.skip(2),
+      ...albums.skip(2),
+      ...suggested,
+    ].where((item) => names.add(_nameOf(item))).take(_count - 1).toList();
+  }
+
+  static String _nameOf(Object item) =>
+      switch (item) {
+        Playlist(:final title) => title,
+        Album(:final title) => title,
+        Artist(:final name) => name,
+        _ => null,
+      } ??
+      '';
+
+  Widget _build(BuildContext context) {
+    if (cache.favoritesPlaylistId.isEmpty) return const SizedBox.shrink();
+    final List<Widget> tiles = [
+      _tile(
+        context,
+        title: 'Favorites'.i18n,
+        cover: const ColoredBox(
+          color: AlchemyColors.gold,
+          child: Icon(
+            LineIcons.heart_fill,
+            color: AlchemyColors.onGold,
+            size: 32,
+          ),
+        ),
+        onTap: () => push(
+          context,
+          PlaylistDetails(Playlist(id: cache.favoritesPlaylistId)),
+        ),
+      ),
+      if (network.isOffline)
+        _tile(
+          context,
+          title: 'Downloads'.i18n,
+          cover: ColoredBox(
+            color: Theme.of(context).primaryColor,
+            child: Icon(
+              LineIcons.download,
+              color: Theme.of(context).colorScheme.onPrimary,
+              size: 26,
+            ),
+          ),
+          onTap: () => push(context, const DownloadedScreen()),
+        ),
+      for (final Object item in _items())
+        _tile(
+          context,
+          title: _nameOf(item),
+          cover: CachedImage(
+            url: switch (item) {
+                  Playlist(:final image) => image,
+                  Album(:final image) => image,
+                  Artist(:final image) => image,
+                  _ => null,
+                }
+                    ?.thumb ??
+                '',
+            width: 56,
+            height: 56,
+          ),
+          onTap: () => openItem(context, item),
+          onHold: () => switch (item) {
+            Playlist() =>
+              MenuSheet().defaultPlaylistMenu(item, context: context),
+            Album() => MenuSheet().defaultAlbumMenu(item, context: context),
+            Artist() => MenuSheet().defaultArtistMenu(item, context: context),
+            _ => null,
+          },
+        ),
+    ];
+    // No hole at the end
+    if (tiles.length.isOdd && tiles.length > 1) tiles.removeLast();
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: pageMargin),
+      child: Column(
+        children: [
+          for (int i = 0; i < tiles.length; i += 2)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                children: [
+                  Expanded(child: tiles[i]),
+                  if (i + 1 < tiles.length) ...[
+                    const SizedBox(width: 10),
+                    Expanded(child: tiles[i + 1]),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tile(
+    BuildContext context, {
+    required String title,
+    required Widget cover,
+    required VoidCallback onTap,
+    VoidCallback? onHold,
+  }) =>
+      Material(
+        color: AlchemyPalette.of(context).tile,
+        borderRadius: BorderRadius.circular(14),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          onLongPress: onHold,
+          child: SizedBox(
+            height: 56,
+            child: Row(
+              children: [
+                SizedBox.square(dimension: 56, child: cover),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FittedText(
+                    title,
+                    size: 14,
+                    style: (size) => TextStyle(
+                      fontSize: size,
+                      height: 1.2,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+            ),
+          ),
+        ),
+      );
+}
+
+/// Home without a network: only things that play.
+class _OfflineHome extends StatefulWidget {
+  const _OfflineHome();
+
+  @override
+  State<_OfflineHome> createState() => _OfflineHomeState();
+}
+
+class _OfflineHomeState extends State<_OfflineHome> {
+  List<Playlist> _playlists = const [];
+  List<Album> _albums = const [];
+  List<Artist> _artists = const [];
+  List<Show> _shows = const [];
+  bool _isReady = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+    offlineLibrary.addListener(_load);
+  }
+
+  @override
+  void dispose() {
+    offlineLibrary.removeListener(_load);
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final List<Playlist> playlists =
+        await offlineLibrary.playlists(except: cache.favoritesPlaylistId);
+    final List<Album> albums = await offlineLibrary.albums(withPartial: true);
+    final List<Artist> artists = await offlineLibrary.artists();
+    final List<Show> shows = await offlineLibrary.shows();
+    if (!mounted) return;
+    setState(() {
+      _playlists = playlists;
+      _albums = albums;
+      _artists = artists;
+      _shows = shows;
+      _isReady = true;
+    });
+  }
+
+  /// Last tracks played, without repeats, that are on the device
+  List<Track> get _recents {
+    final Set<String> seen = {};
+    return cache.history.reversed
+        .where((t) => offlineLibrary.hasTrack(t.id) && seen.add(t.id!))
+        .take(5)
+        .toList();
+  }
 
   @override
   Widget build(BuildContext context) {
+    if (!_isReady) return const LoadingRows(count: 4);
+    if (offlineLibrary.isEmpty) {
+      return StatusView(
+        icon: LineIcons.download,
+        title: 'Nothing downloaded yet'.i18n,
+        message:
+            'Tap the arrow of an album or a playlist: it will play here without a network.'
+                .i18n,
+      );
+    }
+    final List<Track> recents = _recents;
     return Column(
-      mainAxisAlignment: MainAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        ListTile(
-          title: Padding(
-            padding: const EdgeInsets.fromLTRB(8.0, 12.0, 8.0, 16.0),
-            child: Text(
-              section.title ?? '',
-              textAlign: TextAlign.left,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style:
-                  const TextStyle(fontSize: 22.0, fontWeight: FontWeight.bold),
-            ),
-          ),
-          onTap: (section.hasMore ?? false)
-              ? () => Navigator.of(context).push(
-                    MaterialPageRoute(
-                      builder: (context) => Scaffold(
-                        appBar: FreezerAppBar(section.title ?? ''),
-                        body: HomePageScreen(
-                          channel: DeezerChannel(target: section.pagePath),
-                        ),
-                      ),
-                    ),
-                  )
-              : null,
-          trailing: (section.hasMore ?? false)
-              ? Icon(
-                  AlchemyIcons.chevron_end,
-                  size: 15,
-                )
-              : null,
+        const Padding(
+          padding: EdgeInsets.fromLTRB(pageMargin, 8, pageMargin, 0),
+          child: _OfflineFlowCard(),
         ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 8.0),
-          child: Padding(
-            padding: const EdgeInsets.only(left: 8.0),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.start,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: List.generate((section.items?.length ?? 0), (j) {
-                //Show item
-                HomePageItem item = section.items![j] ?? HomePageItem();
-                return HomePageItemWidget(item);
-              }),
-            ),
+        if (_playlists.isNotEmpty) ...[
+          SectionTitle(
+            'Your Playlists'.i18n,
+            onTap: () => push(context, const LibraryPlaylists()),
           ),
-        )
+          CardList(
+            count: _playlists.length,
+            builder: (context, i) => PlaylistCard(_playlists[i]),
+          ),
+        ],
+        if (recents.isNotEmpty) ...[
+          SectionTitle(
+            'Recently played'.i18n,
+            onTap: () => push(context, const HistoryScreen()),
+          ),
+          for (final Track track in recents)
+            TrackTile(
+              track,
+              key: ValueKey(track.id),
+              onTap: () => GetIt.I<AudioPlayerHandler>().playFromTrackList(
+                recents,
+                track.id ?? '',
+                QueueSource(text: 'History'.i18n, source: 'history'),
+              ),
+            ),
+        ],
+        if (_albums.isNotEmpty) ...[
+          SectionTitle('Albums'.i18n),
+          CardList(
+            count: _albums.length,
+            builder: (context, i) => AlbumCard(_albums[i]),
+          ),
+        ],
+        if (_artists.isNotEmpty) ...[
+          SectionTitle('Artists'.i18n),
+          CardList(
+            count: _artists.length,
+            size: 112,
+            hasSubtitle: false,
+            builder: (context, i) => ArtistCard(_artists[i], size: 112),
+          ),
+        ],
+        if (_shows.isNotEmpty) ...[
+          SectionTitle('Podcasts'.i18n),
+          CardList(
+            count: _shows.length,
+            builder: (context, i) => ShowCard(_shows[i]),
+          ),
+        ],
       ],
     );
   }
 }
 
-class HomePageGridSection extends StatelessWidget {
-  final HomePageSection section;
-  const HomePageGridSection(this.section, {super.key});
+/// Endless mix of what is on the device.
+class _OfflineFlowCard extends StatelessWidget {
+  const _OfflineFlowCard();
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding:
-          const EdgeInsets.symmetric(horizontal: 4.0, vertical: 2.0),
-      title: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 4.0, horizontal: 6.0),
-        child: Text(
-          section.title ?? '',
-          textAlign: TextAlign.left,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(fontSize: 20.0, fontWeight: FontWeight.w900),
+    final Color liquid = Theme.of(context).primaryColor;
+    final Color onLiquid = Theme.of(context).colorScheme.onPrimary;
+    return Material(
+      color: liquid,
+      borderRadius: BorderRadius.circular(28),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => GetIt.I<AudioPlayerHandler>()
+            .playFromSmartTrackList(SmartTrackList(id: 'flow')),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 18, 20),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Offline Flow'.i18n,
+                      style: displayStyle(19, color: onLiquid),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'A mix of your downloads, led by what you love.'.i18n,
+                      style: TextStyle(
+                        fontSize: 14.5,
+                        height: 1.3,
+                        fontWeight: FontWeight.w500,
+                        color: onLiquid,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 16),
+              CircleAvatar(
+                radius: 27,
+                backgroundColor: onLiquid,
+                child: Icon(LineIcons.play, size: 24, color: liquid),
+              ),
+            ],
+          ),
         ),
       ),
-      subtitle: Wrap(
-        alignment: WrapAlignment.spaceAround,
-        children: List.generate(section.items!.length, (i) {
-          //Item
-          return HomePageItemWidget(section.items![i] ?? HomePageItem());
-        }),
-      ),
     );
   }
 }
 
-class HomePageItemWidget extends StatelessWidget {
-  final HomePageItem item;
-  const HomePageItemWidget(this.item, {super.key});
+/// A row, or a grid, of anything Deezer puts forward.
+class HomeSection extends StatelessWidget {
+  final HomePageSection section;
+
+  /// Of the covers
+  final double cardSize;
+  const HomeSection(this.section, {this.cardSize = 136, super.key});
 
   @override
   Widget build(BuildContext context) {
-    switch (item.type) {
-      case HomePageItemType.FLOW:
-        return FlowTrackListTile(
-          item.value,
-          onTap: () {
-            DeezerFlow deezerFlow = item.value;
-            GetIt.I<AudioPlayerHandler>().playFromSmartTrackList(SmartTrackList(
-                id: 'flow', title: deezerFlow.title, flowType: deezerFlow.id));
-          },
-        );
-      case HomePageItemType.SMARTTRACKLIST:
-        return SmartTrackListTile(
-          item.value,
-          onTap: () {
-            GetIt.I<AudioPlayerHandler>().playFromSmartTrackList(item.value);
-          },
-        );
-      case HomePageItemType.ALBUM:
-        return AlbumCard(
-          item.value,
-          onTap: () {
-            Navigator.of(context).push(MaterialPageRoute(
-                builder: (context) => AlbumDetails(item.value)));
-          },
-          onHold: () {
-            MenuSheet m = MenuSheet();
-            m.defaultAlbumMenu(item.value, context: context);
-          },
-        );
-      case HomePageItemType.ARTIST:
-        return ArtistTile(
-          item.value,
-          onTap: () {
-            Navigator.of(context).push(MaterialPageRoute(
-                builder: (context) => ArtistDetails(item.value)));
-          },
-          onHold: () {
-            MenuSheet m = MenuSheet();
-            m.defaultArtistMenu(item.value, context: context);
-          },
-        );
-      case HomePageItemType.PLAYLIST:
-        return PlaylistCardTile(
-          item.value,
-          onTap: () {
-            Navigator.of(context).push(MaterialPageRoute(
-                builder: (context) => PlaylistDetails(item.value)));
-          },
-          onHold: () {
-            MenuSheet m = MenuSheet();
-            m.defaultPlaylistMenu(item.value, context: context);
-          },
-        );
-      case HomePageItemType.CHANNEL:
-        return ChannelTile(
-          item.value,
-          onTap: () {
-            Navigator.of(context).push(MaterialPageRoute(
-                builder: (context) => Scaffold(
-                      appBar: FreezerAppBar(item.value.title.toString()),
-                      body: SingleChildScrollView(
-                          child: HomePageScreen(
-                        channel: item.value,
-                      )),
-                    )));
-          },
-        );
-      case HomePageItemType.SHOW:
-        return ShowCard(
-          item.value,
-          onTap: () {
-            Navigator.of(context).push(MaterialPageRoute(
-                builder: (context) => ShowScreen(item.value)));
-          },
-        );
-      case HomePageItemType.GAME:
-        return ChannelTile(
-          item.value,
-          onTap: () {
-            Navigator.of(context).push(
-                MaterialPageRoute(builder: (context) => GamePageScreen()));
-          },
-        );
-      default:
-        return const SizedBox(height: 0, width: 0);
-    }
-  }
-}
-
-class FreezerTitle extends StatelessWidget {
-  const FreezerTitle({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 24, 0, 8),
-      child: Row(
-        mainAxisSize: MainAxisSize.max,
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: <Widget>[
-          Image.asset(
-            'assets/banner.png',
-            width: MediaQuery.of(context).orientation == Orientation.portrait
-                ? MediaQuery.of(context).size.width * 0.9
-                : MediaQuery.of(context).size.height * 0.2,
+    final List<HomePageItem> items = [
+      for (final HomePageItem? item in section.items ?? const [])
+        if (item != null) item,
+    ];
+    if (items.isEmpty) return const SizedBox.shrink();
+    final List<DeezerFlow> flows = [
+      for (final HomePageItem item in items)
+        if (item.value case final DeezerFlow flow) flow,
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionTitle(
+          section.title ?? '',
+          onTap: section.hasMore ?? false
+              ? () => push(
+                    context,
+                    ChannelScreen(DeezerChannel(
+                      title: section.title,
+                      target: section.pagePath,
+                    )),
+                  )
+              : null,
+        ),
+        if (flows.length == items.length)
+          FlowRow(flows)
+        else if (section.layout == HomePageSectionLayout.GRID)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: pageMargin - 5),
+            child: _grid(items),
+          )
+        else
+          SizedBox(
+            height: _heightOf(context, items, cardSize),
+            child: ListView.builder(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: pageMargin - 5),
+              itemCount: items.length,
+              // Each at its own height: a row may mix several kinds
+              itemBuilder: (context, i) => Align(
+                alignment: Alignment.topCenter,
+                widthFactor: 1,
+                child: HomeItem(items[i], size: cardSize),
+              ),
+            ),
           ),
-        ],
-      ),
+      ],
     );
   }
+
+  /// Rows only build what is visible, which needs a height known in advance.
+  static double _heightOf(
+      BuildContext context, List<HomePageItem> items, double size) {
+    double height = 0;
+    for (final HomePageItem item in items) {
+      final (double cover, double text) = switch (item.type) {
+        HomePageItemType.FLOW => (96, 40),
+        HomePageItemType.CHANNEL || HomePageItemType.GAME => (
+            ChannelTile.height + 10,
+            0
+          ),
+        HomePageItemType.ARTIST => (size, 40),
+        _ => (size, 62),
+      };
+      final double total = cover + MediaQuery.textScalerOf(context).scale(text);
+      if (total > height) height = total;
+    }
+    return height;
+  }
+
+  Widget _grid(List<HomePageItem> items) => LayoutBuilder(
+        builder: (context, constraints) {
+          final bool isChannels = items.every((i) =>
+              i.type == HomePageItemType.CHANNEL ||
+              i.type == HomePageItemType.GAME);
+          final int columns =
+              (constraints.maxWidth / (isChannels ? 178 : 150)).floor();
+          return Wrap(
+            children: [
+              for (final HomePageItem item in items)
+                SizedBox(
+                  width: constraints.maxWidth / (columns < 1 ? 1 : columns),
+                  child: Center(child: HomeItem(item, isCell: true)),
+                ),
+            ],
+          );
+        },
+      );
+}
+
+class HomeItem extends StatelessWidget {
+  final HomePageItem item;
+  final double size;
+
+  /// Takes the width of its cell in a grid
+  final bool isCell;
+  const HomeItem(this.item, {this.size = 136, this.isCell = false, super.key});
+
+  @override
+  Widget build(BuildContext context) => switch (item.value) {
+        final DeezerFlow flow => FlowTrackListTile(
+            flow,
+            onTap: () => GetIt.I<AudioPlayerHandler>().playFromSmartTrackList(
+                SmartTrackList(
+                    id: 'flow', title: flow.title, flowType: flow.id)),
+          ),
+        final SmartTrackList list => SmartTrackListTile(
+            list,
+            size: size,
+            onTap: () =>
+                GetIt.I<AudioPlayerHandler>().playFromSmartTrackList(list),
+          ),
+        final Album album => AlbumCard(album, size: size),
+        final Artist artist => ArtistCard(artist, size: size),
+        final Playlist playlist => PlaylistCard(playlist, size: size),
+        final Show show => ShowCard(show, size: size),
+        final DeezerChannel channel => Padding(
+            padding: const EdgeInsets.all(5),
+            child: ChannelTile(
+            channel,
+            width: isCell ? double.infinity : 172,
+            onTap: () => push(
+              context,
+              item.type == HomePageItemType.GAME
+                  ? const GamePageScreen()
+                  : ChannelScreen(channel),
+            ),
+          )),
+        _ => const SizedBox.shrink(),
+      };
 }
 
 class GamePageScreen extends StatefulWidget {
-  final HomePage? homePage;
-  const GamePageScreen({this.homePage, super.key});
+  const GamePageScreen({super.key});
 
   @override
-  _GamePageScreenState createState() => _GamePageScreenState();
+  State<GamePageScreen> createState() => _GamePageScreenState();
 }
 
 class _GamePageScreenState extends State<GamePageScreen> {
-  List<Playlist> _games = [];
-  List<Playlist> _page = [];
-
-  Future<void> _userGames() async {
-    List<Playlist> gamePage = await deezerAPI.getUserGames();
-    setState(() {
-      _page = gamePage;
-    });
-  }
-
-  Future<void> _loadGames() async {
-    List<Playlist> games = await deezerAPI.getMusicQuizzes();
-    games.shuffle();
-    setState(() {
-      _games = games;
-    });
-  }
+  List<Playlist>? _mine;
+  List<Playlist>? _quizzes;
 
   @override
   void initState() {
     super.initState();
-    _userGames();
-    _loadGames();
+    _load();
+  }
+
+  Future<void> _load() async {
+    Future<List<Playlist>> read(Future<List<Playlist>> Function() get) async {
+      try {
+        return await isConnected() ? await get() : const [];
+      } catch (e) {
+        Logger.root.warning('Quizzes not loaded: $e');
+        return const [];
+      }
+    }
+
+    final (List<Playlist> mine, List<Playlist> quizzes) = await (
+      read(deezerAPI.getUserGames),
+      read(deezerAPI.getMusicQuizzes),
+    ).wait;
+    if (!mounted) return;
+    setState(() {
+      _mine = mine;
+      _quizzes = [...quizzes]..shuffle();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: FreezerAppBar('Music Quizzes'.i18n),
-      body: ListView(
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-            child: Text(
-              'Quizzes for you :'.i18n,
-              style: const TextStyle(
-                  fontFamily: 'Poppins',
-                  fontWeight: FontWeight.bold,
-                  fontSize: 24),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: SizedBox(
-              height: 250,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: List.generate(
-                  min(10, _page.length),
-                  (int i) => LargePlaylistTile(
-                    _page[i],
-                    onTap: () =>
-                        Navigator.of(context, rootNavigator: true).push(
-                      MaterialPageRoute(
-                          builder: (context) =>
-                              BlindTestChoiceScreen(_page[i])),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-            child: Text(
-              'Deezer quizzes :'.i18n,
-              style: const TextStyle(
-                  fontFamily: 'Poppins',
-                  fontWeight: FontWeight.bold,
-                  fontSize: 24),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: SizedBox(
-              height: 250,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: List.generate(
-                  min(10, _games.length),
-                  (int i) => LargePlaylistTile(
-                    _games[i],
-                    onTap: () =>
-                        Navigator.of(context, rootNavigator: true).push(
-                      MaterialPageRoute(
-                          builder: (context) =>
-                              BlindTestChoiceScreen(_games[i])),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          ListenableBuilder(
-              listenable: playerBarState,
-              builder: (BuildContext context, Widget? child) {
-                return AnimatedPadding(
-                  duration: const Duration(milliseconds: 200),
-                  padding:
-                      EdgeInsets.only(bottom: playerBarState.state ? 80 : 0),
-                );
-              }),
-        ],
-      ),
+    final bool isEmpty = (_mine?.isEmpty ?? false) &&
+        (_quizzes?.isEmpty ?? false);
+    return AlchemyPage(
+      title: 'Music Quizzes'.i18n,
+      onRefresh: _load,
+      children: [
+        if (_mine == null) const LoadingRows(),
+        if (isEmpty) StatusView.unavailable(onRetry: _load),
+        ..._row('Quizzes for you'.i18n, _mine),
+        ..._row('Deezer quizzes'.i18n, _quizzes),
+      ],
     );
   }
+
+  List<Widget> _row(String title, List<Playlist>? games) => [
+        if (games?.isNotEmpty ?? false) ...[
+          SectionTitle(title),
+          CardList(
+            count: games!.length > 10 ? 10 : games.length,
+            size: 190,
+            builder: (context, i) => PlaylistCard(
+              games[i],
+              size: 190,
+              onTap: () => Navigator.of(context, rootNavigator: true).push(
+                MaterialPageRoute<void>(
+                  builder: (context) => BlindTestChoiceScreen(games[i]),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ];
 }

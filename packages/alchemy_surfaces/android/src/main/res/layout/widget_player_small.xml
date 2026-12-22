@@ -1,0 +1,62 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/liquid"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/preview_player" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="12dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="10dp"
+        android:paddingBottom="10dp">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/cover"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:adjustViewBounds="true"
+                android:importantForAccessibility="no"
+                android:maxWidth="72dp"
+                android:maxHeight="72dp"
+                android:scaleType="fitStart"
+                android:src="@drawable/widget_no_cover" />
+
+            <ImageView
+                android:id="@+id/toggle"
+                style="@style/WidgetButton"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/widget_button"
+                android:contentDescription="@string/widget_play"
+                android:src="@drawable/ic_play" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/title"
+            style="@style/WidgetTitle"
+            android:layout_marginTop="6dp"
+            android:text="Alchemy" />
+
+        <TextView
+            android:id="@+id/artist"
+            style="@style/WidgetArtist"
+            android:text="@string/widget_nothing" />
+    </LinearLayout>
+</FrameLayout>

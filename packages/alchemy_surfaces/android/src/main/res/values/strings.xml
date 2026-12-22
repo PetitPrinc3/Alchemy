@@ -1,0 +1,20 @@
+<resources>
+    <string name="widget_player">Alchemy player</string>
+    <string name="widget_player_description">What is playing, with its liquid. Works without opening the app.</string>
+    <string name="widget_shortcuts">Alchemy shortcuts</string>
+    <string name="widget_shortcuts_description">Favorites, Flow, downloads and search, one tap away.</string>
+    <string name="widget_nothing">Tap play to go on</string>
+    <string name="widget_play">Play</string>
+    <string name="widget_pause">Pause</string>
+    <string name="widget_previous">Previous track</string>
+    <string name="widget_next">Next track</string>
+    <string name="widget_love">Add to favorites</string>
+    <string name="widget_unlove">Remove from favorites</string>
+    <string name="shortcut_loved">Favorites</string>
+    <string name="shortcut_flow" translatable="false">Flow</string>
+    <string name="shortcut_offline">Downloads</string>
+    <string name="shortcut_search">Search</string>
+    <string name="wallpaper_wave">Alchemy wave</string>
+    <string name="wallpaper_author" translatable="false">PetitPrince</string>
+    <string name="wallpaper_description">A liquid that rises with the song, in the color of its cover.</string>
+</resources>

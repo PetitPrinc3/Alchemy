@@ -7,22 +7,22 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:http/http.dart' as http;
 import 'package:markdown_widget/markdown_widget.dart';
-import 'package:markdown_widget/widget/all.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:logging/logging.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
-import 'package:alchemy/fonts/alchemy_icons.dart';
-import 'package:alchemy/main.dart';
+import 'package:alchemy/fonts/line_icons.dart';
 import 'package:alchemy/settings.dart';
 
 import '../api/cache.dart';
 import '../api/download.dart';
 import '../translations.i18n.dart';
+import '../ui/components.dart';
 import '../ui/elements.dart';
-import '../ui/error.dart';
+import '../ui/theme.dart';
+import '../utils/connectivity.dart';
 import '../utils/version.dart';
 
 class UpdaterScreen extends StatefulWidget {
@@ -80,8 +80,12 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
       }
     } catch (e, st) {
       Logger.root.severe('Failed to load latest release', e, st);
-      _error = true;
-      _loading = false;
+      if (mounted) {
+        setState(() {
+          _error = true;
+          _loading = false;
+        });
+      }
     }
   }
 
@@ -122,15 +126,19 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
           p.join((await getExternalStorageDirectory())!.path, 'update.apk');
       File file = File(path);
       IOSink fileSink = file.openWrite();
-      //Update progress
-      Future.doWhile(() async {
-        int received = await file.length();
-        if (mounted) setState(() => _progress = received / size!.toInt());
-        return received != size;
-      });
-      //Pipe
-      await res.stream.pipe(fileSink);
-      fileSink.close();
+      //Write to the file, updating the progress
+      int received = 0;
+      int shownPercent = -1;
+      await res.stream.map((chunk) {
+        received += chunk.length;
+        final int percent = (size == null) ? 0 : received * 100 ~/ size;
+        if (mounted && percent != shownPercent) {
+          shownPercent = percent;
+          setState(() => _progress = percent / 100);
+        }
+        return chunk;
+      }).pipe(fileSink); // Closes the file when done
+      client.close();
 
       OpenFilex.open(path);
 
@@ -157,147 +165,74 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
 
   @override
   void initState() {
-    _load();
     super.initState();
+    _load();
   }
 
   @override
   Widget build(BuildContext context) {
-    ScrollController scrollController = ScrollController();
-    return Scaffold(
-      appBar: FreezerAppBar('Updates'.i18n),
-      body: ListView(
-        controller: scrollController,
-        children: [
-          if (_error) const ErrorScreen(),
-          if (_loading)
-            const Padding(
-              padding: EdgeInsets.all(8.0),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [CircularProgressIndicator()],
+    final DeezerLatest? latest = _latestRelease;
+    final bool isOutdated = latest != null && latest.version > _currentVersion;
+    return AlchemyPage(
+      title: 'Updates'.i18n,
+      children: [
+        if (_loading)
+          const LoadingRows()
+        else if (_error || latest == null)
+          StatusView.unavailable(onRetry: () {
+            setState(() {
+              _loading = true;
+              _error = false;
+            });
+            _load();
+          })
+        else ...[
+          StatusView(
+            icon: isOutdated ? LineIcons.rocket : LineIcons.check,
+            title: isOutdated
+                ? 'New update available!'.i18n
+                : 'You are running the latest version!'.i18n,
+            message: isOutdated
+                ? '$_currentVersion → ${latest.version}'
+                : '$_currentVersion',
+            action: isOutdated && _versionDownload != null && _buttonEnabled
+                ? 'Download and install'.i18n
+                : null,
+            onAction: () {
+              setState(() => _buttonEnabled = false);
+              _download();
+            },
+          ),
+          if (!_buttonEnabled)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 48),
+              child: LinearProgressIndicator(
+                value: _progress == 0 ? null : _progress,
+                minHeight: 6,
+                borderRadius: BorderRadius.circular(3),
               ),
             ),
-          if (!_error &&
-              !_loading &&
-              (_latestRelease?.version ?? Version(0, 0, 0)) <= _currentVersion)
+          if (isOutdated && _versionDownload == null)
+            Text(
+              '${'Unsupported platform!'.i18n} $_arch',
+              textAlign: TextAlign.center,
+            ),
+          if (latest.changelog.isNotEmpty) ...[
+            SectionTitle("What's new".i18n),
             Padding(
-              padding: const EdgeInsets.all(8.0),
-              child: Text('You are running the latest version!'.i18n,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                      fontSize: 26.0, fontWeight: FontWeight.bold)),
+              padding: const EdgeInsets.symmetric(horizontal: pageMargin),
+              child: MarkdownWidget(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                config: AlchemyPalette.of(context).brightness == Brightness.dark
+                    ? MarkdownConfig.darkConfig
+                    : MarkdownConfig.defaultConfig,
+                data: latest.changelog,
+              ),
             ),
-          if (!_error &&
-              !_loading &&
-              (_latestRelease?.version ?? Version(0, 0, 0)) <= _currentVersion)
-            ExpansionTile(
-              textColor: Theme.of(context).textTheme.bodyMedium?.color,
-              iconColor: Theme.of(context).textTheme.bodyMedium?.color,
-              collapsedTextColor: Settings.secondaryText,
-              collapsedIconColor: Settings.secondaryText,
-              leading: Icon(AlchemyIcons.release_notes),
-              title: Text('See changelog'),
-              children: [
-                MarkdownWidget(
-                  padding: EdgeInsets.symmetric(horizontal: 16),
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  data: _latestRelease?.changelog ?? '',
-                ),
-              ],
-            ),
-          if (!_error &&
-              !_loading &&
-              (_latestRelease?.version ?? Version(0, 0, 0)) > _currentVersion)
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(8.0),
-                  child: Text(
-                    'New update available!'.i18n +
-                        ' ' +
-                        _latestRelease!.version.toString(),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                        fontSize: 20.0, fontWeight: FontWeight.bold),
-                  ),
-                ),
-                Text(
-                  'Current version: ' + _currentVersion.toString(),
-                  style: const TextStyle(
-                      fontSize: 14.0, fontStyle: FontStyle.italic),
-                ),
-                Container(height: 8.0),
-                const FreezerDivider(),
-                Container(height: 8.0),
-                const Text(
-                  'Changelog',
-                  style: TextStyle(fontSize: 20.0, fontWeight: FontWeight.bold),
-                ),
-                Container(height: 8.0),
-                const FreezerDivider(),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min, // Changed from max
-                    children: [
-                      MarkdownWidget(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        data: _latestRelease?.changelog ?? '',
-                      ),
-                    ],
-                  ),
-                ),
-                const FreezerDivider(),
-                Container(height: 8.0),
-                //Available download
-                if (_versionDownload != null)
-                  Column(children: [
-                    ElevatedButton(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Theme.of(context).primaryColor,
-                        ),
-                        onPressed: _buttonEnabled
-                            ? () {
-                                if (mounted) {
-                                  setState(() => _buttonEnabled = false);
-                                }
-                                _download();
-                              }
-                            : null,
-                        child: Text(
-                            'Download'.i18n + ' (${_versionDownload?.abi})')),
-                    Padding(
-                      padding: const EdgeInsets.all(8.0),
-                      child: LinearProgressIndicator(
-                        value: _progress,
-                        color: Theme.of(context).primaryColor,
-                      ),
-                    )
-                  ]),
-                //Unsupported arch
-                if (_versionDownload == null)
-                  Text(
-                    'Unsupported platform!'.i18n + ' $_arch',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 16.0),
-                  )
-              ],
-            ),
-          ListenableBuilder(
-              listenable: playerBarState,
-              builder: (BuildContext context, Widget? child) {
-                return AnimatedPadding(
-                  duration: Duration(milliseconds: 200),
-                  padding:
-                      EdgeInsets.only(bottom: playerBarState.state ? 80 : 0),
-                );
-              })
+          ],
         ],
-      ),
+      ],
     );
   }
 }
@@ -323,13 +258,13 @@ class DeezerLatest {
   static Future<DeezerLatest> fetch() async {
     http.Response res = await http.get(
       Uri.parse(
-          'https://api.github.com/repos/PetitPrinc3/DefinitelyNotDeezer/releases/latest'),
+          'https://api.github.com/repos/PetitPrinc3/Alchemy/releases/latest'),
       headers: {'Accept': 'application/vnd.github.v3+json'},
     );
 
     if (res.statusCode != 200) {
       throw Exception(
-          'Failed to load latest version from Github API: $res.statusCode $res.statusMessage');
+          'Failed to load latest version from Github API: ${res.statusCode}');
     }
 
     Map<String, dynamic> data = jsonDecode(res.body);
@@ -350,7 +285,7 @@ class DeezerLatest {
 
     return DeezerLatest(
       versionString: data['tag_name'],
-      changelog: data['body'],
+      changelog: data['body'] ?? '',
       downloads: downloads,
     );
   }
@@ -363,11 +298,13 @@ class DeezerLatest {
         const Duration(hours: 24).inMilliseconds) {
       return;
     }
-    cache.lastUpdateCheck = now;
-    await cache.save();
+    if (!await isConnected()) return;
 
     try {
       final latestVersion = await fetch();
+      // Only once it worked: otherwise a day offline would skip it
+      cache.lastUpdateCheck = now;
+      await cache.save();
 
       //Load current version
       final packageInfo = await PackageInfo.fromPlatform();
@@ -400,11 +337,12 @@ class DeezerLatest {
 
       AndroidNotificationDetails androidNotificationDetails =
           AndroidNotificationDetails(
-        'definitelynotdeezerupdates',
-        'Definitely Not Deezer Updates'.i18n,
-        channelDescription: 'Definitely Not Deezer Updates'.i18n,
-        importance: Importance.high,
-        priority: Priority.high,
+        'alchemy.updates',
+        'Updates'.i18n,
+        channelDescription: 'New versions of Alchemy'.i18n,
+        color: settings.primaryColor,
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
       );
 
       NotificationDetails notificationDetails =

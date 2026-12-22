@@ -1,17 +1,12 @@
 package definitely.not.deezer;
 
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
 import android.app.Service;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.content.pm.ServiceInfo;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Looper;
 import android.os.Bundle;
 import android.os.Handler;
@@ -21,10 +16,6 @@ import android.os.Messenger;
 import android.os.RemoteException;
 import android.util.Log;
 
-import androidx.core.app.ActivityCompat;
-import androidx.core.app.ServiceCompat;
-import androidx.core.app.NotificationCompat;
-import androidx.core.app.NotificationManagerCompat;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -38,7 +29,6 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.channels.FileChannel;
-import java.text.DecimalFormat;
 import java.util.ArrayList;
 
 import javax.net.ssl.HttpsURLConnection;
@@ -61,10 +51,6 @@ public class DownloadService extends Service {
     static final int SERVICE_REGISTER_CLIENT = 10;
     static final int SERVICE_UNREGISTER_CLIENT = 11;
 
-    static final String NOTIFICATION_CHANNEL_ID = "alchemydownloads";
-    static final int NOTIFICATION_ID_START = 6969;
-    static final String NOTIFICATION_GROUP_KEY = "definitely.not.deezer.DOWNLOAD_GROUP";
-
     boolean running = false;
     boolean isUiListening = false;
     DownloadSettings settings;
@@ -74,7 +60,10 @@ public class DownloadService extends Service {
 
     Messenger serviceMessenger;
     Messenger activityMessenger;
-    NotificationManagerCompat notificationManager;
+    DownloadNotification notification;
+    //Since the last start
+    int finishedDownloads = 0;
+    int failedDownloads = 0;
 
     ArrayList<Download> downloads = new ArrayList<>();
     ArrayList<DownloadThread> threads = new ArrayList<>();
@@ -92,8 +81,7 @@ public class DownloadService extends Service {
 
         //Setup notifications
         context = this;
-        notificationManager = NotificationManagerCompat.from(context);
-        createNotificationChannel();
+        notification = new DownloadNotification(this);
         createProgressUpdateHandler();
 
         //Setup logger, deezer api
@@ -107,8 +95,7 @@ public class DownloadService extends Service {
 
     @Override
     public void onDestroy() {
-        //Cancel notifications
-        notificationManager.cancelAll();
+        notification.close();
         //Logger
         logger.close();
         super.onDestroy();
@@ -126,8 +113,13 @@ public class DownloadService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        //Get messenger
-        if (intent != null) {
+        String action = intent == null ? null : intent.getAction();
+        if (DownloadNotification.ACTION_PAUSE.equals(action)) {
+            pause();
+        } else if (DownloadNotification.ACTION_RESUME.equals(action)) {
+            start();
+        } else if (intent != null) {
+            //Get messenger
             activityMessenger = intent.getParcelableExtra("activityMessenger");
         }
 
@@ -136,13 +128,47 @@ public class DownloadService extends Service {
         return START_STICKY;
     }
 
-    //Android O+ Notifications
-    private void createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel channel = new NotificationChannel(NOTIFICATION_CHANNEL_ID, "Downloads", NotificationManager.IMPORTANCE_MIN);
-            NotificationManager nManager = getSystemService(NotificationManager.class);
-            nManager.createNotificationChannel(channel);
+    //Android 15 only gives 6 hours a day to this kind of service, then kills it if it does not stop
+    @Override
+    public void onTimeout(int startId, int fgsType) {
+        Log.w("DownloadService", "Out of time for today");
+        pause();
+    }
+
+    private void start() {
+        //Even without anything to do: the system expects it
+        if (!notification.startForeground()) {
+            updateState(); // Update UI about the failure
+            return;
         }
+        if (settings == null) {
+            //Restarted by the system: only the app knows the settings
+            notification.stopForeground();
+            return;
+        }
+        if (!running) {
+            finishedDownloads = 0;
+            failedDownloads = 0;
+        }
+        running = true;
+        if (downloads.isEmpty())
+            loadDownloads();
+        updateQueue();
+        updateState();
+    }
+
+    private void pause() {
+        stop();
+        notification.showPaused(countQueued() + threads.size());
+    }
+
+    private int countQueued() {
+        int queued = 0;
+        for (int i = 0; i < downloads.size(); i++) {
+            if (downloads.get(i).state == Download.DownloadState.NONE)
+                queued++;
+        }
+        return queued;
     }
 
     //Update download tasks
@@ -154,6 +180,8 @@ public class DownloadService extends Service {
             Download.DownloadState state = threads.get(i).download.state;
             if (state == Download.DownloadState.NONE || state == Download.DownloadState.DONE || state == Download.DownloadState.ERROR || state == Download.DownloadState.DEEZER_ERROR) {
                 Download d = threads.get(i).download;
+                if (state == Download.DownloadState.DONE) finishedDownloads++;
+                else if (state != Download.DownloadState.NONE) failedDownloads++;
                 //Update in queue
                 for (int j = 0; j < downloads.size(); j++) {
                     if (downloads.get(j).id == d.id) {
@@ -203,7 +231,7 @@ public class DownloadService extends Service {
             //Check if last download
             if (threads.isEmpty()) {
                 running = false;
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
+                notification.showFinished(finishedDownloads, failedDownloads);
             }
         }
         //Send updates to UI
@@ -215,13 +243,8 @@ public class DownloadService extends Service {
     private void updateState() {
         Bundle b = new Bundle();
         b.putBoolean("running", running);
-        //Get count of not downloaded tracks
-        int queueSize = 0;
-        for (int i = 0; i < downloads.size(); i++) {
-            if (downloads.get(i).state == Download.DownloadState.NONE)
-                queueSize++;
-        }
-        b.putInt("queueSize", queueSize);
+        //Count of not downloaded tracks
+        b.putInt("queueSize", countQueued());
         sendMessage(SERVICE_ON_STATE_CHANGE, b);
     }
 
@@ -775,13 +798,17 @@ public class DownloadService extends Service {
             //Convert threads to bundles, send to activity;
             Bundle b = new Bundle();
             ArrayList<Bundle> down = new ArrayList<>();
+            ArrayList<Download> active = new ArrayList<>();
             for (int i = 0; i < threads.size(); i++) {
                 //Create bundle
                 Download download = threads.get(i).download;
                 down.add(createProgressBundle(download));
-                //Notification
-                updateNotification(download);
+                if (download.state == Download.DownloadState.DOWNLOADING || download.state == Download.DownloadState.POST)
+                    active.add(download);
             }
+            //Notification
+            if (running)
+                notification.showProgress(active, finishedDownloads + failedDownloads, countQueued());
             b.putParcelableArrayList("downloads", down);
             sendMessage(SERVICE_ON_PROGRESS, b);
         }
@@ -801,47 +828,6 @@ public class DownloadService extends Service {
         return bundle;
     }
 
-    private void updateNotification(Download download) {
-        //Cancel notification for done/none/error downloads
-        if (download.state == Download.DownloadState.NONE || download.state.getValue() >= 3) {
-            notificationManager.cancel(NOTIFICATION_ID_START + 1 + download.id);
-            return;
-        }
-
-        NotificationCompat.Builder notificationBuilder = new NotificationCompat.Builder(context, DownloadService.NOTIFICATION_CHANNEL_ID)
-                .setContentTitle(download.title)
-                .setSmallIcon(R.drawable.ic_logo)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setGroup(NOTIFICATION_GROUP_KEY);
-
-        //Show progress when downloading
-        if (download.state == Download.DownloadState.DOWNLOADING) {
-            if (download.filesize <= 0) download.filesize = 1;
-            notificationBuilder.setContentText(String.format("%s / %s", formatFilesize(download.received), formatFilesize(download.filesize)));
-            notificationBuilder.setProgress(100, (int) ((download.received / (float) download.filesize) * 100), false);
-        }
-
-        //Indeterminate on PostProcess
-        if (download.state == Download.DownloadState.POST) {
-            //TODO: Use strings
-            notificationBuilder.setContentText("Post processing...");
-            notificationBuilder.setProgress(1, 1, true);
-        }
-
-        if (ActivityCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
-            notificationManager.notify(NOTIFICATION_ID_START + 1 + download.id, notificationBuilder.build());
-        }
-
-    }
-
-    //https://stackoverflow.com/questions/3263892/format-file-size-as-mb-gb-etc
-    public static String formatFilesize(long size) {
-        if(size <= 0) return "0B";
-        final String[] units = new String[] { "B", "KB", "MB", "GB", "TB" };
-        int digitGroups = (int) (Math.log10(size)/Math.log10(1024));
-        return new DecimalFormat("#,##0.##").format(size/Math.pow(1024, digitGroups)) + " " + units[digitGroups];
-    }
-
     //Handler for incoming messages
     class IncomingHandler extends Handler {
         IncomingHandler(Context context) {
@@ -858,35 +844,7 @@ public class DownloadService extends Service {
 
                 //Start/Resume
                 case SERVICE_START_DOWNLOAD:
-                    running = true;
-
-                    // Attempt to start foreground service HERE
-                    try {
-                        ServiceCompat.startForeground(
-                                DownloadService.this, 
-                                NOTIFICATION_ID_START,
-                                new  NotificationCompat.Builder(context, DownloadService.NOTIFICATION_CHANNEL_ID)
-                                    .setContentTitle("Downloading...")
-                                    .setSmallIcon(R.drawable.ic_logo)
-                                    .setPriority(NotificationCompat.PRIORITY_LOW)
-                                    .setGroup(NOTIFICATION_GROUP_KEY)
-                                    .setGroupSummary(true)
-                                    .build(),
-                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ? ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC : 0
-                        );
-                         Log.i("DownloadService", "Foreground service started via SERVICE_START_DOWNLOAD.");
-
-                    } catch (Exception e) {
-                        Log.e("DownloadService", "ForegroundServiceStartNotAllowedException or other error starting foreground from handleMessage", e);
-                        ServiceCompat.stopForeground(DownloadService.this, ServiceCompat.STOP_FOREGROUND_REMOVE);
-                        running = false; // Maybe reset state if start fails?
-                        updateState(); // Update UI about the failure
-                    }
-
-                    if (downloads.isEmpty())
-                        loadDownloads();
-                    updateQueue();
-                    updateState();
+                    start();
                     break;
 
                 //Load settings
@@ -898,8 +856,7 @@ public class DownloadService extends Service {
 
                 //Stop downloads
                 case SERVICE_STOP_DOWNLOADS:
-                    stop();
-                    ServiceCompat.stopForeground(DownloadService.this, ServiceCompat.STOP_FOREGROUND_REMOVE);
+                    pause();
                     break;
 
                 //Remove download

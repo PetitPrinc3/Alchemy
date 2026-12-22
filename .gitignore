@@ -51,8 +51,8 @@ android/app/.cxx
 .pub-cache/
 .pub/
 /build/
+android/build/
 coverage/
-pubspec.lock
 
 # Web related
 lib/generated_plugin_registrant.dart
@@ -75,12 +75,12 @@ lib/.env
 translations/refreezer.zip
 translations/ReFreezer (translations).zip
 
-#Eternal modules
-custom_navigator
-external_path
-marquee
-move_to_background
-scrobblenaut
-liquid_progress_indicator_v2
-figma_squircle
-sliding_up_panel
+# Former submodules, now fetched by pub
+/custom_navigator
+/external_path
+/marquee
+/move_to_background
+/scrobblenaut
+/liquid_progress_indicator_v2
+/figma_squircle
+/sliding_up_panel

@@ -1,0 +1,19 @@
+group = 'definitely.not.deezer.surfaces'
+version = '1.0'
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'definitely.not.deezer.surfaces'
+    compileSdk 36
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    defaultConfig {
+        minSdk 24
+        consumerProguardFiles 'consumer-rules.pro'
+    }
+}

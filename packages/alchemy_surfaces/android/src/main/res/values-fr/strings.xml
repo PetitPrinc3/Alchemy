@@ -1,0 +1,18 @@
+<resources>
+    <string name="widget_player">Lecteur Alchemy</string>
+    <string name="widget_player_description">Le titre en cours, avec son liquide. Fonctionne sans ouvrir l’application.</string>
+    <string name="widget_shortcuts">Raccourcis Alchemy</string>
+    <string name="widget_shortcuts_description">Favoris, Flow, téléchargements et recherche en un geste.</string>
+    <string name="widget_nothing">Appuyez sur lecture pour reprendre</string>
+    <string name="widget_play">Lecture</string>
+    <string name="widget_pause">Pause</string>
+    <string name="widget_previous">Titre précédent</string>
+    <string name="widget_next">Titre suivant</string>
+    <string name="widget_love">Ajouter aux favoris</string>
+    <string name="widget_unlove">Retirer des favoris</string>
+    <string name="shortcut_loved">Favoris</string>
+    <string name="shortcut_offline">Hors ligne</string>
+    <string name="shortcut_search">Recherche</string>
+    <string name="wallpaper_wave">Vague Alchemy</string>
+    <string name="wallpaper_description">Un liquide qui monte avec le titre, à la couleur de sa pochette.</string>
+</resources>

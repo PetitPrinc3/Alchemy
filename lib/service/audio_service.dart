@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
 import 'package:just_audio/just_audio.dart';
@@ -14,29 +14,53 @@ import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:alchemy/utils/connectivity.dart';
-import 'package:alchemy/utils/env.dart';
 import 'package:rxdart/rxdart.dart';
-import 'package:scrobblenaut/scrobblenaut.dart';
 
 import '../api/cache.dart';
 import '../api/deezer.dart';
+import '../api/episode_progress.dart';
 import '../api/definitions.dart';
+import '../api/lastfm.dart';
+import '../api/music_library.dart';
+import '../api/offline_library.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../ui/android_auto.dart';
+import '../ui/cached_image.dart';
+import '../ui/theme.dart';
+import '../utils/json_file.dart';
 import '../utils/mediaitem_converter.dart';
 
 Future<AudioPlayerHandler> initAudioService() async {
   return await AudioService.init(
     builder: () => AudioPlayerHandler(),
-    config: const AudioServiceConfig(
-        androidNotificationChannelId: 'definitely.not.deezer.audio',
-        androidNotificationChannelName: 'Deezer',
-        androidNotificationOngoing: true,
-        androidStopForegroundOnPause: true,
-        androidNotificationClickStartsActivity: true,
-        androidNotificationChannelDescription: 'Deezer',
-        androidNotificationIcon: 'drawable/ic_logo'),
+    config: AudioServiceConfig(
+      // The name of an existing channel cannot be changed, hence a new one
+      androidNotificationChannelId: 'alchemy.playback',
+      androidNotificationChannelName: 'Playback'.i18n,
+      androidNotificationChannelDescription:
+          'Controls of the track being played'.i18n,
+      androidNotificationIcon: 'drawable/ic_logo',
+      androidNotificationClickStartsActivity: true,
+      notificationColor: AlchemyColors.liquid,
+      // Can be swiped away once paused
+      androidNotificationOngoing: false,
+      androidStopForegroundOnPause: true,
+      // Large enough for the lock screen, small enough to be sent to the system
+      artDownscaleWidth: 640,
+      artDownscaleHeight: 640,
+      rewindInterval: AudioPlayerHandler.jumpLength,
+      fastForwardInterval: AudioPlayerHandler.jumpLength,
+      androidBrowsableRootExtras: const {
+        AndroidContentStyle.supportedKey: true,
+        AndroidContentStyle.browsableHintKey:
+            AndroidContentStyle.gridItemHintValue,
+        AndroidContentStyle.playableHintKey:
+            AndroidContentStyle.gridItemHintValue,
+        // Shows the search button in the car
+        'android.media.browse.SEARCH_SUPPORTED': true,
+      },
+    ),
   );
 }
 
@@ -56,15 +80,10 @@ class AudioPlayerHandler extends BaseAudioHandler
   // Prevent MediaItem change while shuffling or otherwise rearranging the queue by just_audio internals
   bool _rearranging = false;
 
-  Scrobblenaut? _scrobblenaut;
-  bool _scrobblenautReady = false;
+  LastFm? _lastFm;
+  final Completer<void> _queueRestored = Completer<void>();
   // Last logged track id
   String? _loggedTrackId;
-
-  //Visualizer
-  final StreamController _visualizerController = StreamController.broadcast();
-  Stream get visualizerStream => _visualizerController.stream;
-  late StreamSubscription? _visualizerSubscription;
 
   QueueSource? queueSource;
   StreamSubscription? _queueStateSub;
@@ -75,6 +94,10 @@ class AudioPlayerHandler extends BaseAudioHandler
   QueueState get queueState => _queueStateSubject.value;
   int currentIndex = 0;
   int _requestedIndex = -1;
+
+  /// Of the buttons on both sides of the play button, for a podcast
+  static const Duration jumpLength = Duration(seconds: 10);
+  Timer? _episodeTimer;
 
   Future<void> _init() async {
     await _startSession();
@@ -147,25 +170,32 @@ class AudioPlayerHandler extends BaseAudioHandler
       return (queueIndex < queue.length) ? queue[queueIndex] : null;
     }).whereType<MediaItem>().distinct().listen((item) {
       // Change track
-      mediaItem.add(item);
+      mediaItem.add(_withLocalCover(item));
 
       final int queueIndex = queue.value.indexOf(item);
       final int queueLength = queue.value.length;
 
       if (queueLength - queueIndex == 1) {
         Logger.root.info('loaded last track of queue, adding more tracks');
-        _onQueueEnd();
+        unawaited(_onQueueEnd().catchError((Object e) {
+          Logger.root.warning('Could not extend the queue: $e');
+        }));
       }
 
+      _resumeEpisode(item);
       //Save queue
-      _saveQueueToFile();
+      _scheduleQueueSave();
       //Add to history
       _addToHistory(item);
     });
 
     // Propagate all events from the audio player to AudioService clients.
     _player.playbackEventStream
-        .listen(_broadcastState, onError: _playbackError);
+        .listen(_broadcastState, onError: (Object _) {});
+    _player.errorStream.listen(_onPlaybackError);
+
+    // The heart of the notification follows the one of the app
+    musicLibrary.addListener(() => _broadcastState(_player.playbackEvent));
 
     _player.shuffleModeEnabledStream
         .listen((enabled) => _broadcastState(_player.playbackEvent));
@@ -173,8 +203,24 @@ class AudioPlayerHandler extends BaseAudioHandler
     _player.loopModeStream
         .listen((mode) => _broadcastState(_player.playbackEvent));
 
+    // Every now and then too: Android may close the app without a warning
+    _player.playingStream.distinct().listen((isPlaying) {
+      _episodeTimer?.cancel();
+      if (isPlaying) {
+        _episodeTimer = Timer.periodic(
+            const Duration(seconds: 10), (_) => _saveEpisode());
+      } else {
+        _saveEpisode();
+        unawaited(episodeProgress.flush());
+      }
+    });
+
     _player.processingStateStream.listen((state) {
       if (state == ProcessingState.completed && _player.playing) {
+        final MediaItem? last = _loadedItem;
+        if (last != null && isPodcast(last)) {
+          episodeProgress.finish(last.id, _player.duration ?? last.duration);
+        }
         stop();
         _player.seek(Duration.zero, index: 0);
       }
@@ -185,15 +231,17 @@ class AudioPlayerHandler extends BaseAudioHandler
       if (mediaItem.value == null || !playbackState.value.playing) {
         return;
       }
+      if (mediaItem.value!.id == '0') return; // Blind test
 
-      if (position.inSeconds > (mediaItem.value!.duration!.inSeconds * 0.75)) {
+      final Duration? duration = mediaItem.value!.duration;
+      if (duration != null && position.inSeconds > duration.inSeconds * 0.75) {
         if (cache.loggedTrackId == mediaItem.value!.id) return;
         cache.loggedTrackId = mediaItem.value!.id;
         cache.save();
 
         //Log to Deezer
         if (settings.logListen) {
-          deezerAPI.logListen(mediaItem.value!.id);
+          musicLibrary.logListen(mediaItem.value!.id);
         }
       }
     });
@@ -201,7 +249,13 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   @override
   Future<void> play() async {
-    _player.play();
+    // Started by the car, a widget or a headset: the queue may not be back yet
+    if (queue.value.isEmpty) {
+      await _queueRestored.future
+          .timeout(const Duration(seconds: 8), onTimeout: () {});
+    }
+    if (_playlist.children.isEmpty) return;
+    unawaited(_player.play());
 
     //Scrobble to LastFM
     MediaItem? newMediaItem = mediaItem.value;
@@ -217,75 +271,191 @@ class AudioPlayerHandler extends BaseAudioHandler
     // Check if the mediaId is for Android Auto
     if (mediaId.startsWith(AndroidAuto.prefix)) {
       // Forward the event to Android Auto
-      await _androidAuto.playItem(mediaId);
+      try {
+        await _androidAuto.playItem(mediaId);
+      } catch (e, st) {
+        Logger.root.warning('Could not play $mediaId', e, st);
+        _showError("This can't be played right now.".i18n);
+      }
       return;
     }
 
     // Handle other mediaIds by seeking to the appropriate item in the queue
     final index = queue.value.indexWhere((item) => item.id == mediaId);
     if (index != -1) {
-      _player.seek(
-        Duration.zero,
-        index:
-            _player.shuffleModeEnabled ? _player.shuffleIndices[index] : index,
-      );
+      await skipToQueueItem(index);
     } else {
       Logger.root.severe('playFromMediaId: MediaItem not found');
     }
   }
 
-  Future<void> playDeezerPreview(String trackToken, String? artUri) async {
-    String previewURI = await deezerAPI.getMediaPreview(trackToken);
-
-    if (previewURI == '') {
-      throw Exception(
-          'Unable to load media preview from API. Are you a premium user ?');
+  /// "Ok Google, play Daft Punk on Alchemy"
+  @override
+  Future<void> playFromSearch(String query,
+      [Map<String, dynamic>? extras]) async {
+    try {
+      await _androidAuto.playSearch(query);
+    } catch (e, st) {
+      Logger.root.warning('Could not play the search "$query"', e, st);
+      _showError('Nothing found'.i18n);
     }
-
-    MediaItem blindTrack = MediaItem(
-        id: '0',
-        title: 'Blind test',
-        duration: Duration(seconds: 30),
-        artist: 'Definitely not Deezer',
-        artUri: Uri.parse(artUri ?? ''));
-
-    await pause();
-    await _playlist.clear();
-    if (previewURI.startsWith('http')) {
-      _playlist
-          .add(ProgressiveAudioSource(Uri.parse(previewURI), tag: blindTrack));
-    }
-    AudioSource.uri(Uri.parse(previewURI), tag: blindTrack);
-    await setShuffleMode(AudioServiceShuffleMode.none);
-    await skipToQueueItem(0);
-    await play();
   }
 
-  Future<void> playBlindTrack(String trackId, String? artUri) async {
-    String previewURI = await deezerAPI.getTrackPreview(trackId);
+  @override
+  Future<List<MediaItem>> search(String query,
+          [Map<String, dynamic>? extras]) =>
+      _androidAuto.search(query);
 
-    if (previewURI == '') {
-      Logger.root.warning('Unable to fetch preview for $trackId');
-      throw Exception('Unable to load media preview from API.');
+  static const String favoriteAction = 'favorite';
+  static const String shuffleAction = 'shuffle';
+  static const String backAction = 'back';
+  static const String forwardAction = 'forward';
+
+  /// Buttons of the notification, of the widgets and of the car.
+  @override
+  Future<dynamic> customAction(String name,
+      [Map<String, dynamic>? extras]) async {
+    switch (name) {
+      case favoriteAction:
+        final MediaItem? item = mediaItem.value;
+        if (item == null || isPodcast(item)) return;
+        final Track track = Track.fromMediaItem(item);
+        await musicLibrary.loveTrack(track, !cache.checkTrackFavorite(track));
+      case shuffleAction:
+        await toggleShuffle();
+      case backAction:
+        await rewind();
+      case forwardAction:
+        await fastForward();
+    }
+  }
+
+  static bool isPodcast(MediaItem item) => item.extras?['showUrl'] != null;
+
+  // ---- Podcasts: each episode goes on from where it was left ----
+
+  /// What the player is on. Unlike [mediaItem], which comes a bit later, it
+  /// always goes with the position.
+  MediaItem? get _loadedItem {
+    final int? index = _player.currentIndex;
+    final List<IndexedAudioSource> sources = _player.sequence;
+    if (index == null || index < 0 || index >= sources.length) return null;
+    return sources[index].tag as MediaItem?;
+  }
+
+  void _saveEpisode() {
+    // While another queue is loading, the position belongs to nothing
+    if (_requestedIndex != -1) return;
+    final MediaItem? item = _loadedItem;
+    if (item == null || !isPodcast(item)) return;
+    episodeProgress.save(
+        item.id, _player.position, _player.duration ?? item.duration);
+  }
+
+  /// The player went to this episode by itself, at its beginning.
+  void _resumeEpisode(MediaItem item) {
+    if (!isPodcast(item) || _requestedIndex != -1) return;
+    final Duration start = episodeProgress.startOf(item.id);
+    if (start == Duration.zero || _player.position > const Duration(seconds: 3)) {
+      return;
+    }
+    unawaited(_player.seek(start));
+  }
+
+  /// Where a source of the player starts, in the order it was given.
+  Duration _startOf(int index) {
+    final AudioSource source = _playlist.children[index];
+    final Object? item = source is IndexedAudioSource ? source.tag : null;
+    return item is MediaItem && isPodcast(item)
+        ? episodeProgress.startOf(item.id)
+        : Duration.zero;
+  }
+
+  Future<void> _jump(Duration offset) {
+    final Duration length =
+        _player.duration ?? mediaItem.value?.duration ?? Duration.zero;
+    Duration target = _player.position + offset;
+    if (target < Duration.zero) target = Duration.zero;
+    // An unknown length must not send back to the beginning
+    if (length > Duration.zero && target > length) target = length;
+    return seek(target);
+  }
+
+  @override
+  Future<void> rewind() => _jump(-jumpLength);
+
+  @override
+  Future<void> fastForward() => _jump(jumpLength);
+
+  /// Says why nothing plays, in the car too, where toasts are not visible.
+  void _showError(String message) {
+    playbackState.add(playbackState.value.copyWith(
+      processingState: AudioProcessingState.error,
+      errorCode: 1,
+      errorMessage: message,
+    ));
+    Fluttertoast.showToast(msg: message, gravity: ToastGravity.BOTTOM);
+    Timer(const Duration(seconds: 3), () {
+      _broadcastState(_player.playbackEvent);
+    });
+  }
+
+  /// The downloaded cover, so that the notification has one without a network.
+  MediaItem _withLocalCover(MediaItem item) {
+    final String? local = imagesDatabase.offlinePath('${item.artUri}');
+    if (local == null) return item;
+    return item.copyWith(
+      artUri: Uri.file(local),
+      extras: {...?item.extras, 'cover': '${item.artUri}'},
+    );
+  }
+
+  /// Plays the extract of a question of a blind test, without its name.
+  ///
+  /// The official ones come with a [mediaToken]. For the others, a downloaded
+  /// track plays from the device, starting anywhere.
+  Future<void> playBlindTest({
+    String? mediaToken,
+    Track? track,
+    String? cover,
+  }) async {
+    const Duration length = Duration(seconds: 30);
+    final MediaItem item = MediaItem(
+      id: '0',
+      title: 'Blind test'.i18n,
+      duration: length,
+      artist: 'Alchemy',
+      artUri: cover == null ? null : Uri.parse(cover),
+    );
+
+    final AudioSource source;
+    if (mediaToken == null && offlineLibrary.hasTrack(track?.id)) {
+      final int room = track!.duration.inSeconds - length.inSeconds;
+      final Duration start = Duration(
+          seconds: room <= 20 ? 0 : 10 + Random().nextInt(room - 19));
+      source = ClippingAudioSource(
+        child: ProgressiveAudioSource(
+            Uri.parse('http://localhost:36958/?id=${track.id}')),
+        start: start,
+        end: start + length,
+        tag: item,
+      );
+    } else {
+      final String url = mediaToken != null
+          ? await deezerAPI.getMediaPreview(mediaToken)
+          : await deezerAPI.getTrackPreview(track?.id ?? '');
+      if (!url.startsWith('http')) {
+        throw Exception('No extract for ${track?.id ?? 'this question'}');
+      }
+      source = ProgressiveAudioSource(Uri.parse(url), tag: item);
     }
 
-    MediaItem blindTrack = MediaItem(
-        id: '0',
-        title: 'Blind test',
-        duration: Duration(seconds: 30),
-        artist: 'Definitely not Deezer',
-        artUri: Uri.parse(artUri ?? ''));
-
-    await pause();
+    await _player.pause();
     await _playlist.clear();
-    if (previewURI.startsWith('http')) {
-      _playlist
-          .add(ProgressiveAudioSource(Uri.parse(previewURI), tag: blindTrack));
-    }
-    AudioSource.uri(Uri.parse(previewURI), tag: blindTrack);
+    await _playlist.add(source);
     await setShuffleMode(AudioServiceShuffleMode.none);
     await skipToQueueItem(0);
-    await play();
+    unawaited(_player.play());
   }
 
   @override
@@ -296,6 +466,8 @@ class AudioPlayerHandler extends BaseAudioHandler
   @override
   Future<void> stop() async {
     Logger.root.info('stopping player');
+    _saveEpisode();
+    await episodeProgress.flush();
     await _player.stop();
     await super.stop();
     Logger.root.info('saving queue');
@@ -376,10 +548,20 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   @override
-  Future<void> skipToNext() => _player.seekToNext();
+  Future<void> skipToNext() {
+    _saveEpisode();
+    return _player.seekToNext();
+  }
 
   @override
   Future<void> skipToPrevious() async {
+    final MediaItem? item = _loadedItem;
+    // Going back to the beginning of an episode would lose where it was left
+    if (item != null && isPodcast(item)) {
+      _saveEpisode();
+      await _player.seekToPrevious();
+      return;
+    }
     if ((_player.position.inSeconds) <= 5) {
       _player.seekToPrevious();
     } else {
@@ -390,15 +572,23 @@ class AudioPlayerHandler extends BaseAudioHandler
   @override
   Future<void> skipToQueueItem(int index) async {
     if (index < 0 || index >= _playlist.children.length) return;
-
-    await _player.seek(
-      Duration.zero,
-      index: _player.shuffleModeEnabled ? _player.shuffleIndices[index] : index,
-    );
+    _saveEpisode();
+    final int source =
+        _player.shuffleModeEnabled ? _player.shuffleIndices[index] : index;
+    await _player.seek(_startOf(source), index: source);
   }
 
   @override
-  Future<void> seek(Duration position) => _player.seek(position);
+  Future<void> seek(Duration position) async {
+    final MediaItem? item = _loadedItem;
+    await _player.seek(position);
+    if (item == null || !isPodcast(item)) return;
+    // Back to the beginning, on purpose this time
+    position < const Duration(seconds: 10)
+        ? episodeProgress.restart(item.id)
+        : episodeProgress.save(
+            item.id, position, _player.duration ?? item.duration);
+  }
 
   @override
   Future<void> setRepeatMode(AudioServiceRepeatMode repeatMode) async {
@@ -420,12 +610,13 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   @override
   Future<void> onTaskRemoved() async {
-    dispose();
+    // Not disposed: the car or a widget may ask for music again
+    await stop();
   }
 
   @override
   Future<void> onNotificationDeleted() async {
-    dispose();
+    await stop();
   }
 
   @override
@@ -434,6 +625,13 @@ class AudioPlayerHandler extends BaseAudioHandler
     Map<String, dynamic>? options,
   ]) async {
     //Android audio callback
+    if (parentMediaId == AudioService.recentRootId) {
+      // Lets the system offer to resume after a restart
+      await _queueRestored.future
+          .timeout(const Duration(seconds: 8), onTimeout: () {});
+      final MediaItem? last = mediaItem.value;
+      return [if (last != null) last];
+    }
     return _androidAuto.getScreen(parentMediaId);
   }
 
@@ -460,23 +658,86 @@ class AudioPlayerHandler extends BaseAudioHandler
         .then((_) => Logger.root.info('audio player initialized!'));
   }
 
+  // The signs of the app, where Android lets it choose them
+  static const MediaControl _previousControl = MediaControl(
+    androidIcon: 'drawable/ic_previous',
+    label: 'Previous',
+    action: MediaAction.skipToPrevious,
+  );
+  static const MediaControl _nextControl = MediaControl(
+    androidIcon: 'drawable/ic_next',
+    label: 'Next',
+    action: MediaAction.skipToNext,
+  );
+  static const MediaControl _rewindControl = MediaControl(
+    androidIcon: 'drawable/ic_back_10',
+    label: '-10 s',
+    action: MediaAction.rewind,
+  );
+  static const MediaControl _fastForwardControl = MediaControl(
+    androidIcon: 'drawable/ic_forward_10',
+    label: '+10 s',
+    action: MediaAction.fastForward,
+  );
+  static const MediaControl _playControl = MediaControl(
+    androidIcon: 'drawable/ic_play',
+    label: 'Play',
+    action: MediaAction.play,
+  );
+  static const MediaControl _pauseControl = MediaControl(
+    androidIcon: 'drawable/ic_pause',
+    label: 'Pause',
+    action: MediaAction.pause,
+  );
+
   /// Broadcasts the current state to all clients.
   void _broadcastState(PlaybackEvent event) {
     final playing = _player.playing;
     currentIndex = _getQueueIndex(_player.currentIndex ?? 0,
         shuffleModeEnabled: _player.shuffleModeEnabled);
 
+    final MediaItem? item = mediaItem.value;
+    final bool isEpisode = item != null && isPodcast(item);
+    final bool isLoved = item != null &&
+        !isEpisode &&
+        cache.checkTrackFavorite(Track(id: item.id));
+    final bool isShuffled = _player.shuffleModeEnabled;
+
     playbackState.add(
-      playbackState.value.copyWith(
+      // From scratch: a copy would keep the last error message
+      PlaybackState(
+        repeatMode: playbackState.value.repeatMode,
+        shuffleMode: playbackState.value.shuffleMode,
         controls: [
-          MediaControl.skipToPrevious,
-          if (playing) MediaControl.pause else MediaControl.play,
-          MediaControl.skipToNext,
-          // Custom Stop
-          const MediaControl(
-              androidIcon: 'drawable/ic_action_stop',
-              label: 'stop',
-              action: MediaAction.stop),
+          if (isEpisode) _rewindControl else _previousControl,
+          if (playing) _pauseControl else _playControl,
+          if (isEpisode) _fastForwardControl else _nextControl,
+          if (isEpisode) ...[
+            // Android 13 and later only show these, as well as the car
+            MediaControl.custom(
+              androidIcon: 'drawable/ic_back_10',
+              label: '-10 s',
+              name: backAction,
+            ),
+            MediaControl.custom(
+              androidIcon: 'drawable/ic_forward_10',
+              label: '+10 s',
+              name: forwardAction,
+            ),
+          ] else if (item != null) ...[
+            MediaControl.custom(
+              androidIcon:
+                  isLoved ? 'drawable/ic_heart_fill' : 'drawable/ic_heart',
+              label: isLoved ? 'Remove favorite'.i18n : 'Love'.i18n,
+              name: favoriteAction,
+            ),
+            MediaControl.custom(
+              androidIcon:
+                  isShuffled ? 'drawable/ic_shuffle_on' : 'drawable/ic_shuffle',
+              label: 'Shuffle'.i18n,
+              name: shuffleAction,
+            ),
+          ],
         ],
         systemActions: const {
           MediaAction.seek,
@@ -522,12 +783,26 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   Future<List<AudioSource>> _itemsToSources(List<MediaItem> mediaItems) async {
-    var sources = await Future.wait(mediaItems.map(_itemToSource));
+    // The same for the whole queue: asking the platform again for every track
+    // made long playlists slow to start.
+    final String offlineDirectory = await _getOfflineDirectory();
+    final int quality = await getStreamQuality();
+    final sources = await Future.wait(mediaItems.map((mi) => _itemToSource(mi,
+        offlineDirectory: offlineDirectory, quality: quality)));
     return sources.whereType<AudioSource>().toList();
   }
 
-  Future<AudioSource?> _itemToSource(MediaItem mi) async {
-    String? url = await _getTrackUrl(mi);
+  String? _offlineDirectory;
+  Future<String> _getOfflineDirectory() async => _offlineDirectory ??=
+      p.join((await getExternalStorageDirectory())!.path, 'offline/');
+
+  Future<AudioSource?> _itemToSource(MediaItem mi,
+      {String? offlineDirectory, int? quality}) async {
+    final String? url = await _getTrackUrl(
+      mi,
+      offlineDirectory ?? await _getOfflineDirectory(),
+      quality ?? await getStreamQuality(),
+    );
     if (url == null) return null;
     if (url.startsWith('http')) {
       return ProgressiveAudioSource(Uri.parse(url), tag: mi);
@@ -535,11 +810,10 @@ class AudioPlayerHandler extends BaseAudioHandler
     return AudioSource.uri(Uri.parse(url), tag: mi);
   }
 
-  Future _getTrackUrl(MediaItem mediaItem) async {
+  Future<String?> _getTrackUrl(
+      MediaItem mediaItem, String offlineDirectory, int quality) async {
     //Check if offline
-    String offlinePath =
-        p.join((await getExternalStorageDirectory())!.path, 'offline/');
-    File f = File(p.join(offlinePath, mediaItem.id));
+    File f = File(p.join(offlineDirectory, mediaItem.id));
     if (await f.exists()) {
       //return f.path;
       //Stream server URL
@@ -553,10 +827,8 @@ class AudioPlayerHandler extends BaseAudioHandler
 
     //Due to current limitations of just_audio, quality fallback moved to DeezerDataSource in ExoPlayer
     //This just returns fake url that contains metadata
-    int quality = await getStreamQuality();
-
     List? streamPlaybackDetails =
-        jsonDecode(mediaItem.extras?['playbackDetails']);
+        jsonDecode(mediaItem.extras?['playbackDetails'] ?? 'null');
     String streamItemId = mediaItem.id;
 
     //If Deezer provided a FALLBACK track, use the playbackDetails and id from the fallback track
@@ -564,7 +836,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (mediaItem.extras?['fallbackId'] != null) {
       streamItemId = mediaItem.extras?['fallbackId'];
       streamPlaybackDetails =
-          jsonDecode(mediaItem.extras?['playbackDetailsFallback']);
+          jsonDecode(mediaItem.extras?['playbackDetailsFallback'] ?? 'null');
     }
 
     if ((streamPlaybackDetails ?? []).length < 3) return null;
@@ -607,6 +879,8 @@ class AudioPlayerHandler extends BaseAudioHandler
   //Replace queue, play specified item index
   Future _loadQueueAndPlayAtIndex(
       QueueSource newQueueSource, List<MediaItem> newQueue, int index) async {
+    _saveEpisode();
+    await episodeProgress.ready;
     // Pauze platback if playing (Player seems to crash on some devices otherwise)
     await pause();
     //Set requested index
@@ -627,6 +901,15 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (queueSource == null) return;
 
     List<Track> tracks = [];
+    if (network.isOffline) {
+      // Endless sources go on with what is on the device
+      switch (queueSource?.source) {
+        case 'flow' || 'smartradio' || 'libraryshuffle' || 'mix':
+          tracks = await musicLibrary.offlineFlow(length: 50);
+      }
+      await _extendQueue(tracks);
+      return;
+    }
     switch (queueSource?.source) {
       case 'flow':
         tracks = await deezerAPI.flow();
@@ -654,27 +937,84 @@ class AudioPlayerHandler extends BaseAudioHandler
         break;
     }
 
+    await _extendQueue(tracks);
+  }
+
+  Future<void> _extendQueue(List<Track> tracks) async {
     // Deduplicate tracks already in queue with the same id
-    List<String> queueIds = queue.value.map((mi) => mi.id).toList();
+    final Set<String> queueIds = queue.value.map((mi) => mi.id).toSet();
     tracks.removeWhere((track) => queueIds.contains(track.id));
     List<MediaItem> extraTracks =
         tracks.map<MediaItem>((t) => t.toMediaItem()).toList();
-    addQueueItems(extraTracks);
+    if (extraTracks.isNotEmpty) await addQueueItems(extraTracks);
   }
 
-  void _playbackError(dynamic err) {
-    Logger.root.severe('Playback Error from audioservice: ${err.code}', err);
-    if (err is PlatformException &&
-        err.code == 'abort' &&
-        err.message == 'Connection aborted') {
+  bool _isRecovering = false;
+  int _failures = 0;
+
+  /// A track could not be played. The player alone would just stop there.
+  Future<void> _onPlaybackError(PlayerException error) async {
+    Logger.root.severe('Playback error: $error');
+    if (error.message == 'Connection aborted' || _isRecovering) return;
+    _isRecovering = true;
+    try {
+      await _recover();
+    } catch (e, st) {
+      Logger.root.severe('Could not recover from a playback error', e, st);
+    } finally {
+      _isRecovering = false;
+    }
+  }
+
+  /// Goes on with the next track that can be played: without a network, one that
+  /// is on the device.
+  Future<void> _recover() async {
+    final List<MediaItem> items = queue.value;
+    final bool wasPlaying = _player.playing;
+    final int failed = playbackState.value.queueIndex ?? currentIndex;
+    if (items.isEmpty || failed >= items.length) return;
+
+    // Is it this track, or the network?
+    network.reportFailure();
+    await network.check();
+
+    int? next;
+    if (network.isOnline) {
+      // Several in a row: something else is wrong, do not run through the queue
+      if (++_failures > 3) {
+        _failures = 0;
+        await pause();
+        return;
+      }
+      if (failed + 1 < items.length) next = failed + 1;
+      Fluttertoast.showToast(
+          msg: "'%s' can't be played".i18n.replaceFirst('%s', items[failed].title),
+          gravity: ToastGravity.BOTTOM);
+    } else {
+      // The failed one included: it may have been downloaded since
+      for (int i = failed; i < items.length; i++) {
+        if (offlineLibrary.hasTrack(items[i].id)) {
+          next = i;
+          break;
+        }
+      }
+    }
+    if (next == null) {
+      await pause();
+      if (network.isOffline) {
+        _showError('Offline: the rest of the queue is not downloaded.'.i18n);
+      }
       return;
     }
-    _onError(err, null);
-  }
 
-  void _onError(dynamic err, dynamic stacktrace, {bool stopService = false}) {
-    Logger.root.severe('Error from audioservice: ${err.code}', err);
-    if (stopService) stop();
+    // From new addresses: local ones, for what is on the device
+    _requestedIndex = next;
+    await setShuffleMode(AudioServiceShuffleMode.none);
+    await _playlist.clear();
+    await _playlist.addAll(await _itemsToSources(items));
+    await _player.setAudioSource(_playlist, initialIndex: next);
+    _requestedIndex = -1;
+    if (wasPlaying) unawaited(_player.play());
   }
 
   Future<void> _addToHistory(MediaItem item) async {
@@ -682,20 +1022,25 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (!_player.playing || item.id == '0') return;
     if (item.extras?['showUrl'] != null) return;
 
-    // Scrobble to LastFM
-    if (_scrobblenautReady && !(_loggedTrackId == item.id)) {
-      Logger.root.info('scrobbling track ${item.id} to recently LastFM');
+    _failures = 0;
+
+    // Scrobble to LastFM, later if there is no network
+    if (settings.lastFMPassword != null && _loggedTrackId != item.id) {
       _loggedTrackId = item.id;
-      await _scrobblenaut?.track.scrobble(
-        track: item.title,
-        artist: item.artist ?? '',
-        album: item.album,
-      );
+      unawaited(musicLibrary.scrobble({
+        'track': item.title,
+        'artist': item.artist ?? '',
+        'album': item.album,
+      }));
     }
 
     if (cache.history.isNotEmpty && cache.history.last.id == item.id) return;
     Logger.root.info('adding track ${item.id} to recently played history');
     cache.history.add(Track.fromMediaItem(item));
+    // The whole cache is rewritten at every track: keep the history reasonable
+    if (cache.history.length > 1000) {
+      cache.history.removeRange(0, cache.history.length - 1000);
+    }
     cache.save();
   }
 
@@ -705,17 +1050,23 @@ class AudioPlayerHandler extends BaseAudioHandler
     return p.join(dir.path, 'playback.json');
   }
 
+  /// Skipping several tracks in a row writes the whole queue once, not each time
+  Timer? _queueSaveTimer;
+  void _scheduleQueueSave() {
+    _queueSaveTimer?.cancel();
+    _queueSaveTimer = Timer(const Duration(seconds: 2), _saveQueueToFile);
+  }
+
+  JsonFile? _queueFile;
+  Future<JsonFile> _getQueueFile() async =>
+      _queueFile ??= JsonFile(await _getQueueFilePath());
+
   //Export queue to JSON
   Future _saveQueueToFile() async {
-    if (_player.currentIndex == 0 && queue.value.isEmpty) return;
-
-    String path = await _getQueueFilePath();
-    File f = File(path);
-    //Create if doesn't exist
-    if (!await File(path).exists()) {
-      f = await f.create();
-    }
-    Map data = {
+    _queueSaveTimer?.cancel();
+    // Nothing to save before the previous one is back
+    if (queue.value.isEmpty || !_queueRestored.isCompleted) return;
+    await (await _getQueueFile()).write({
       'index': _player.currentIndex,
       'queue': queue.value
           .map<Map<String, dynamic>>(
@@ -724,8 +1075,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       'position': _player.position.inMilliseconds,
       'queueSource': (queueSource ?? QueueSource()).toJson(),
       'loopMode': LoopMode.values.indexOf(_player.loopMode)
-    };
-    await f.writeAsString(jsonEncode(data));
+    });
   }
 
   //----------------------------------------------------------------------------------------------
@@ -740,65 +1090,69 @@ class AudioPlayerHandler extends BaseAudioHandler
   Future dispose() async {
     _queueStateSub?.cancel();
     _mediaItemSub?.cancel();
+    _queueSaveTimer?.cancel();
+    _episodeTimer?.cancel();
     await stop();
     await _player.dispose();
   }
 
   //Restore queue & playback info from path
   Future loadQueueFromFile() async {
-    Logger.root.info('looking for saved queue file...');
-    File f = File(await _getQueueFilePath());
-    if (await f.exists()) {
-      Logger.root.info('saved queue file found, loading...');
-      String queueString = await f.readAsString();
-      if (queueString == '') return;
-      Map<String, dynamic> json = jsonDecode(queueString);
-      List<MediaItem> savedQueue = (json['queue'] ?? [])
-          .where(
-              (mi) => mi['id'] != '0') // Avoid errors loading blind test tracks
-          .map<MediaItem>((mi) => MediaItemConverter.mediaItemFromMap(mi))
-          .toList();
-      final int lastIndex = json['index'] ?? 0;
-      final Duration lastPos = Duration(milliseconds: json['position'] ?? 0);
+    try {
+      final Object? json = await (await _getQueueFile()).read();
+      // Something was started meanwhile: do not replace it
+      if (json is! Map<String, dynamic> || _playlist.children.isNotEmpty) return;
+      final List<MediaItem> savedQueue = [
+        for (final dynamic mi in json['queue'] ?? const [])
+          // Avoid errors loading blind test tracks
+          if (mi['id'] != '0') MediaItemConverter.mediaItemFromMap(mi),
+      ];
+      if (savedQueue.isEmpty) return;
+      final int lastIndex =
+          ((json['index'] as int?) ?? 0).clamp(0, savedQueue.length - 1);
+      Duration lastPos = Duration(milliseconds: json['position'] ?? 0);
+      if (isPodcast(savedQueue[lastIndex])) {
+        // Kept up to date while it plays, unlike the one of the queue, which is
+        // the beginning if the app was closed by Android
+        await episodeProgress.ready;
+        final Listened? listened =
+            episodeProgress.of(savedQueue[lastIndex].id);
+        if (listened != null) {
+          lastPos = episodeProgress.startOf(savedQueue[lastIndex].id);
+        }
+      }
       queueSource = QueueSource.fromJson(json['queueSource'] ?? {});
-      var repeatType = LoopMode.values[(json['loopMode'] ?? 0)];
-      _player.setLoopMode(repeatType);
+      await _player.setLoopMode(LoopMode.values[(json['loopMode'] ?? 0)]);
       //Restore queue & Broadcast
       await _loadQueueAtIndex(savedQueue, lastIndex, position: lastPos);
       Logger.root.info('saved queue loaded from file!');
+    } finally {
+      if (!_queueRestored.isCompleted) _queueRestored.complete();
     }
   }
 
-  Future removeSavedQueueFile() async {
-    String path = await _getQueueFilePath();
-    File f = File(path);
-    if (await f.exists()) {
-      await f.delete();
-      Logger.root.info('saved queue file removed!');
-    }
-  }
+  Future removeSavedQueueFile() async => (await _getQueueFile()).delete();
 
   Future authorizeLastFM() async {
     if (settings.lastFMPassword == null) return;
-    String username = settings.lastFMUsername ?? '';
-    String password = settings.lastFMPassword ?? '';
-    try {
-      LastFM lastFM = await LastFM.authenticateWithPasswordHash(
-          apiKey: Env.lastFmApiKey,
-          apiSecret: Env.lastFmApiSecret,
-          username: username,
-          passwordHash: password);
-      _scrobblenaut = Scrobblenaut(lastFM: lastFM);
-      _scrobblenautReady = true;
-    } catch (e) {
-      Logger.root.severe('Error authorizing LastFM: $e');
-      Fluttertoast.showToast(msg: 'Authorization error!'.i18n);
-    }
+    // Signs in when there is something to send
+    musicLibrary.scrobbler = (data, date) async {
+      _lastFm ??= await LastFm.loginWithHash(
+        username: settings.lastFMUsername ?? '',
+        passwordHash: settings.lastFMPassword ?? '',
+      );
+      await _lastFm!.scrobble(
+        track: data['track'] as String,
+        artist: data['artist'] as String? ?? '',
+        album: data['album'] as String?,
+        date: date,
+      );
+    };
   }
 
   Future<void> disableLastFM() async {
-    _scrobblenaut = null;
-    _scrobblenautReady = false;
+    _lastFm = null;
+    musicLibrary.scrobbler = null;
   }
 
   Future toggleShuffle() async {
@@ -849,8 +1203,18 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   //Play mix by track
   Future playMix(String trackId, String trackTitle) async {
-    List<Track> tracks = await deezerAPI.playMix(trackId);
-    playFromTrackList(
+    List<Track> tracks;
+    if (await isConnected()) {
+      tracks = await deezerAPI.playMix(trackId);
+    } else {
+      final Track? track = await offlineLibrary.track(trackId);
+      final Artist? artist = track?.artists?.firstOrNull;
+      tracks = artist == null
+          ? await musicLibrary.offlineFlow()
+          : await musicLibrary.offlineMixAround(artist);
+    }
+    if (tracks.isEmpty) return _tellNothingOffline();
+    await playFromTrackList(
         tracks,
         tracks[0].id ?? '',
         QueueSource(
@@ -874,45 +1238,82 @@ class AudioPlayerHandler extends BaseAudioHandler
         QueueSource(id: playlist.id, text: playlist.title, source: 'playlist'));
   }
 
-  //Play episode from show, load whole show as queue
+  /// The episode of a podcast to go on with: the last one left unfinished, or
+  /// the most recent not listened to yet.
+  Future<int> episodeToPlay(List<ShowEpisode> episodes) async {
+    await episodeProgress.ready;
+    final Iterable<String?> playable =
+        episodes.map((e) => e.id).where(musicLibrary.isPlayable);
+    final String? id = episodeProgress.lastUnfinished(playable) ??
+        playable
+            .where((id) => !(episodeProgress.of(id)?.isDone ?? false))
+            .firstOrNull ??
+        playable.firstOrNull;
+    return max(0, episodes.indexWhere((e) => e.id == id));
+  }
+
+  /// A podcast can have a thousand episodes: only the ones around the chosen one
+  /// are queued, already days of listening.
+  static const int _episodesBefore = 25;
+  static const int _episodesAfter = 175;
+
+  //Play episode from show, load the ones around it as queue
   Future playShowEpisode(Show? show, List<ShowEpisode> episodes,
-      {int index = 0}) async {
+      {int? index}) async {
+    index ??= await episodeToPlay(episodes);
     QueueSource showQueueSource =
         QueueSource(id: show?.id, text: show?.name, source: 'show');
+    final int first = max(0, index - _episodesBefore);
     //Generate media items
-    List<MediaItem> episodeQueue =
-        episodes.map<MediaItem>((e) => e.toMediaItem(show ?? Show())).toList();
+    final List<MediaItem> episodeQueue = [
+      for (final ShowEpisode episode in episodes.sublist(
+          first, min(episodes.length, index + _episodesAfter)))
+        episode.toMediaItem(show ?? Show()),
+    ];
 
     //Load and play
-    await _loadQueueAndPlayAtIndex(showQueueSource, episodeQueue, index);
+    await _loadQueueAndPlayAtIndex(
+        showQueueSource, episodeQueue, index - first);
   }
 
   //Load tracks as queue, play track id, set queue source
   Future playFromTrackList(
       List<Track> tracks, String trackId, QueueSource trackQueueSource) async {
+    // Without a network, only what is on the device
+    if (network.isOffline) {
+      final List<Track> available =
+          tracks.where((t) => offlineLibrary.hasTrack(t.id)).toList();
+      if (available.isEmpty) return _tellNothingOffline();
+      if (!offlineLibrary.hasTrack(trackId)) {
+        Fluttertoast.showToast(
+            msg: 'This track is not downloaded.'.i18n,
+            gravity: ToastGravity.BOTTOM);
+        return;
+      }
+      tracks = available;
+    }
+
     //Generate media items
     List<MediaItem> trackQueue =
         tracks.map<MediaItem>((track) => track.toMediaItem()).toList();
 
-    //Load and play
+    if (trackQueue.isEmpty) return;
+
+    //Load and play, from the start if the track is not in the list
     await _loadQueueAndPlayAtIndex(trackQueueSource, trackQueue,
-        trackQueue.indexWhere((m) => m.id == trackId));
+        max(0, trackQueue.indexWhere((m) => m.id == trackId)));
   }
 
   //Load smart track list as queue, start from beginning
   Future playFromSmartTrackList(SmartTrackList stl) async {
     //Load from API if no tracks
     if ((stl.tracks?.length ?? 0) == 0) {
-      if (settings.offlineMode || !(await isConnected())) {
-        Fluttertoast.showToast(
-            msg: "Offline mode, can't play flow or smart track lists.".i18n,
-            gravity: ToastGravity.BOTTOM,
-            toastLength: Toast.LENGTH_SHORT);
-        return;
-      }
-
-      //Flow songs cannot be accessed by smart track list call
-      if (stl.id == 'flow') {
+      if (!await isConnected()) {
+        // Flow made on the device
+        stl.tracks = await musicLibrary.offlineFlow();
+        if (stl.tracks!.isEmpty) return _tellNothingOffline();
+      } else if (stl.id == 'flow') {
+        //Flow songs cannot be accessed by smart track list call
         stl.tracks = await deezerAPI.flow(type: stl.flowType);
       } else {
         stl = await deezerAPI.smartTrackList(stl.id ?? '') ?? SmartTrackList();
@@ -923,35 +1324,16 @@ class AudioPlayerHandler extends BaseAudioHandler
         source: (stl.id == 'flow') ? 'flow' : 'smarttracklist',
         text: stl.title ??
             ((stl.id == 'flow') ? 'Flow'.i18n : 'Smart track list'.i18n));
+    if (stl.tracks?.isEmpty ?? true) return;
     await playFromTrackList(
-        stl.tracks ?? [], stl.tracks?[0].id ?? '', queueSource);
+        stl.tracks!, stl.tracks!.first.id ?? '', queueSource);
   }
 
-  //Start visualizer
-  Future startVisualizer() async {
-    /* Needs experimental 'visualizer' branch of just_audio
-        _player.startVisualizer(enableWaveform: false, enableFft: true, captureRate: 15000, captureSize: 128);
-        _visualizerSubscription = _player.visualizerFftStream.listen((event) {
-          //Calculate actual values
-          List<double> out = [];
-          for (int i = 0; i < event.length / 2; i++) {
-            int rfk = event[i * 2].toSigned(8);
-            int ifk = event[i * 2 + 1].toSigned(8);
-            out.add(log(hypot(rfk, ifk) + 1) / 5.2);
-          }
-          //Visualizer data
-          _visualizerController.add(out);
-        });
-        */
-  }
+  void _tellNothingOffline() => _showError(
+      'Nothing to play offline yet. Download some music first.'.i18n);
 
-  //Stop visualizer
-  Future stopVisualizer() async {
-    if (_visualizerSubscription != null) {
-      await _visualizerSubscription!.cancel();
-      _visualizerSubscription = null;
-    }
-  }
+  int? get audioSessionId => _player.androidAudioSessionId;
+  Stream<int?> get audioSessionIdStream => _player.androidAudioSessionIdStream;
 }
 
 class QueueState {

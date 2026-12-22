@@ -1,0 +1,15 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item
+        android:width="96dp"
+        android:height="96dp">
+        <shape>
+            <solid android:color="@color/alchemy_night" />
+            <corners android:radius="19dp" />
+        </shape>
+    </item>
+    <item
+        android:width="48dp"
+        android:height="48dp"
+        android:drawable="@drawable/ic_wave"
+        android:gravity="center" />
+</layer-list>

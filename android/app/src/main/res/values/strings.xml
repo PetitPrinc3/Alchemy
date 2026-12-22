@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="downloads_channel">Downloads</string>
+    <string name="downloads_channel_description">Progress of the downloads</string>
+    <string name="downloads_running">Downloading</string>
+    <!-- 12 of 40 -->
+    <string name="downloads_count">%1$d of %2$d</string>
+    <string name="downloads_paused">Downloads paused</string>
+    <plurals name="downloads_left">
+        <item quantity="one">%d track left</item>
+        <item quantity="other">%d tracks left</item>
+    </plurals>
+    <plurals name="downloads_done">
+        <item quantity="one">%d track ready to play offline</item>
+        <item quantity="other">%d tracks ready to play offline</item>
+    </plurals>
+    <plurals name="downloads_failed">
+        <item quantity="one">%d download failed</item>
+        <item quantity="other">%d downloads failed</item>
+    </plurals>
+    <string name="downloads_done_title">Downloads finished</string>
+    <string name="downloads_pause">Pause</string>
+    <string name="downloads_resume">Resume</string>
+</resources>

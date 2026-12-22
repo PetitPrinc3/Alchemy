@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:audio_service/audio_service.dart';
 
 // Separate converter since MediaItem.toJson() MediaItem.fromJson() are removed in audio_service v0.18+
@@ -17,8 +19,23 @@ class MediaItemConverter {
       displaySubtitle: json['displaySubtitle'],
       displayDescription: json['displayDescription'],
       rating: null,
-      extras: Map<String, dynamic>.from(json['extras']),
+      extras: _lighten(Map<String, dynamic>.from(json['extras'])),
     );
+  }
+
+  /// Older versions saved a whole podcast in each of its episodes.
+  static Map<String, dynamic> _lighten(Map<String, dynamic> extras) {
+    final Object? show = extras['show'];
+    if (show is! String || show.length < 5000) return extras;
+    try {
+      final Map<String, dynamic> light = jsonDecode(show)
+        ..remove('episodes')
+        ..remove('description');
+      extras['show'] = jsonEncode(light);
+    } on FormatException {
+      extras.remove('show');
+    }
+    return extras;
   }
 
   static Map<String, dynamic> mediaItemToMap(MediaItem mi) => <String, dynamic>{

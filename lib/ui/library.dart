@@ -1,1137 +1,495 @@
-import 'package:draggable_scrollbar/draggable_scrollbar.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:fluttericon/font_awesome5_icons.dart';
-import 'package:fluttericon/octicons_icons.dart';
-import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
-import 'package:logging/logging.dart';
-import 'package:alchemy/fonts/alchemy_icons.dart';
-import 'package:alchemy/main.dart';
-import 'package:alchemy/utils/connectivity.dart';
 
 import '../api/cache.dart';
 import '../api/deezer.dart';
 import '../api/definitions.dart';
-import '../api/download.dart';
+import '../api/music_library.dart';
+import '../api/offline_library.dart';
+import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
-import '../settings.dart';
 import '../translations.i18n.dart';
-import '../ui/details_screens.dart';
-import '../ui/elements.dart';
-import '../ui/error.dart';
-import '../ui/tiles.dart';
+import '../utils/connectivity.dart';
+import '../utils/text_search.dart';
+import 'components.dart';
+import 'detail_page.dart';
+import 'elements.dart';
 import 'menu.dart';
+import 'tiles.dart';
 
-class LibraryTracks extends StatefulWidget {
-  const LibraryTracks({super.key});
-
-  @override
-  _LibraryTracksState createState() => _LibraryTracksState();
+/// Way a list is sorted, remembered from one visit to the next.
+Sorting savedSorting(SortSourceTypes source, {String? id}) {
+  final int? index = Sorting.index(source, id: id);
+  return index == null ? Sorting(sourceType: source, id: id) : cache.sorts[index];
 }
 
-class _LibraryTracksState extends State<LibraryTracks> {
-  bool _isLoading = false;
-  bool _isLoadingTracks = false;
-  final ScrollController _scrollController = ScrollController();
-  List<Track> tracks = [];
-  List<Track> allTracks = [];
-  int? trackCount;
-  Sorting _sort = Sorting(sourceType: SortSourceTypes.TRACKS);
+void saveSorting(Sorting sorting) {
+  final int? index = Sorting.index(sorting.sourceType!, id: sorting.id);
+  index == null ? cache.sorts.add(sorting) : cache.sorts[index] = sorting;
+  cache.save();
+}
 
-  List<Track> get _sorted {
-    List<Track> tcopy = List.from(tracks);
-    tcopy.sort((a, b) => a.addedDate!.compareTo(b.addedDate!));
-    switch (_sort.type) {
-      case SortType.ALPHABETIC:
-        tcopy.sort((a, b) => a.title!.compareTo(b.title!));
-        break;
-      case SortType.ARTIST:
-        tcopy.sort((a, b) => a.artists![0].name!
-            .toLowerCase()
-            .compareTo(b.artists![0].name!.toLowerCase()));
-        break;
-      case SortType.DEFAULT:
-      default:
-        break;
-    }
-    //Reverse
-    if (_sort.reverse) return tcopy.reversed.toList();
-    return tcopy;
-  }
-
-  Future _reverse() async {
-    if (mounted) setState(() => _sort.reverse = !_sort.reverse);
-    //Save sorting in cache
-    int? index = Sorting.index(SortSourceTypes.TRACKS);
-    if (index != null) {
-      cache.sorts[index] = _sort;
-    } else {
-      cache.sorts.add(_sort);
-    }
-    await cache.save();
-
-    //Preload for sorting
-    if (tracks.length < (trackCount ?? 0)) _loadFull();
-  }
-
-  Future _load() async {
-    //Already loaded
-    if (trackCount != null && (tracks.length >= (trackCount ?? 0))) {
-      //Update favorite tracks cache when fully loaded
-      if (cache.libraryTracks?.length != trackCount) {
-        if (mounted) {
-          setState(() {
-            cache.libraryTracks = tracks.map((t) => t.id!).toList();
-          });
-          await cache.save();
-        }
-      }
-      return;
-    }
-
-    if (await isConnected()) {
-      int pos = tracks.length;
-
-      if (tracks.isEmpty) {
-        //Load tracks as a playlist
-        Playlist? favPlaylist;
-        try {
-          favPlaylist = await deezerAPI.playlist(cache.favoritesPlaylistId);
-        } catch (e) {
-          if (kDebugMode) {
-            print(e);
-          }
-        }
-        //Error loading
-        if (favPlaylist == null) {
-          if (mounted) setState(() => _isLoading = false);
-          return;
-        }
-        //Update
-        if (mounted) {
-          setState(() {
-            trackCount = favPlaylist!.trackCount;
-            if (tracks.isEmpty) tracks = favPlaylist.tracks!;
-            _makeFavorite();
-            _isLoading = false;
-          });
-        }
-        return;
-      }
-
-      //Load another page of tracks from deezer
-      if (_isLoadingTracks) return;
-      _isLoadingTracks = true;
-
-      List<Track>? t;
-      try {
-        t = await deezerAPI.playlistTracksPage(cache.favoritesPlaylistId, pos);
-      } catch (e) {
-        if (kDebugMode) {
-          print(e);
-        }
-      }
-      //On error load offline
-      if (t == null) {
-        t = await downloadManager.allOfflineTracks();
-        if (mounted) {
-          setState(() {
-            tracks = t ?? [];
-            _isLoading = false;
-            _isLoadingTracks = false;
-          });
-        }
-        return;
-      }
-      if (mounted) {
-        setState(() {
-          tracks.addAll(t!);
-          _makeFavorite();
-          _isLoading = false;
-          _isLoadingTracks = false;
-        });
-      }
-    } else {
-      List<Track> t = await downloadManager.allOfflineTracks();
-      if (mounted) {
-        setState(() {
-          tracks = t;
-          _isLoading = false;
-          _isLoadingTracks = false;
-        });
-      }
-    }
-  }
-
-  //Load all tracks
-  Future _loadFull() async {
-    if (tracks.isEmpty || tracks.length < (trackCount ?? 0)) {
-      late Playlist p;
-      try {
-        p = await deezerAPI.fullPlaylist(cache.favoritesPlaylistId);
-      } catch (e) {
-        if (kDebugMode) {
-          print(e);
-        }
-      }
-      if (mounted) {
-        setState(() {
-          tracks = p.tracks!;
-          trackCount = p.trackCount;
-          _sort = _sort;
-        });
-      }
-    }
-  }
-
-  //Update tracks with favorite true
-  void _makeFavorite() {
-    for (int i = 0; i < tracks.length; i++) {
-      tracks[i].favorite = true;
-    }
-  }
-
-  @override
-  void initState() {
-    if (mounted) setState(() => _isLoading = true);
-
-    _scrollController.addListener(() {
-      //Load more tracks on scroll
-      double off = _scrollController.position.maxScrollExtent * 0.90;
-      if (_scrollController.position.pixels > off) _load();
-    });
-
-    _load();
-
-    //Load sorting
-    int? index = Sorting.index(SortSourceTypes.TRACKS);
-    if (index != null) {
-      if (mounted) setState(() => _sort = cache.sorts[index]);
-    }
-
-    if (_sort.type != SortType.DEFAULT || _sort.reverse) _loadFull();
-
-    super.initState();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-        /*floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-        floatingActionButton: ListenableBuilder(
-            listenable: playerBarState,
-            builder: (BuildContext context, Widget? child) {
-              return AnimatedPadding(
-                duration: Duration(milliseconds: 200),
-                padding:
-                    EdgeInsets.only(bottom: playerBarState.state ? 80 : 20),
-                child: FloatingActionButton(
-                    backgroundColor: Theme.of(context).primaryColor,
-                    onPressed: () async {
-                      //Add to offline
-                      if (_playlist.user?.id != deezerAPI.userId) {
-                        await deezerAPI.addPlaylist(_playlist.id!);
-                      }
-                      downloadManager.addOfflinePlaylist(_playlist,
-                          private: true);
-                      MenuSheet().showDownloadStartedToast();
-                    },
-                    child: Icon(
-                      AlchemyIcons.download,
-                      size: 25,
-                    )),
-              );
-            }),*/
-        appBar: FreezerAppBar(
-          'Tracks'.i18n,
-          actions: [
-            IconButton(
-                icon: Icon(
-                  _sort.reverse
-                      ? FontAwesome5.sort_alpha_up
-                      : FontAwesome5.sort_alpha_down,
-                  semanticLabel: _sort.reverse
-                      ? 'Sort descending'.i18n
-                      : 'Sort ascending'.i18n,
-                ),
-                onPressed: () async {
-                  await _reverse();
-                }),
-            PopupMenuButton(
-              color: Theme.of(context).scaffoldBackgroundColor,
-              onSelected: (SortType s) async {
-                //Preload for sorting
-                if (tracks.length < (trackCount ?? 0)) await _loadFull();
-
-                setState(() => _sort.type = s);
-                //Save sorting in cache
-                int? index = Sorting.index(SortSourceTypes.TRACKS);
-                if (index != null) {
-                  cache.sorts[index] = _sort;
-                } else {
-                  cache.sorts.add(_sort);
-                }
-                await cache.save();
-              },
-              itemBuilder: (context) => <PopupMenuEntry<SortType>>[
-                PopupMenuItem(
-                  value: SortType.DEFAULT,
-                  child: Text('Default'.i18n, style: popupMenuTextStyle()),
-                ),
-                PopupMenuItem(
-                  value: SortType.ALPHABETIC,
-                  child: Text('Alphabetic'.i18n, style: popupMenuTextStyle()),
-                ),
-                PopupMenuItem(
-                  value: SortType.ARTIST,
-                  child: Text('Artist'.i18n, style: popupMenuTextStyle()),
-                ),
-              ],
-              child: Icon(
-                AlchemyIcons.sort,
-                size: 32.0,
-                semanticLabel: 'Sort'.i18n,
-              ),
-            ),
-            Container(width: 8.0),
-          ],
+/// Choosing the current order again reverses it.
+Future<Sorting?> chooseSorting(BuildContext context, Sorting current,
+    Map<SortType, String> choices) async {
+  final SortType? type = await chooseOne<SortType>(
+    context,
+    title: 'Sort'.i18n,
+    selected: current.type,
+    choices: [
+      for (final MapEntry(key: type, value: label) in choices.entries)
+        Choice(
+          type,
+          label,
+          subtitle: type != current.type || type == SortType.DEFAULT
+              ? null
+              : current.reverse
+                  ? 'Reversed'.i18n
+                  : 'Tap again to reverse'.i18n,
         ),
-        body: _isLoading
-            ? Center(
-                child: CircularProgressIndicator(
-                    color: Theme.of(context).primaryColor))
-            : DraggableScrollbar.rrect(
-                controller: _scrollController,
-                backgroundColor: Theme.of(context).primaryColor,
-                child: ListView(
-                  controller: _scrollController,
-                  children: <Widget>[
-                    //Loved tracks
-                    ...List.generate(tracks.length, (i) {
-                      Track t = (tracks.length == (trackCount ?? 0))
-                          ? _sorted[i]
-                          : tracks[i];
-                      return TrackTile(
-                        t,
-                        onTap: () {
-                          GetIt.I<AudioPlayerHandler>().playFromTrackList(
-                              (tracks.length == (trackCount ?? 0))
-                                  ? _sorted
-                                  : tracks,
-                              t.id!,
-                              QueueSource(
-                                  id: cache.favoritesPlaylistId,
-                                  text: 'Favorites'.i18n,
-                                  source: 'playlist'));
-                        },
-                        onHold: () {
-                          MenuSheet m = MenuSheet();
-                          m.defaultTrackMenu(t, context: context, onRemove: () {
-                            setState(() {
-                              tracks.removeWhere((track) => t.id == track.id);
-                            });
-                          });
-                        },
-                      );
-                    }),
-                    if (_isLoadingTracks)
-                      const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: <Widget>[
-                          Padding(
-                            padding: EdgeInsets.symmetric(
-                                vertical: 8.0, horizontal: 2.0),
-                            child: CircularProgressIndicator(),
-                          )
-                        ],
-                      ),
-                    ListenableBuilder(
-                        listenable: playerBarState,
-                        builder: (BuildContext context, Widget? child) {
-                          return AnimatedPadding(
-                            duration: Duration(milliseconds: 200),
-                            padding: EdgeInsets.only(
-                                bottom: playerBarState.state ? 80 : 0),
-                          );
-                        }),
-                  ],
-                )));
-  }
+    ],
+  );
+  if (type == null) return null;
+  final Sorting sorting = Sorting(
+    sourceType: current.sourceType,
+    id: current.id,
+    type: type,
+    reverse: type == current.type && type != SortType.DEFAULT
+        ? !current.reverse
+        : false,
+  );
+  saveSorting(sorting);
+  return sorting;
 }
 
-class LibraryAlbums extends StatefulWidget {
-  const LibraryAlbums({super.key});
+/// How the library tab shows one kind of content, among its own.
+@immutable
+class LibraryPart {
+  /// Search field and sorting
+  final bool hasTools;
 
-  @override
-  _LibraryAlbumsState createState() => _LibraryAlbumsState();
+  /// Before the first item: downloads, top tracks...
+  final List<Widget> first;
+  const LibraryPart({this.hasTools = false, this.first = const []});
 }
 
-class _LibraryAlbumsState extends State<LibraryAlbums> {
-  Sorting _sort = Sorting(sourceType: SortSourceTypes.ALBUMS);
-  final ScrollController _scrollController = ScrollController();
+/// Everything of one kind in the library: search, sort, and only what is on the
+/// device if asked. A page, or a sliver of the library tab with [part].
+class _LibraryList<T> extends StatefulWidget {
+  final String title;
+  final Stream<List<T>> Function() open;
+  final SortSourceTypes? source;
+  final Map<SortType, String> sorts;
+  final int Function(T a, T b, SortType type)? compare;
+  final String Function(T item) textOf;
+  final bool Function(T item)? isOnDevice;
+  final Widget Function(T item, VoidCallback reload) builder;
+  final IconData emptyIcon;
+  final String emptyTitle;
+  final String? emptyMessage;
+  final bool isRound;
+  final List<Widget> Function(VoidCallback reload)? actions;
+  final LibraryPart? part;
+  final void Function(List<T> items)? onItems;
 
-  Future<List<Album>> _loadAlbums() async {
-    List<Album> offlineAlbums = await downloadManager.getOfflineAlbums();
-    if (await isConnected()) {
-      List<Album> onlineAlbums = await deezerAPI.getAlbums();
-      for (int i = 0; i < onlineAlbums.length; i++) {
-        if (onlineAlbums[i].isIn(offlineAlbums)) {
-          onlineAlbums[i].offline = true;
-        }
-      }
-      return onlineAlbums;
-    } else {
-      return offlineAlbums;
-    }
-  }
-
-  Future _reverse() async {
-    setState(() => _sort.reverse = !_sort.reverse);
-    //Save sorting in cache
-    int? index = Sorting.index(SortSourceTypes.ALBUMS);
-    if (index != null) {
-      cache.sorts[index] = _sort;
-    } else {
-      cache.sorts.add(_sort);
-    }
-    await cache.save();
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    //Load sorting
-    int? index = Sorting.index(SortSourceTypes.ALBUMS);
-    if (index != null) {
-      _sort = cache.sorts[index];
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-        appBar: FreezerAppBar(
-          'Albums'.i18n,
-          actions: [
-            IconButton(
-              icon: Icon(
-                _sort.reverse
-                    ? FontAwesome5.sort_alpha_up
-                    : FontAwesome5.sort_alpha_down,
-                semanticLabel: _sort.reverse
-                    ? 'Sort descending'.i18n
-                    : 'Sort ascending'.i18n,
-              ),
-              onPressed: () => _reverse(),
-            ),
-            PopupMenuButton(
-              color: Theme.of(context).scaffoldBackgroundColor,
-              child: const Icon(AlchemyIcons.sort, size: 32.0),
-              onSelected: (SortType s) async {
-                setState(() => _sort.type = s);
-                //Save to cache
-                int? index = Sorting.index(SortSourceTypes.ALBUMS);
-                if (index == null) {
-                  cache.sorts.add(_sort);
-                } else {
-                  cache.sorts[index] = _sort;
-                }
-                await cache.save();
-              },
-              itemBuilder: (context) => <PopupMenuEntry<SortType>>[
-                PopupMenuItem(
-                  value: SortType.DEFAULT,
-                  child: Text('Default'.i18n, style: popupMenuTextStyle()),
-                ),
-                PopupMenuItem(
-                  value: SortType.ALPHABETIC,
-                  child: Text('Alphabetic'.i18n, style: popupMenuTextStyle()),
-                ),
-                PopupMenuItem(
-                  value: SortType.ARTIST,
-                  child: Text('Artist'.i18n, style: popupMenuTextStyle()),
-                ),
-                PopupMenuItem(
-                  value: SortType.RELEASE_DATE,
-                  child: Text('Release date'.i18n, style: popupMenuTextStyle()),
-                ),
-              ],
-            ),
-            Container(width: 8.0),
-          ],
-        ),
-        body: DraggableScrollbar.rrect(
-          controller: _scrollController,
-          backgroundColor: Theme.of(context).primaryColor,
-          child: ListView(
-            controller: _scrollController,
-            children: <Widget>[
-              Container(height: 8.0),
-              AlbumList(
-                loadAlbums: _loadAlbums,
-                sort: _sort,
-              ),
-              ListenableBuilder(
-                  listenable: playerBarState,
-                  builder: (BuildContext context, Widget? child) {
-                    return AnimatedPadding(
-                      duration: Duration(milliseconds: 200),
-                      padding: EdgeInsets.only(
-                          bottom: playerBarState.state ? 80 : 0),
-                    );
-                  }),
-            ],
-          ),
-        ));
-  }
-}
-
-class AlbumList extends StatefulWidget {
-  final Future<List<Album>> Function() loadAlbums;
-  final Sorting sort;
-  final bool offline;
-  const AlbumList({
+  const _LibraryList({
+    required this.title,
+    required this.open,
+    required this.textOf,
+    required this.builder,
+    required this.emptyIcon,
+    required this.emptyTitle,
+    this.emptyMessage,
+    this.source,
+    this.sorts = const {},
+    this.compare,
+    this.isOnDevice,
+    this.isRound = false,
+    this.actions,
+    this.part,
+    this.onItems,
     super.key,
-    required this.loadAlbums,
-    required this.sort,
-    this.offline = false,
   });
+
   @override
-  _AlbumListState createState() => _AlbumListState();
+  State<_LibraryList<T>> createState() => _LibraryListState<T>();
 }
 
-class _AlbumListState extends State<AlbumList> {
-  List<Album> _albums = [];
-  bool _isLoading = true;
+class _LibraryListState<T> extends State<_LibraryList<T>>
+    with PageLoader<List<T>, _LibraryList<T>> {
+  final TextEditingController _filter = TextEditingController();
+  late Sorting _sorting = widget.source == null
+      ? Sorting()
+      : savedSorting(widget.source!);
+  bool _onlyDownloaded = false;
+
+  /// What was there last time shows up at once, even while it is read again
+  static final Map<String, List<Object?>> _last = {};
+  String get _lastKey => '${deezerAPI.userId} ${widget.title}';
+
   @override
   void initState() {
+    page = _last[_lastKey]?.cast<T>();
     super.initState();
-    _loadAlbums();
-  }
-
-  Future<void> _loadAlbums() async {
-    setState(() => _isLoading = true);
-    try {
-      _albums = await widget.loadAlbums();
-    } catch (e) {
-      Logger.root.severe('Error loading albums: $e', StackTrace.current);
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
-    }
-  }
-
-  List<Album> get _sortedAlbums => _sortAlbums(_albums);
-  List<Album> _sortAlbums(List<Album> albums) {
-    List<Album> sortedAlbums = List.from(albums);
-    if (sortedAlbums.isNotEmpty) {
-      sortedAlbums
-          .sort((a, b) => _compareDates(a.favoriteDate, b.favoriteDate));
-      switch (widget.sort.type) {
-        case SortType.DEFAULT:
-          break;
-        case SortType.ALPHABETIC:
-          sortedAlbums.sort((a, b) => (a.title ?? '')
-              .toLowerCase()
-              .compareTo((b.title ?? '').toLowerCase()));
-          break;
-        case SortType.ARTIST:
-          sortedAlbums.sort((a, b) => (a.artists?.firstOrNull?.name ?? '')
-              .toLowerCase()
-              .compareTo((b.artists?.firstOrNull?.name ?? '').toLowerCase()));
-          break;
-        case SortType.RELEASE_DATE:
-          sortedAlbums
-              .sort((a, b) => _compareDates(a.releaseDate, b.releaseDate));
-          break;
-        default:
-          break;
-      }
-    }
-    return widget.sort.reverse ? sortedAlbums.reversed.toList() : sortedAlbums;
-  }
-
-  int _compareDates(String? dateA, String? dateB) {
-    if (dateA == null && dateB == null) return 0;
-    if (dateA == null) return 1;
-    if (dateB == null) return -1;
-    return DateTime.parse(dateA).compareTo(DateTime.parse(dateB));
   }
 
   @override
-  void didUpdateWidget(covariant AlbumList oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.sort != widget.sort) {
-      setState(() {});
+  void onPage(List<T> page) {
+    _last[_lastKey] = page;
+    widget.onItems?.call(page);
+  }
+
+  @override
+  Stream<List<T>> open() => widget.open();
+
+  @override
+  void dispose() {
+    _filter.dispose();
+    super.dispose();
+  }
+
+  List<T> get _shown {
+    final String filter = normalizeText(_filter.text);
+    final List<T> items = [
+      for (final T item in page ?? <T>[])
+        if ((!_onlyDownloaded || (widget.isOnDevice?.call(item) ?? true)) &&
+            (filter.isEmpty ||
+                matchScore(filter, normalizeText(widget.textOf(item))) > 0))
+          item,
+    ];
+    final int Function(T, T, SortType)? compare = widget.compare;
+    if (compare != null && _sorting.type != SortType.DEFAULT) {
+      items.sort((a, b) => compare(a, b, _sorting.type));
     }
+    return _sorting.reverse ? items.reversed.toList() : items;
+  }
+
+  Future<void> _sort() async {
+    final Sorting? sorting =
+        await chooseSorting(context, _sorting, widget.sorts);
+    if (sorting != null && mounted) setState(() => _sorting = sorting);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_isLoading) {
-      return const Padding(
-        padding: EdgeInsets.all(8.0),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [CircularProgressIndicator()],
-        ),
+    final List<T> all = page ?? <T>[];
+    final List<T> shown = _shown;
+    final LibraryPart? part = widget.part;
+    if (part != null) {
+      final List<Widget> first = [
+        if (part.hasTools) _tools(),
+        if (_filter.text.isEmpty) ...part.first,
+      ];
+      return SliverList.builder(
+        itemCount: first.length + shown.length + 1,
+        itemBuilder: (context, i) => i < first.length
+            ? first[i]
+            : i < first.length + shown.length
+                ? widget.builder(shown[i - first.length], load)
+                : shown.isEmpty
+                    ? _empty(all.isEmpty)
+                    : const SizedBox.shrink(),
       );
     }
-    return Column(
-      children: [
-        if (widget.offline && _albums.isNotEmpty) ...[
-          const FreezerDivider(),
-          Text(
-            'Offline albums'.i18n,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 24.0),
-          ),
+    return Scaffold(
+      appBar: FreezerAppBar(
+        widget.title,
+        actions: [
+          ...?widget.actions?.call(load),
+          if (widget.sorts.isNotEmpty)
+            IconButton(
+              icon: Icon(LineIcons.sort, semanticLabel: 'Sort'.i18n),
+              onPressed: _sort,
+            ),
+          const SizedBox(width: 6),
         ],
-        ListView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: _sortedAlbums.length,
-          itemBuilder: (context, index) {
-            Album album = _sortedAlbums[index];
-            return AlbumTile(
-              album,
-              onTap: () {
-                Navigator.of(context).push(MaterialPageRoute(
-                    builder: (context) => AlbumDetails(album)));
-              },
-              onHold: () {
-                MenuSheet m = MenuSheet();
-                m.defaultAlbumMenu(album, context: context, onRemove: () {
-                  setState(() {
-                    _albums.remove(album);
-                  });
-                });
-              },
-              trailing: (album.offline ?? false)
-                  ? Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 2.0),
-                      child: Icon(
-                        Octicons.primitive_dot,
-                        color: Colors.green,
-                        size: 12.0,
-                      ),
-                    )
-                  : SizedBox(),
-            );
+      ),
+      body: Refreshable(
+        load,
+        child: ListView.builder(
+          itemCount: shown.length + 2,
+          itemBuilder: (context, i) {
+            if (i == 0) return _header(all.length);
+            if (i <= shown.length) {
+              return widget.builder(shown[i - 1], load);
+            }
+            return Column(children: [
+              if (shown.isEmpty) _empty(all.isEmpty),
+              const MiniBarSpace(),
+            ]);
           },
         ),
-      ],
+      ),
     );
   }
-}
-
-class LibraryShows extends StatefulWidget {
-  const LibraryShows({super.key});
 
   @override
-  _LibraryShowsState createState() => _LibraryShowsState();
-}
-
-class _LibraryShowsState extends State<LibraryShows> {
-  final ScrollController _scrollController = ScrollController();
-  List<Show> libraryShows = [];
-
-  void _loadShows() async {
-    //List<Show> offlineShows = await downloadManager.getOfflineShows();
-    if (await isConnected()) {
-      List<Show> onlineShows = await deezerAPI.getUserShows();
-      if (mounted) {
-        setState(() {
-          libraryShows.addAll(onlineShows);
-        });
-      }
-    } else {
-      List<Show> offlineShows = await downloadManager.getOfflineShows();
-      if (mounted) {
-        setState(() {
-          libraryShows.addAll(offlineShows);
-        });
-      }
+  void didUpdateWidget(_LibraryList<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.part?.hasTools == false && _filter.text.isNotEmpty) {
+      _filter.clear();
     }
   }
 
-  @override
-  void initState() {
-    super.initState();
-    _loadShows();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-        appBar: FreezerAppBar(
-          'Podcasts'.i18n,
+  Widget _tools() => Padding(
+        padding: const EdgeInsets.only(top: 6, bottom: 12),
+        child: SearchField(
+          controller: _filter,
+          hint: 'Search'.i18n,
+          onChanged: (_) => setState(() {}),
+          action: widget.sorts.isEmpty
+              ? null
+              : CircleButton(
+                  icon: LineIcons.sort,
+                  label: 'Sort'.i18n,
+                  onPressed: _sort,
+                ),
         ),
-        body: DraggableScrollbar.rrect(
-          controller: _scrollController,
-          backgroundColor: Theme.of(context).primaryColor,
-          child: ListView(
-            controller: _scrollController,
-            children: <Widget>[
-              Container(height: 8.0),
-              ...List.generate(
-                  libraryShows.length,
-                  (int i) => ShowTile(
-                        libraryShows[i],
-                        onTap: () {
-                          Navigator.of(context).push(MaterialPageRoute(
-                              builder: (context) =>
-                                  ShowScreen(libraryShows[i])));
-                        },
-                      )),
-              ListenableBuilder(
-                  listenable: playerBarState,
-                  builder: (BuildContext context, Widget? child) {
-                    return AnimatedPadding(
-                      duration: Duration(milliseconds: 200),
-                      padding: EdgeInsets.only(
-                          bottom: playerBarState.state ? 80 : 0),
-                    );
-                  }),
-            ],
-          ),
-        ));
-  }
-}
+      );
 
-class LibraryArtists extends StatefulWidget {
-  const LibraryArtists({super.key});
-
-  @override
-  _LibraryArtistsState createState() => _LibraryArtistsState();
-}
-
-class _LibraryArtistsState extends State<LibraryArtists> {
-  List<Artist> _artists = [];
-  Sorting _sort = Sorting(sourceType: SortSourceTypes.ARTISTS);
-  bool _loading = true;
-  bool _error = false;
-  final ScrollController _scrollController = ScrollController();
-
-  //Load data
-  Future _load() async {
-    if (mounted) setState(() => _loading = true);
-    //Fetch
-    List<Artist>? data;
-    try {
-      data = await deezerAPI.getArtists();
-    } catch (e) {
-      if (kDebugMode) {
-        print(e);
-      }
-    }
-    //Update UI
-    if (mounted) {
-      setState(() {
-        if (data != null) {
-          _artists = data;
-        } else {
-          _error = true;
-        }
-        _loading = false;
-      });
-    }
-  }
-
-  Future _reverse() async {
-    setState(() => _sort.reverse = !_sort.reverse);
-    //Save sorting in cache
-    int? index = Sorting.index(SortSourceTypes.ARTISTS);
-    if (index != null) {
-      cache.sorts[index] = _sort;
-    } else {
-      cache.sorts.add(_sort);
-    }
-    await cache.save();
-  }
-
-  @override
-  void initState() {
-    //Restore sort
-    int? index = Sorting.index(SortSourceTypes.ARTISTS);
-    if (index != null) {
-      _sort = cache.sorts[index];
-    }
-
-    _load();
-    super.initState();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-        appBar: FreezerAppBar(
-          'Artists'.i18n,
-          actions: [
-            IconButton(
-              icon: Icon(
-                _sort.reverse
-                    ? FontAwesome5.sort_alpha_up
-                    : FontAwesome5.sort_alpha_down,
-                semanticLabel: _sort.reverse
-                    ? 'Sort descending'.i18n
-                    : 'Sort ascending'.i18n,
+  Widget _header(int count) => Column(
+        children: [
+          if (count > 8)
+            Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 12),
+              child: SearchField(
+                controller: _filter,
+                hint: 'Search'.i18n,
+                onChanged: (_) => setState(() {}),
               ),
-              onPressed: () => _reverse(),
             ),
-            PopupMenuButton(
-              color: Theme.of(context).scaffoldBackgroundColor,
-              onSelected: (SortType s) async {
-                setState(() => _sort.type = s);
-                //Save
-                int? index = Sorting.index(SortSourceTypes.ARTISTS);
-                if (index == null) {
-                  cache.sorts.add(_sort);
-                } else {
-                  cache.sorts[index] = _sort;
-                }
-                await cache.save();
-              },
-              itemBuilder: (context) => <PopupMenuEntry<SortType>>[
-                PopupMenuItem(
-                  value: SortType.DEFAULT,
-                  child: Text('Default'.i18n, style: popupMenuTextStyle()),
-                ),
-                PopupMenuItem(
-                  value: SortType.ALPHABETIC,
-                  child: Text('Alphabetic'.i18n, style: popupMenuTextStyle()),
-                ),
-                PopupMenuItem(
-                  value: SortType.POPULARITY,
-                  child: Text('Popularity'.i18n, style: popupMenuTextStyle()),
-                ),
-              ],
-              child: const Icon(AlchemyIcons.sort, size: 32.0),
+          if (widget.isOnDevice != null && count > 0)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: ChipRow<bool>(
+                selected: _onlyDownloaded,
+                onSelected: (value) => setState(() => _onlyDownloaded = value),
+                labels: {false: 'All'.i18n, true: 'Downloaded'.i18n},
+              ),
             ),
-            Container(width: 8.0),
-          ],
+        ],
+      );
+
+  Widget _empty(bool hasNothing) => !hasNothing
+      ? StatusView(icon: LineIcons.search, title: 'Nothing found'.i18n)
+      : isLoading
+          ? LoadingRows(isRound: widget.isRound)
+          : hasFailed
+              ? StatusView.unavailable(onRetry: load)
+              : StatusView(
+                  icon: widget.emptyIcon,
+                  title: widget.emptyTitle,
+                  message: widget.emptyMessage,
+                );
+}
+
+int _byText(String? a, String? b) =>
+    normalizeText(a ?? '').compareTo(normalizeText(b ?? ''));
+
+class LibraryAlbums extends StatelessWidget {
+  final LibraryPart? part;
+  const LibraryAlbums({this.part, super.key});
+
+  @override
+  Widget build(BuildContext context) => _LibraryList<Album>(
+        title: 'Albums'.i18n,
+        open: musicLibrary.albums,
+        part: part,
+        source: SortSourceTypes.ALBUMS,
+        sorts: {
+          SortType.DEFAULT: 'Recently added'.i18n,
+          SortType.ALPHABETIC: 'Alphabetic'.i18n,
+          SortType.ARTIST: 'Artist'.i18n,
+          SortType.RELEASE_DATE: 'Release date'.i18n,
+        },
+        compare: (a, b, type) => switch (type) {
+          SortType.ARTIST => _byText(a.artistString, b.artistString),
+          SortType.RELEASE_DATE =>
+            (b.releaseDate ?? '').compareTo(a.releaseDate ?? ''),
+          _ => _byText(a.title, b.title),
+        },
+        textOf: (album) => '${album.title} ${album.artistString}',
+        isOnDevice: (album) => offlineLibrary.hasAlbum(album.id),
+        builder: (album, reload) => AlbumTile(
+          album,
+          key: ValueKey(album.id),
+          isLarge: true,
+          onHold: () => MenuSheet()
+              .defaultAlbumMenu(album, context: context, onRemove: reload),
         ),
-        body: DraggableScrollbar.rrect(
-          controller: _scrollController,
-          backgroundColor: Theme.of(context).primaryColor,
-          child: ListView(
-            controller: _scrollController,
-            children: <Widget>[
-              if (_loading)
-                const Padding(
-                  padding: EdgeInsets.all(8.0),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [CircularProgressIndicator()],
-                  ),
-                ),
-              if (_error) const Center(child: ErrorScreen()),
-              if (!_loading && !_error)
-                ...List.generate(_artists.length, (i) {
-                  Artist a = _artists[i];
-                  return ArtistHorizontalTile(
-                    a,
-                    onTap: () {
-                      Navigator.of(context).push(MaterialPageRoute(
-                          builder: (context) => ArtistDetails(a)));
-                    },
-                    onHold: () {
-                      MenuSheet m = MenuSheet();
-                      m.defaultArtistMenu(a, context: context, onRemove: () {
-                        setState(() {
-                          _artists.remove(a);
-                        });
-                      });
-                    },
-                  );
-                }),
-              ListenableBuilder(
-                  listenable: playerBarState,
-                  builder: (BuildContext context, Widget? child) {
-                    return AnimatedPadding(
-                      duration: Duration(milliseconds: 200),
-                      padding: EdgeInsets.only(
-                          bottom: playerBarState.state ? 80 : 0),
-                    );
-                  }),
-            ],
-          ),
-        ));
-  }
+        emptyIcon: LineIcons.album,
+        emptyTitle: 'No albums yet'.i18n,
+        emptyMessage: 'Tap the heart of an album to find it here.'.i18n,
+      );
 }
 
-class LibraryPlaylists extends StatefulWidget {
-  const LibraryPlaylists({super.key});
+class LibraryArtists extends StatelessWidget {
+  final LibraryPart? part;
+  const LibraryArtists({this.part, super.key});
 
   @override
-  _LibraryPlaylistsState createState() => _LibraryPlaylistsState();
-}
-
-class _LibraryPlaylistsState extends State<LibraryPlaylists> {
-  List<Playlist>? _playlists;
-  Sorting _sort = Sorting(sourceType: SortSourceTypes.PLAYLISTS);
-  final ScrollController _scrollController = ScrollController();
-  String _filter = '';
-
-  List<Playlist> get _sorted {
-    List<Playlist> playlists = List.from(_playlists!
-        .where((p) => p.title!.toLowerCase().contains(_filter.toLowerCase())));
-    switch (_sort.type) {
-      case SortType.DEFAULT:
-        break;
-      case SortType.USER:
-        playlists.sort((a, b) => (a.user?.id ?? deezerAPI.userId!)
-            .toLowerCase()
-            .compareTo((b.user?.id ?? deezerAPI.userId!).toLowerCase()));
-        break;
-      case SortType.TRACK_COUNT:
-        playlists.sort((a, b) => b.trackCount! - a.trackCount!);
-        break;
-      case SortType.ALPHABETIC:
-        playlists.sort(
-            (a, b) => a.title!.toLowerCase().compareTo(b.title!.toLowerCase()));
-        break;
-      default:
-        break;
-    }
-    if (_sort.reverse) return playlists.reversed.toList();
-    return playlists;
-  }
-
-  Future _load() async {
-    List<Playlist> offlinePlaylists =
-        await downloadManager.getOfflinePlaylists();
-    if (mounted) setState(() => _playlists = offlinePlaylists);
-
-    if (await isConnected()) {
-      try {
-        List<Playlist> playlists = await deezerAPI.getPlaylists();
-        if (mounted) setState(() => _playlists = playlists);
-      } catch (e) {
-        Logger.root.severe('Error loading playlists: $e');
-      }
-    }
-  }
-
-  Future _reverse() async {
-    setState(() => _sort.reverse = !_sort.reverse);
-    //Save sorting in cache
-    int? index = Sorting.index(SortSourceTypes.PLAYLISTS);
-    if (index != null) {
-      cache.sorts[index] = _sort;
-    } else {
-      cache.sorts.add(_sort);
-    }
-    await cache.save();
-  }
-
-  @override
-  void initState() {
-    //Restore sort
-    int? index = Sorting.index(SortSourceTypes.PLAYLISTS);
-    if (index != null) {
-      _sort = cache.sorts[index];
-    }
-
-    _load();
-    super.initState();
-  }
-
-  Playlist get favoritesPlaylist => Playlist(
-      id: cache.favoritesPlaylistId,
-      title: 'Favorites'.i18n,
-      user: User(name: cache.userName),
-      image: ImageDetails(thumbUrl: 'assets/favorites_thumb.jpg'),
-      tracks: [],
-      trackCount: 1,
-      duration: const Duration(seconds: 0));
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-        appBar: FreezerAppBar(
-          'Playlists'.i18n,
-          actions: [
-            IconButton(
-              icon: Icon(
-                _sort.reverse
-                    ? FontAwesome5.sort_alpha_up
-                    : FontAwesome5.sort_alpha_down,
-                semanticLabel: _sort.reverse
-                    ? 'Sort descending'.i18n
-                    : 'Sort ascending'.i18n,
-              ),
-              onPressed: () => _reverse(),
-            ),
-            PopupMenuButton(
-              color: Theme.of(context).scaffoldBackgroundColor,
-              onSelected: (SortType s) async {
-                setState(() => _sort.type = s);
-                //Save to cache
-                int? index = Sorting.index(SortSourceTypes.PLAYLISTS);
-                if (index == null) {
-                  cache.sorts.add(_sort);
-                } else {
-                  cache.sorts[index] = _sort;
-                }
-
-                await cache.save();
-              },
-              itemBuilder: (context) => <PopupMenuEntry<SortType>>[
-                PopupMenuItem(
-                  value: SortType.DEFAULT,
-                  child: Text('Default'.i18n, style: popupMenuTextStyle()),
-                ),
-                PopupMenuItem(
-                  value: SortType.USER,
-                  child: Text('User'.i18n, style: popupMenuTextStyle()),
-                ),
-                PopupMenuItem(
-                  value: SortType.TRACK_COUNT,
-                  child: Text('Track count'.i18n, style: popupMenuTextStyle()),
-                ),
-                PopupMenuItem(
-                  value: SortType.ALPHABETIC,
-                  child: Text('Alphabetic'.i18n, style: popupMenuTextStyle()),
-                ),
-              ],
-              child: const Icon(AlchemyIcons.sort, size: 32.0),
-            ),
-            Container(width: 8.0),
-          ],
+  Widget build(BuildContext context) => _LibraryList<Artist>(
+        title: 'Artists'.i18n,
+        open: musicLibrary.artists,
+        part: part,
+        source: SortSourceTypes.ARTISTS,
+        sorts: {
+          SortType.DEFAULT: 'Recently added'.i18n,
+          SortType.ALPHABETIC: 'Alphabetic'.i18n,
+          SortType.POPULARITY: 'Popularity'.i18n,
+        },
+        compare: (a, b, type) => type == SortType.POPULARITY
+            ? (b.fans ?? 0).compareTo(a.fans ?? 0)
+            : _byText(a.name, b.name),
+        textOf: (artist) => artist.name ?? '',
+        builder: (artist, reload) => ArtistHorizontalTile(
+          artist,
+          key: ValueKey(artist.id),
+          isLarge: true,
+          onHold: () => MenuSheet()
+              .defaultArtistMenu(artist, context: context, onRemove: reload),
         ),
-        body: DraggableScrollbar.rrect(
-          controller: _scrollController,
-          backgroundColor: Theme.of(context).primaryColor,
-          child: ListView(
-            controller: _scrollController,
-            children: <Widget>[
-              //Search
-              Padding(
-                padding: const EdgeInsets.all(8.0),
-                child: TextField(
-                    onChanged: (String s) => setState(() => _filter = s),
-                    decoration: InputDecoration(
-                      labelText: 'Search'.i18n,
-                      fillColor: Theme.of(context).bottomAppBarTheme.color,
-                      filled: true,
-                      focusedBorder: const OutlineInputBorder(
-                          borderSide: BorderSide(color: Colors.grey)),
-                      enabledBorder: const OutlineInputBorder(
-                          borderSide: BorderSide(color: Colors.grey)),
-                    )),
-              ),
-              ListTile(
-                title: Text('Create new playlist'.i18n),
-                leading: const LeadingIcon(Icons.playlist_add,
-                    color: Color(0xff009a85)),
-                onTap: () async {
-                  if (!(await isConnected())) {
-                    Fluttertoast.showToast(
-                        msg: 'Cannot create playlists in offline mode'.i18n,
-                        gravity: ToastGravity.BOTTOM);
-                    return;
-                  }
-                  MenuSheet m = MenuSheet();
-                  if (mounted) {
-                    await m.createPlaylist(context);
-                  }
-                  await _load();
-                },
-              ),
-              const FreezerDivider(),
+        isRound: true,
+        emptyIcon: LineIcons.human_circle,
+        emptyTitle: 'No artists yet'.i18n,
+        emptyMessage: 'Tap the heart of an artist to find them here.'.i18n,
+      );
+}
 
-              if (!settings.offlineMode && _playlists == null)
-                const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    CircularProgressIndicator(),
-                  ],
-                ),
+class LibraryPlaylists extends StatelessWidget {
+  final LibraryPart? part;
+  const LibraryPlaylists({this.part, super.key});
 
-              if (_playlists != null)
-                ...List.generate(_sorted.length, (int i) {
-                  Playlist p = (_sorted)[i];
-                  return PlaylistTile(
-                    p,
-                    onTap: () => Navigator.of(context).push(MaterialPageRoute(
-                        builder: (context) => PlaylistDetails(p))),
-                    onHold: () {
-                      MenuSheet m = MenuSheet();
-                      m.defaultPlaylistMenu(p, context: context, onRemove: () {
-                        setState(() => _playlists!.remove(p));
-                      }, onUpdate: () {
-                        _load();
-                      });
-                    },
-                  );
-                }),
-              ListenableBuilder(
-                  listenable: playerBarState,
-                  builder: (BuildContext context, Widget? child) {
-                    return AnimatedPadding(
-                      duration: Duration(milliseconds: 200),
-                      padding: EdgeInsets.only(
-                          bottom: playerBarState.state ? 80 : 0),
-                    );
-                  }),
-            ],
+  @override
+  Widget build(BuildContext context) => _LibraryList<Playlist>(
+        title: 'Playlists'.i18n,
+        open: musicLibrary.playlists,
+        part: part,
+        onItems: (items) => cache.favoritePlaylists = items,
+        source: SortSourceTypes.PLAYLISTS,
+        sorts: {
+          SortType.DEFAULT: 'Recently added'.i18n,
+          SortType.ALPHABETIC: 'Alphabetic'.i18n,
+          SortType.USER: 'User'.i18n,
+          SortType.TRACK_COUNT: 'Track count'.i18n,
+        },
+        compare: (a, b, type) => switch (type) {
+          SortType.USER => _byText(a.user?.name, b.user?.name),
+          SortType.TRACK_COUNT =>
+            (b.trackCount ?? 0).compareTo(a.trackCount ?? 0),
+          _ => _byText(a.title, b.title),
+        },
+        textOf: (playlist) => playlist.title ?? '',
+        isOnDevice: (playlist) => offlineLibrary.hasPlaylist(playlist.id),
+        builder: (playlist, reload) => PlaylistTile(
+          playlist,
+          key: ValueKey(playlist.id),
+          isLarge: true,
+          onHold: () => MenuSheet().defaultPlaylistMenu(playlist,
+              context: context, onRemove: reload, onUpdate: reload),
+        ),
+        actions: (reload) => [
+          IconButton(
+            icon: Icon(
+              LineIcons.plus,
+              semanticLabel: 'Create new playlist'.i18n,
+            ),
+            onPressed: () async {
+              await MenuSheet().createPlaylist(context);
+              reload();
+            },
           ),
-        ));
-  }
+        ],
+        emptyIcon: LineIcons.note_list,
+        emptyTitle: 'No playlists yet'.i18n,
+        emptyMessage: 'Create one with the button above.'.i18n,
+      );
+}
+
+class LibraryShows extends StatelessWidget {
+  final LibraryPart? part;
+  const LibraryShows({this.part, super.key});
+
+  @override
+  Widget build(BuildContext context) => _LibraryList<Show>(
+        title: 'Podcasts'.i18n,
+        open: musicLibrary.shows,
+        part: part,
+        textOf: (show) => show.name ?? '',
+        builder: (show, _) => ShowTile(
+          show,
+          key: ValueKey(show.id),
+          isLarge: true,
+        ),
+        emptyIcon: LineIcons.podcast,
+        emptyTitle: 'No podcasts yet'.i18n,
+        emptyMessage: 'Tap the heart of a podcast to find it here.'.i18n,
+      );
 }
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
 
   @override
-  _HistoryScreenState createState() => _HistoryScreenState();
+  State<HistoryScreen> createState() => _HistoryScreenState();
 }
 
 class _HistoryScreenState extends State<HistoryScreen> {
-  final ScrollController _scrollController = ScrollController();
+  Future<void> _clear() async {
+    final bool isSure = await confirm(
+      context,
+      title: 'Clear the history'.i18n,
+      message: 'The list of the tracks you played on this device is erased.'
+          .i18n,
+      action: 'Clear'.i18n,
+    );
+    if (!isSure) return;
+    cache.history = [];
+    await cache.save();
+    if (mounted) setState(() {});
+  }
+
   @override
   Widget build(BuildContext context) {
+    final List<Track> tracks = cache.history.reversed.toList();
     return Scaffold(
       appBar: FreezerAppBar(
         'History'.i18n,
         actions: [
-          IconButton(
-            icon: Icon(
-              Icons.delete_sweep,
-              semanticLabel: 'Clear all'.i18n,
+          if (tracks.isNotEmpty)
+            IconButton(
+              icon: Icon(
+                LineIcons.trash,
+                semanticLabel: 'Clear the history'.i18n,
+              ),
+              onPressed: _clear,
             ),
-            onPressed: () {
-              setState(() => cache.history = []);
-              cache.save();
-            },
-          )
         ],
       ),
-      body: DraggableScrollbar.rrect(
-          controller: _scrollController,
-          backgroundColor: Theme.of(context).primaryColor,
-          child: ListView.builder(
-            controller: _scrollController,
-            itemCount: (cache.history).length,
-            itemBuilder: (BuildContext context, int i) {
-              Track t = cache.history[cache.history.length - i - 1];
-              return TrackTile(
-                t,
-                onTap: () {
-                  GetIt.I<AudioPlayerHandler>().playFromTrackList(
-                      cache.history.reversed.toList(),
-                      t.id!,
-                      QueueSource(
-                          id: null, text: 'History'.i18n, source: 'history'));
-                },
-                onHold: () {
-                  MenuSheet m = MenuSheet();
-                  m.defaultTrackMenu(t, context: context);
-                },
-              );
-            },
-          )),
+      body: tracks.isEmpty
+          ? StatusView(
+              icon: LineIcons.arrow_time,
+              title: 'Nothing played yet'.i18n,
+            )
+          : ListenableBuilder(
+              // Tracks turn grey, or not, with the network
+              listenable: network,
+              builder: (context, _) => ListView.builder(
+                itemCount: tracks.length + 1,
+                itemBuilder: (context, i) => i == tracks.length
+                    ? const MiniBarSpace()
+                    : TrackTile(
+                        tracks[i],
+                        key: ValueKey('${tracks[i].id}_$i'),
+                        onTap: () => GetIt.I<AudioPlayerHandler>()
+                            .playFromTrackList(
+                          tracks,
+                          tracks[i].id ?? '',
+                          QueueSource(text: 'History'.i18n, source: 'history'),
+                        ),
+                      ),
+              ),
+            ),
     );
   }
 }

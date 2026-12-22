@@ -1,6 +1,5 @@
 plugins {
     id "com.android.application"
-    id "kotlin-android"
     id "dev.flutter.flutter-gradle-plugin"
 }
 
@@ -30,9 +29,10 @@ if (flutterVersionName == null) {
 
 android {
     namespace 'definitely.not.deezer'
-    compileSdk 35
-    //ndkVersion flutter.ndkVersion
-    ndkVersion "29.0.13846066"
+    compileSdk 36
+    // No native code is built here: the NDK only strips prebuilt .so files, so
+    // use the one Flutter already installs instead of a second multi-GB download.
+    ndkVersion flutter.ndkVersion
     buildFeatures.buildConfig = true
     
     compileOptions {
@@ -43,15 +43,11 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     defaultConfig {
         // You can update the following values to match your application needs.
         // For more information, see: https://docs.flutter.dev/deployment/android#reviewing-the-gradle-build-configuration.
         applicationId "definitely.not.deezer"
-        minSdkVersion flutter.minSdkVersion
+        minSdk flutter.minSdkVersion
         targetSdk 35
         versionCode flutterVersionCode.toInteger()
         versionName flutterVersionName
@@ -68,7 +64,9 @@ android {
 
     buildTypes {
         release {
-            signingConfig signingConfigs.release
+            // Without android/key.properties, sign with the debug key so that anyone
+            // can build and run a release APK.
+            signingConfig keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug
             shrinkResources false
             minifyEnabled false
         }
@@ -98,8 +96,8 @@ dependencies {
     implementation files('libs/extension-flac.aar') // Required for older Android versions (< android 10?)
     implementation("androidx.activity:activity-ktx:1.9.0")
     //implementation group: 'net.jthink', name: 'jaudiotagger', version: '3.0.1' // requires java 8 so no android 6
-    implementation group: 'net.jthink', name: 'jaudiotagger', version: '2.2.5'
-    implementation group: 'org.nanohttpd', name: 'nanohttpd', version: '2.3.1'
+    implementation 'net.jthink:jaudiotagger:2.2.5'
+    implementation 'org.nanohttpd:nanohttpd:2.3.1'
     implementation 'androidx.documentfile:documentfile:1.0.1'
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
 }

@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:logging/logging.dart';
 
 import '../api/deezer.dart';
 import '../api/definitions.dart';
@@ -72,13 +72,18 @@ class Importer {
       }
       _streamController.add(tracks[i]);
     }
-    //Get full playlist
-    playlist = await deezerAPI.playlist(playlistId, nb: 10000);
-    playlist?.library = true;
+    // A failure here must not leave the import running for ever
+    try {
+      //Get full playlist
+      playlist = await deezerAPI.playlist(playlistId, nb: 10000);
+      playlist?.library = true;
 
-    //Download
-    if (download) {
-      await downloadManager.addOfflinePlaylist(playlist!, private: false);
+      //Download
+      if (download) {
+        await downloadManager.addOfflinePlaylist(playlist!, private: false);
+      }
+    } catch (e) {
+      Logger.root.warning('Imported playlist not loaded: $e');
     }
 
     //Mark as done
@@ -108,7 +113,10 @@ class Importer {
         .replaceAll('&', '')
         .replaceAll('+', '');
     InstantSearchResults results =
-        await deezerAPI.instantSearch('${track.artists[0]} $cleanedTitle');
+        await deezerAPI.instantSearch(
+            '${track.artists.firstOrNull ?? ''} $cleanedTitle',
+            includeTracks: true,
+            count: 10);
     for (Track t in results.tracks ?? []) {
       //Match title
       if (_cleanMatching(t.title ?? '') == _cleanMatching(track.title)) {
@@ -167,19 +175,3 @@ class ImporterTrack {
 }
 
 enum TrackImportState { NONE, ERROR, OK }
-
-extension TrackImportStateExtension on TrackImportState {
-  Widget get icon {
-    switch (this) {
-      case TrackImportState.ERROR:
-        return const Icon(
-          Icons.error,
-          color: Colors.red,
-        );
-      case TrackImportState.OK:
-        return const Icon(Icons.done, color: Colors.green);
-      default:
-        return const SizedBox(width: 0, height: 0);
-    }
-  }
-}

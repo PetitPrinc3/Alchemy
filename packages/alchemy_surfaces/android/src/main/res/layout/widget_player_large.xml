@@ -1,0 +1,88 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/liquid"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/preview_player" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="14dp">
+
+        <ImageView
+            android:id="@+id/cover"
+            android:layout_width="96dp"
+            android:layout_height="match_parent"
+            android:importantForAccessibility="no"
+            android:scaleType="fitCenter"
+            android:src="@drawable/widget_no_cover" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="14dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/title"
+                style="@style/WidgetTitle"
+                android:text="Alchemy"
+                android:textSize="17sp" />
+
+            <TextView
+                android:id="@+id/artist"
+                style="@style/WidgetArtist"
+                android:text="@string/widget_nothing"
+                android:textSize="14sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <ImageView
+                    android:id="@+id/previous"
+                    style="@style/WidgetButton"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:contentDescription="@string/widget_previous"
+                    android:src="@drawable/ic_previous" />
+
+                <ImageView
+                    android:id="@+id/toggle"
+                    style="@style/WidgetButton"
+                    android:background="@drawable/widget_button"
+                    android:contentDescription="@string/widget_play"
+                    android:src="@drawable/ic_play" />
+
+                <ImageView
+                    android:id="@+id/next"
+                    style="@style/WidgetButton"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:contentDescription="@string/widget_next"
+                    android:src="@drawable/ic_next" />
+
+                <ImageView
+                    android:id="@+id/love"
+                    style="@style/WidgetButton"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:contentDescription="@string/widget_love"
+                    android:src="@drawable/ic_heart" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+</FrameLayout>

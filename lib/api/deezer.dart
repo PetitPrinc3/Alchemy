@@ -7,17 +7,19 @@ import 'package:alchemy/ui/menu.dart';
 import 'package:alchemy/utils/navigator_keys.dart';
 import 'package:encrypt/encrypt.dart' as encrypt;
 import 'package:alchemy/utils/env.dart';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:alchemy/api/cache.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 import 'package:alchemy/api/download.dart';
-import 'package:web_socket_channel/web_socket_channel.dart';
 
 import '../api/definitions.dart';
+import '../api/http_client.dart';
+import '../api/offline_library.dart';
 import '../api/spotify.dart';
 import '../settings.dart';
+import '../ui/cached_image.dart';
+import '../utils/network.dart';
 
 DeezerAPI deezerAPI = DeezerAPI();
 
@@ -64,25 +66,6 @@ class DeezerAPI {
 
   Future? _authorizing;
 
-  Future testFunction(BuildContext context) async {
-    final channel = WebSocketChannel.connect(
-      Uri.parse(
-          'wss://live.deezer.com/ws/cdf4443b70696637f6811b9fc5bbdae9fc5f446f825fa392750e4aa808aa56b52aaa2bd50659f8ed2f9befadcb9f8ea0ebcdf28e371baafa8217dd21'),
-    );
-
-    channel.sink.add(jsonEncode(['sub', '6393165803_6393165803_STREAM']));
-    channel.sink
-        .add(jsonEncode(['sub', '6393165803_6393165803_NotificationCenter']));
-    channel.sink
-        .add(jsonEncode(['sub', '6393165803_6393165803_QueueSynchronizer']));
-
-    channel.sink.add(jsonEncode(['sub', '-1_6393165803_USERFEED_6393165803']));
-
-    channel.stream.listen((message) {
-      Logger.root.info(message);
-    });
-  }
-
   //Get headers
   Map<String, String> get headers => {
         'User-Agent': DeezerAPI.userAgent,
@@ -107,8 +90,7 @@ class DeezerAPI {
     //Generate URL
     Uri uri = Uri.https('media.deezer.com', 'v1/get_url');
     //Post
-    http.Response res = await http
-        .post(uri,
+    http.Response res = await httpClient.post(uri,
             headers: headers,
             body: jsonEncode({
               'license_token': licenseToken,
@@ -175,7 +157,7 @@ class DeezerAPI {
     });
     //Post
     try {
-      http.Response res = await http
+      http.Response res = await httpClient
           .post(uri, headers: headers, body: jsonEncode(params))
           .catchError((e) {
         return http.Response('', 200);
@@ -214,7 +196,7 @@ class DeezerAPI {
     Uri tokenUri = Uri.https('api.deezer.com', '/1.0/gateway.php',
         {'api_key': deezerGatewayAPI, 'output': '3', 'method': 'mobile_auth'});
     http.Response tokenReq =
-        await http.get(tokenUri, headers: headers).catchError((e) {
+        await httpClient.get(tokenUri, headers: headers).catchError((e) {
       return http.Response('', 200);
     });
 
@@ -260,7 +242,7 @@ class DeezerAPI {
       'auth_token': authToken
     });
     http.Response sidReq =
-        await http.get(sidUri, headers: headers).catchError((e) {
+        await httpClient.get(sidUri, headers: headers).catchError((e) {
       return http.Response('', 200);
     });
 
@@ -285,7 +267,7 @@ class DeezerAPI {
       'method': 'mobile_userAutolog',
     });
     http.Response arlReq =
-        await http.get(arlUri, headers: headers).catchError((e) {
+        await httpClient.get(arlUri, headers: headers).catchError((e) {
       return http.Response('', 200);
     });
 
@@ -328,7 +310,7 @@ class DeezerAPI {
     };
 
     //Post
-    http.Response res = await http
+    http.Response res = await httpClient
         .post(uri, headers: gwHeaders, body: jsonEncode(params))
         .catchError((e) {
       return http.Response('', 200);
@@ -358,22 +340,59 @@ class DeezerAPI {
 
   Future<Map<dynamic, dynamic>> callPublicApi(String path) async {
     http.Response res =
-        await http.get(Uri.parse('https://api.deezer.com/' + path));
+        await httpClient.get(Uri.parse('https://api.deezer.com/' + path));
     return jsonDecode(res.body);
   }
 
+  String? _jwt;
+  String? _jwtArl;
+  DateTime _jwtExpiry = DateTime.fromMillisecondsSinceEpoch(0);
+  Future<String>? _jwtRequest;
+
+  /// Token for the pipe API. It stays valid for a few minutes: reuse it instead
+  /// of asking for a new one before every single call.
   Future<String> getJsonWebToken() async {
+    final String? jwt = _jwt;
+    if (jwt != null &&
+        _jwtArl == keyBag.arl &&
+        DateTime.now().isBefore(_jwtExpiry)) {
+      return jwt;
+    }
+    return _jwtRequest ??= _fetchJsonWebToken().whenComplete(() {
+      _jwtRequest = null;
+    });
+  }
+
+  static DateTime _readJwtExpiry(String jwt) {
+    try {
+      final Map<String, dynamic> payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(jwt.split('.')[1]))),
+      );
+      return DateTime.fromMillisecondsSinceEpoch(
+        (payload['exp'] as int) * 1000,
+      ).subtract(const Duration(seconds: 30));
+    } catch (_) {
+      return DateTime.now().add(const Duration(minutes: 1));
+    }
+  }
+
+  Future<String> _fetchJsonWebToken() async {
+    final String? arl = keyBag.arl;
     //Generate URL
     //Uri uri = Uri.parse('https://auth.deezer.com/login/arl?jo=p&rto=c&i=c');
     try {
       Uri uri = Uri.https(
           'auth.deezer.com', '/login/arl', {'jo': 'p', 'rto': 'c', 'i': 'c'});
       //Post
-      http.Response res = await http.post(uri, headers: headers);
+      http.Response res = await httpClient.post(uri, headers: headers);
       dynamic body = jsonDecode(res.body);
       //Grab jwt token
-      if (body['jwt']?.isNotEmpty) {
-        return body['jwt'];
+      if (body['jwt']?.isNotEmpty ?? false) {
+        final String jwt = body['jwt'];
+        _jwt = jwt;
+        _jwtArl = arl;
+        _jwtExpiry = _readJwtExpiry(jwt);
+        return jwt;
       }
     } catch (e) {
       return '';
@@ -396,7 +415,8 @@ class DeezerAPI {
     Uri uri = Uri.https('pipe.deezer.com', '/api/');
     //Post
     http.Response res =
-        await http.post(uri, headers: pipeApiHeaders, body: jsonEncode(params));
+        await httpClient.post(uri,
+            headers: pipeApiHeaders, body: jsonEncode(params));
     dynamic body = jsonDecode(res.body);
 
     return body;
@@ -431,11 +451,22 @@ class DeezerAPI {
     }));
   }
 
+  /// Whether the last answer said that nobody is signed in, unlike a request
+  /// that got no answer at all.
+  bool _isRefused = false;
+
+  Future<SignInResult> signIn() async {
+    if (await authorize()) return SignInResult.success;
+    return _isRefused ? SignInResult.refused : SignInResult.failed;
+  }
+
   //Authorize, bool = success
   Future<bool> rawAuthorize({Function? onError}) async {
+    _isRefused = false;
     try {
       Map<dynamic, dynamic> data = await callGwLightApi('deezer.getUserData');
       if ((data['results']?['USER']?['USER_ID'] ?? 0) == 0) {
+        _isRefused = data['results']?['USER'] != null;
         return false;
       } else {
         token = data['results']['checkForm'];
@@ -452,12 +483,9 @@ class DeezerAPI {
                 type: 'user')
             .toJson();
         cache.userEmail = data['results']['USER']['EMAIL'];
-        cache.userColor = (await ColorScheme.fromImageProvider(
-                provider: CachedNetworkImageProvider(
-                    ImageDetails.fromJson(cache.userPicture).fullUrl ?? '')))
-            .primary
-            .toARGB32();
         cache.save();
+        // Cosmetic: must neither delay the login nor make it fail
+        unawaited(_updateUserColor());
 
         return true;
       }
@@ -467,6 +495,17 @@ class DeezerAPI {
       }
       Logger.root.severe('Login Error (D): ' + e.toString());
       return false;
+    }
+  }
+
+  Future<void> _updateUserColor() async {
+    try {
+      final ImageDetails picture = ImageDetails.fromJson(cache.userPicture);
+      cache.userColor =
+          (await imagesDatabase.colorsOf(picture.thumb ?? '')).panel;
+      cache.save();
+    } catch (e) {
+      Logger.root.info('Could not read the profile picture color: $e');
     }
   }
 
@@ -515,7 +554,7 @@ class DeezerAPI {
   static Future<bool?> checkAvailability() async {
     try {
       http.Response res =
-          await http.get(Uri.parse('https://api.deezer.com/infos'));
+          await httpClient.get(Uri.parse('https://api.deezer.com/infos'));
       return jsonDecode(res.body)['open'];
     } catch (e) {
       return null;
@@ -563,8 +602,8 @@ class DeezerAPI {
       {int start = 0, int limit = 5}) async {
     Map<dynamic, dynamic> data =
         await callGwApi('user_getRecentlySearched', params: {
-      'START': limit,
-      'LIMIT': start,
+      'START': start,
+      'LIMIT': limit,
     });
 
     if (data['results']['data'] == null) return [];
@@ -690,10 +729,12 @@ class DeezerAPI {
       'USER_ID': userId,
       'LANG': settings.deezerLanguage
     });
-    while (data['results']?['DATA'] == null &&
-        data['payload']?['FALLBACK']?['ALB_ID'] != null) {
+    // Follow the replacement album once. Asking again for the same id, as before,
+    // would loop forever.
+    final dynamic fallbackId = data['payload']?['FALLBACK']?['ALB_ID'];
+    if (data['results']?['DATA'] == null && fallbackId != null) {
       data = await callGwApi('mobile.pageAlbum', params: {
-        'ALB_ID': id,
+        'ALB_ID': fallbackId,
         'USER_ID': userId,
         'LANG': settings.deezerLanguage
       });
@@ -730,8 +771,8 @@ class DeezerAPI {
 
   //Get artist details
   Future<Artist> completeArtist(String id) async {
-    Map<dynamic, dynamic> data =
-        await callGwApi('mobile.pageArtistSections', params: {
+    final Future<Map<String, dynamic>> dataRequest =
+        callGwApi('mobile.pageArtistSections', params: {
       'USER_ID': userId,
       'ART_ID': id,
       'SECTIONS': [
@@ -747,10 +788,15 @@ class DeezerAPI {
       'LANG': settings.deezerLanguage,
     });
 
-    Map<dynamic, dynamic> complementaryData = await callPipeApi(params: {
+    final Future<Map<String, dynamic>> complementaryRequest =
+        callPipeApi(params: {
       'query':
           'query artistPage {\n  artist(artistId: \"$id\") {\n    id\n    name\n    isDummyArtist\n    hasSmartRadio\n    fansCount\n    picture {\n      md5\n      explicitStatus\n    }\n    isPictureFromReliableSource\n    status\n    isSubscriptionEnabled\n    bio {\n      summary\n      full\n      source\n    }\n  }\n  ALBUM:artist(artistId: "$id") {\n    albums(types: [ALBUM], order: RELEASE_DATE, mode: OFFICIAL, roles: [MAIN], first: 13) {\n      pageInfo {\n        hasNextPage\n      }\n      edges {\n        node {\n          id\n          isFavorite\n          label\n          type\n          displayTitle\n          cover {\n            md5\n            explicitStatus\n          }\n          releaseDate\n          windowing {\n            releaseDateFree\n            releaseDateSub\n          }\n          contributors(first: 10) {\n            edges {\n              node {\n                ... on Artist {\n                  __typename\n                  id\n                  name\n                  isDummyArtist\n                  picture {\n                    md5\n                    explicitStatus\n                  }\n                }\n              }\n              roles\n            }\n          }\n        }\n      }\n    }\n  }\n  EP:artist(artistId: "$id") {\n    albums(types: [EP], order: RELEASE_DATE, mode: OFFICIAL, roles: [MAIN], first: 13) {\n      pageInfo {\n        hasNextPage\n      }\n      edges {\n        node {\n          id\n          isFavorite\n          label\n          type\n          displayTitle\n          cover {\n            md5\n            explicitStatus\n          }\n          releaseDate\n          windowing {\n            releaseDateFree\n            releaseDateSub\n          }\n          contributors(first: 10) {\n            edges {\n              node {\n                ... on Artist {\n                  __typename\n                  id\n                  name\n                  isDummyArtist\n                  picture {\n                    md5\n                    explicitStatus\n                  }\n                }\n              }\n              roles\n            }\n          }\n        }\n      }\n    }\n  }\n  SINGLES:artist(artistId: "$id") {\n    albums(types: [SINGLES], order: RELEASE_DATE, mode: OFFICIAL, roles: [MAIN], first: 13) {\n      pageInfo {\n        hasNextPage\n      }\n      edges {\n        node {\n          id\n          isFavorite\n          label\n          type\n          displayTitle\n          cover {\n            md5\n            explicitStatus\n          }\n          releaseDate\n          windowing {\n            releaseDateFree\n            releaseDateSub\n          }\n          contributors(first: 10) {\n            edges {\n              node {\n                ... on Artist {\n                  __typename\n                  id\n                  name\n                  isDummyArtist\n                  picture {\n                    md5\n                    explicitStatus\n                  }\n                }\n              }\n              roles\n            }\n          }\n        }\n      }\n    }\n  }\n  relatedArtists:artist(artistId: "$id") {\n    relatedArtist(first: 13) {\n      pageInfo {\n        hasNextPage\n        endCursor\n      }\n      edges {\n        cursor\n        node {\n          id\n          hasSmartRadio\n          isDummyArtist\n          fansCount\n          name\n          picture {\n            md5\n            explicitStatus\n          }\n        }\n      }\n    }\n  }\n  liveEventsByProximity:artist(artistId: "$id") {\n    liveEventsByProximity(first: 1) {\n      edges {\n        node {\n          id\n          name\n          description\n          startDate\n          status\n          venue\n          cityName\n          duration\n          hasSubscribedToNotification\n          countryCode\n          sources {\n            defaultUrl\n          }\n          types {\n            isConcert\n            isFestival\n            isLivestreamConcert\n            isLivestreamFestival\n          }\n          assets {\n            eventCardImageMobile {\n              md5\n              urls(pictureRequest: {height: 256, width: 256})\n            }\n          }\n          contributors {\n            pageInfo {\n              hasNextPage\n              endCursor\n            }\n            edges {\n              cursor\n              concertContributorMetadata {\n                roles {\n                  isMain\n                  isSupport\n                }\n                performanceOrder\n              }\n              node {\n                ... on Artist {\n                  __typename\n                  id\n                  name\n                  picture {\n                    urls(pictureRequest: {height: 750, width: 750})\n                  }\n                  fansCount\n                  isFavorite\n                }\n              }\n            }\n          }\n          live {\n            id\n            externalUrl {\n              url\n            }\n          }\n        }\n      }\n    }\n  }\n}'
     });
+    final List<Map<String, dynamic>> responses =
+        await Future.wait([dataRequest, complementaryRequest]);
+    final Map<String, dynamic> data = responses[0];
+    final Map<String, dynamic> complementaryData = responses[1];
     if (data['results'] == null) return Artist();
 
     Artist a = Artist.fromGwJson(data['results'].first,
@@ -799,16 +845,18 @@ class DeezerAPI {
 
   //Get playlist details
   Future<Playlist> playlist(String id, {int nb = 100}) async {
-    Map<dynamic, dynamic> data = await callGwApi('playlist_getData', params: {
-      'PLAYLIST_ID': id,
-    });
-
-    Map<dynamic, dynamic> songsData =
-        await callGwApi('playlist_getSongs', params: {
-      'PLAYLIST_ID': id,
-      'START': '0',
-      'NB': nb.toString(),
-    });
+    final List<Map<String, dynamic>> responses = await Future.wait([
+      callGwApi('playlist_getData', params: {
+        'PLAYLIST_ID': id,
+      }),
+      callGwApi('playlist_getSongs', params: {
+        'PLAYLIST_ID': id,
+        'START': '0',
+        'NB': nb.toString(),
+      }),
+    ]);
+    final Map<String, dynamic> data = responses[0];
+    final Map<String, dynamic> songsData = responses[1];
 
     if (data['results'] == null) return Playlist();
     return Playlist.fromPrivateJson(data['results'],
@@ -891,10 +939,8 @@ class DeezerAPI {
       'query':
           'mutation AddTracksToPlaylist(\$input: PlaylistAddTracksMutationInput!) { addTracksToPlaylist(input: \$input) { __typename ... on PlaylistAddTracksOutput { addedTrackIds duplicatedTrackIds beyondLimitTrackIds playlist { __typename ...PlaylistOnTrackMutationFragment picture { __typename ...PictureFragment ...PictureMD5Fragment } } } ... on PlaylistAddTracksError { isNotAllowed } } }  fragment PlaylistOnTrackMutationFragment on Playlist { __typename id title estimatedDuration estimatedTracksCount lastModificationDate }  fragment PictureFragment on Picture { __typename id small: urls(pictureRequest: { height: 256 width: 256 } ) medium: urls(pictureRequest: { height: 750 width: 750 } ) large: urls(pictureRequest: { height: 1200 width: 1200 } ) copyright explicitStatus }  fragment PictureMD5Fragment on Picture { __typename id md5 explicitStatus }'
     });
-    if (await downloadManager.checkOffline(
-        playlist: Playlist(id: favoritesPlaylistId))) {
-      downloadManager.updateOfflinePlaylist(Playlist(id: favoritesPlaylistId));
-    }
+    // Follows the playlist if it is on the device
+    unawaited(downloadManager.updateOfflinePlaylist(Playlist(id: playlistId)));
 
     if (data['data']?['addTracksToPlaylist']?['addedTrackIds']?.isNotEmpty ==
         true) {
@@ -921,7 +967,10 @@ class DeezerAPI {
     );
 
     if (data['data']?['removeTracksFromPlaylist']?['removedTrackIds']
-        ?.isNotEmpty) {
+            ?.isNotEmpty ==
+        true) {
+      unawaited(
+          downloadManager.updateOfflinePlaylist(Playlist(id: playlistId)));
       return true;
     }
 
@@ -996,7 +1045,7 @@ class DeezerAPI {
     };
 
     //Post
-    http.Response res = await http.get(uri, headers: gwHeaders).catchError((e) {
+    http.Response res = await httpClient.get(uri, headers: gwHeaders).catchError((e) {
       return http.Response('', 200);
     });
 
@@ -1080,7 +1129,7 @@ class DeezerAPI {
   //Get favorite albums
   Future<List<Album>> getAlbums() async {
     Map data = await callGwApi('album.getFavorites',
-        params: {'user_id': userId, 'start': 0, 'nb': 50});
+        params: {'user_id': userId, 'start': 0, 'nb': 1000});
     List albumList = data['results']?['data'] ?? [];
     List<Album> albums = albumList
         .map<Album>((json) => Album.fromPrivateJson(json, library: true))
@@ -1113,7 +1162,7 @@ class DeezerAPI {
   //Get favorite artists
   Future<List<Artist>> getArtists() async {
     Map data = await callGwApi('artist.getFavorites',
-        params: {'user_id': userId, 'start': 0, 'nb': 40});
+        params: {'user_id': userId, 'start': 0, 'nb': 1000});
     return (data['results']?['data'] ?? [])
         .map<Artist>((json) => Artist.fromPrivateJson(json, library: true))
         .toList();
@@ -1144,7 +1193,7 @@ class DeezerAPI {
         http.Response res = http.Response('', 404);
 
         if (settings.advancedLRCLib) {
-          res = await http.get(Uri.parse(
+          res = await httpClient.get(Uri.parse(
               'https://lrclib.net/api/get?artist_name=${(track.artists?[0].name ?? '')}&track_name=${(track.title ?? '')}&duration=${track.duration.inSeconds.toString()}'));
           if (res.statusCode == 404) {
             String isrc = await getTrackIsrc(track.id ?? '');
@@ -1153,19 +1202,19 @@ class DeezerAPI {
             if (trackData == {}) {
               Logger.root.info(
                   'ISRC fetch failed for track ${track.id}. Reverting to simple LRCLib fetch.');
-              res = await http.get(Uri.parse(
+              res = await httpClient.get(Uri.parse(
                   'https://lrclib.net/api/get?artist_name=' +
                       (track.artists?[0].name ?? '') +
                       '&track_name=' +
                       (track.title ?? '')));
             } else {
-              res = await http.get(Uri.parse(
+              res = await httpClient.get(Uri.parse(
                   'https://lrclib.net/api/get?artist_name=${(trackData['artist']?['name'] ?? '')}&track_name=${(trackData['title_short'] ?? trackData['title'] ?? '')}&album_name=${(trackData['album']?['title'] ?? '')}&duration=${(trackData['duration'].toString())}'));
               if (res.statusCode == 404) {
-                res = await http.get(Uri.parse(
+                res = await httpClient.get(Uri.parse(
                     'https://lrclib.net/api/get?artist_name=${(trackData['artist']?['name'] ?? '')}&track_name=${(trackData['title_short'] ?? trackData['title'] ?? '')}&duration=${(trackData['duration'].toString())}'));
                 if (res.statusCode == 404) {
-                  res = await http.get(Uri.parse(
+                  res = await httpClient.get(Uri.parse(
                       'https://lrclib.net/api/get?artist_name=${(trackData['artist']?['name'] ?? '')}&track_name=${(trackData['title_short'] ?? trackData['title'] ?? '')}'));
                   if (res.statusCode == 404) {
                     Logger.root.info(
@@ -1184,7 +1233,7 @@ class DeezerAPI {
             Logger.root.info('Got immediate results for track ${track.id}.');
           }
         } else {
-          res = await http.get(Uri.parse(
+          res = await httpClient.get(Uri.parse(
               'https://lrclib.net/api/get?artist_name=' +
                   (track.artists?[0].name ?? '') +
                   '&track_name=' +
@@ -1230,7 +1279,7 @@ class DeezerAPI {
       } else if (provider == 'LYRICFIND') {
 /*
         if (settings.lyricfindKey != null) {
-          http.Response res = await http.get(Uri.parse(
+          http.Response res = await httpClient.get(Uri.parse(
               'https://api.lyricfind.com/lyric.do?apikey=${settings.lyricfindKey}&territory=${settings.deezerCountry}&lrckey=&reqtype=default&trackid=isrc:&format=lrconly,clean&output=json' +
                   (track.artists?[0].name ?? '') +
                   '&track_name=' +
@@ -1330,17 +1379,27 @@ class DeezerAPI {
     return LyricsFull.fromPrivateJson(data['data']);
   }
 
+  /// Fetches the full details of [tracks] in a single request.
   Future<List<Track>> completeTracks(List<Track> tracks) async {
-    List<Future> futures = [];
+    final List<String> ids = [
+      for (final Track t in tracks)
+        if (t.id != null) t.id!
+    ];
+    if (ids.isEmpty) return [];
 
-    for (int i = 0; i < tracks.length; i++) {
-      futures.add(track(tracks[i].id ?? '')
-          .then((Track completeTrack) => tracks[i] = completeTrack));
-    }
+    final Map<dynamic, dynamic> data =
+        await callGwApi('song.getListData', params: {'sng_ids': ids});
+    final List<dynamic> songs = data['results']?['data'] ?? [];
+    final Map<String?, Track> byId = {
+      for (final song in songs)
+        song['SNG_ID']?.toString(): Track.fromPrivateJson(song)
+    };
 
-    await Future.wait(futures);
-
-    return tracks.where((Track t) => t.id != null).toList();
+    // Same order as requested, without the tracks that are no longer available
+    return [
+      for (final String id in ids)
+        if (byId[id] != null) byId[id]!
+    ];
   }
 
   Future<List<Track>?> userTracks({int? limit}) async {
@@ -1442,7 +1501,7 @@ class DeezerAPI {
     };
 
     //Post
-    http.Response res = await http.get(uri, headers: gwHeaders).catchError((e) {
+    http.Response res = await httpClient.get(uri, headers: gwHeaders).catchError((e) {
       return http.Response('', 200);
     });
 
@@ -1452,16 +1511,17 @@ class DeezerAPI {
   }
 
   //Log song listen to deezer
-  Future logListen(String trackId) async {
-    await callGwApi('log.listen', params: {
+  Future<bool> logListen(String trackId, {DateTime? date}) async {
+    final Map<String, dynamic> data = await callGwApi('log.listen', params: {
       'params': {
         'timestamp': DateTime.now().millisecondsSinceEpoch,
-        'ts_listen': DateTime.now().millisecondsSinceEpoch,
+        'ts_listen': (date ?? DateTime.now()).millisecondsSinceEpoch,
         'type': 1,
         'stat': {'seek': 0, 'pause': 0, 'sync': 1},
         'media': {'id': trackId, 'type': 'song', 'format': 'MP3_128'}
       }
     });
+    return data.isNotEmpty;
   }
 
   Future<HomePage> getChannel(String target) async {
@@ -1517,7 +1577,7 @@ class DeezerAPI {
     };
 
     //Post
-    http.Response res = await http.get(uri, headers: gwHeaders).catchError((e) {
+    http.Response res = await httpClient.get(uri, headers: gwHeaders).catchError((e) {
       return http.Response('', 200);
     });
 
@@ -1980,33 +2040,29 @@ class DeezerAPI {
   }
 }
 
-void openScreenByURL(String url) async {
-  DeezerLinkResponse? res = await deezerAPI.parseLink(url);
+/// Opens a Deezer link in the app. Pages load by themselves, saved ones included.
+Future<void> openScreenByURL(String url) async {
+  final DeezerLinkResponse? link = await deezerAPI.parseLink(url);
+  final String? id = link?.id;
+  if (id == null) return;
 
-  if (res == null || res.type == null) return;
-
-  switch (res.type!) {
+  final Widget page;
+  switch (link!.type) {
     case DeezerLinkType.TRACK:
-      Track t = await deezerAPI.track(res.id!);
-      MenuSheet()
-          .defaultTrackMenu(t, context: mainNavigatorKey.currentContext!);
-      break;
+      final Track track =
+          await offlineLibrary.track(id) ?? await deezerAPI.track(id);
+      final BuildContext? context = mainNavigatorKey.currentContext;
+      if (context == null || !context.mounted) return;
+      return MenuSheet().defaultTrackMenu(track, context: context);
     case DeezerLinkType.ALBUM:
-      Album a = await deezerAPI.album(res.id!);
-      mainNavigatorKey.currentState
-          ?.push(MaterialPageRoute(builder: (context) => AlbumDetails(a)));
-      break;
+      page = AlbumDetails(Album(id: id));
     case DeezerLinkType.ARTIST:
-      Artist a = await deezerAPI.artist(res.id!);
-      mainNavigatorKey.currentState
-          ?.push(MaterialPageRoute(builder: (context) => ArtistDetails(a)));
-      break;
+      page = ArtistDetails(Artist(id: id));
     case DeezerLinkType.PLAYLIST:
-      Playlist p = await deezerAPI.playlist(res.id!);
-      mainNavigatorKey.currentState
-          ?.push(MaterialPageRoute(builder: (context) => PlaylistDetails(p)));
-      break;
-    case DeezerLinkType.GAME:
+      page = PlaylistDetails(Playlist(id: id));
+    default:
       return;
   }
+  await customNavigatorKey.currentState
+      ?.push(MaterialPageRoute(builder: (context) => page));
 }

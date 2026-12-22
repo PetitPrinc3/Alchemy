@@ -1,0 +1,77 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/liquid"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:importantForAccessibility="no"
+        android:scaleType="fitXY"
+        android:src="@drawable/preview_player" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="10dp"
+        android:paddingEnd="4dp">
+
+        <ImageView
+            android:id="@+id/cover"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:importantForAccessibility="no"
+            android:scaleType="fitCenter"
+            android:src="@drawable/widget_no_cover" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/title"
+                style="@style/WidgetTitle"
+                android:text="Alchemy" />
+
+            <TextView
+                android:id="@+id/artist"
+                style="@style/WidgetArtist"
+                android:text="@string/widget_nothing" />
+        </LinearLayout>
+
+        <ImageView
+            android:id="@+id/love"
+            style="@style/WidgetButton"
+            android:layout_width="42dp"
+            android:contentDescription="@string/widget_love"
+            android:src="@drawable/ic_heart" />
+
+        <ImageView
+            android:id="@+id/previous"
+            style="@style/WidgetButton"
+            android:layout_width="42dp"
+            android:contentDescription="@string/widget_previous"
+            android:src="@drawable/ic_previous"
+            android:visibility="gone" />
+
+        <ImageView
+            android:id="@+id/toggle"
+            style="@style/WidgetButton"
+            android:contentDescription="@string/widget_play"
+            android:padding="9dp"
+            android:src="@drawable/ic_play" />
+
+        <ImageView
+            android:id="@+id/next"
+            style="@style/WidgetButton"
+            android:layout_width="42dp"
+            android:contentDescription="@string/widget_next"
+            android:src="@drawable/ic_next" />
+    </LinearLayout>
+</FrameLayout>

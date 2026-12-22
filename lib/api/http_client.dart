@@ -1,0 +1,46 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
+
+import '../utils/network.dart';
+
+/// Called when a request fails because of the network.
+void Function()? onRequestFailed;
+
+/// Whether requests are refused right away, because the app is offline.
+bool Function()? isRequestBlocked;
+
+/// Shared client for every API call.
+///
+/// `http.get()` and `http.post()` open a new connection, TLS handshake included,
+/// for each request. Reusing one client keeps connections alive between calls,
+/// and the timeout prevents a screen from loading forever on a bad network.
+final http.Client httpClient = _AppClient(
+  IOClient(HttpClient()..connectionTimeout = const Duration(seconds: 10)),
+  const Duration(seconds: 25),
+);
+
+class _AppClient extends http.BaseClient {
+  _AppClient(this._inner, this._timeout);
+
+  final http.Client _inner;
+  final Duration _timeout;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (isRequestBlocked?.call() ?? false) throw const OfflineException();
+    try {
+      return await _inner.send(request).timeout(_timeout);
+    } catch (e) {
+      if (e is TimeoutException || e is IOException || e is http.ClientException) {
+        onRequestFailed?.call();
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  void close() => _inner.close();
+}

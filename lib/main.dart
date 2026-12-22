@@ -1,14 +1,10 @@
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
-import 'package:audio_service/audio_service.dart';
-import 'package:custom_navigator/custom_navigator.dart';
 import 'package:alchemy/ui/user_screen.dart';
-import 'package:lottie/lottie.dart';
-import 'package:alchemy/fonts/alchemy_icons.dart';
+import 'package:alchemy/fonts/line_icons.dart';
 import 'package:alchemy/ui/library_screen.dart';
 import 'package:alchemy/ui/restartable.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
@@ -25,62 +21,49 @@ import 'api/cache.dart';
 import 'api/deezer.dart';
 import 'api/definitions.dart';
 import 'api/download.dart';
+import 'api/episode_progress.dart';
+import 'api/music_library.dart';
 import 'service/audio_service.dart';
-import 'service/service_locator.dart';
+import 'service/surfaces.dart';
 import 'settings.dart';
+import 'startup.dart';
 import 'translations.i18n.dart';
+import 'ui/bottom_bar.dart';
+import 'ui/logo.dart';
+import 'ui/components.dart';
+import 'ui/downloaded_screen.dart';
 import 'ui/home_screen.dart';
 import 'ui/login_screen.dart';
-import 'ui/player_bar.dart';
+import 'ui/expandable_player.dart';
 import 'ui/updater.dart';
 import 'ui/search.dart';
-import 'utils/logging.dart';
+import 'ui/theme.dart';
+import 'utils/connectivity.dart';
 import 'utils/navigator_keys.dart';
 
 late Function updateTheme;
 late Function logOut;
 
-class SplashScreen extends StatefulWidget {
+/// Shown while the player starts. Takes over from the launch screen of Android
+/// without a cut: same background, same flask, at the same place and size.
+class SplashScreen extends StatelessWidget {
   const SplashScreen({super.key});
 
-  @override
-  State<SplashScreen> createState() => _SplashScreenState();
-}
-
-class _SplashScreenState extends State<SplashScreen> {
-  @override
-  void initState() {
-    super.initState();
-  }
+  static const double logoSize = 160;
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-      body: Center(
-        child: Lottie.asset(
-          'assets/animations/logo_closing.json',
-          repeat: true,
-          frameRate: FrameRate(60),
-          fit: MediaQuery.of(context).orientation == Orientation.portrait
-              ? BoxFit.fitWidth
-              : BoxFit.fitHeight,
-          width: MediaQuery.of(context).orientation == Orientation.portrait
-              ? MediaQuery.of(context).size.width * 0.2
-              : MediaQuery.of(context).size.width,
-          height: MediaQuery.of(context).orientation == Orientation.portrait
-              ? MediaQuery.of(context).size.height
-              : MediaQuery.of(context).size.height * 0.3,
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => const ColoredBox(
+        color: AlchemyColors.night,
+        child: Center(child: LiveLogo(size: logoSize, isFilling: true)),
+      );
 }
 
 class PlayerBarState with ChangeNotifier {
   bool _playerBarState = false;
   bool get state => _playerBarState;
   void setPlayerBarState(bool state) {
+    // Called on every playback event, listened to by every screen
+    if (_playerBarState == state) return;
     _playerBarState = state;
     notifyListeners();
   }
@@ -88,25 +71,25 @@ class PlayerBarState with ChangeNotifier {
 
 PlayerBarState playerBarState = PlayerBarState();
 
+/// Tab on screen. Tabs stay alive when hidden: those showing data that may have
+/// changed listen to it to refresh when they come back.
+final ValueNotifier<int> selectedTab = ValueNotifier(0);
+
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  await Permission.notification.isDenied.then((value) {
-    if (value) {
-      Permission.notification.request();
-    }
-  });
-
   await prepareRun();
+  // Shared by the screens, Android Auto and the widgets
+  unawaited(startServices());
 
   runApp(const Restartable(child: AlchemyApp()));
-}
 
-Future<void> prepareRun() async {
-  await initializeLogging();
-  Logger.root.info('Starting Alchemy...');
-  settings = await Settings().loadSettings();
-  cache = await Cache.load();
+  // Ask once the app is on screen instead of delaying the first frame
+  WidgetsBinding.instance.addPostFrameCallback((_) async {
+    if (await Permission.notification.isDenied) {
+      await Permission.notification.request();
+    }
+  });
 }
 
 class AlchemyApp extends StatefulWidget {
@@ -146,18 +129,11 @@ class _AlchemyAppState extends State<AlchemyApp> {
     Future.microtask(() => settings.save());
   }
 
-  Locale? _locale() {
-    if ((settings.language?.split('_').length ?? 0) < 2) return null;
-    return Locale(
-      settings.language!.split('_')[0],
-      settings.language!.split('_')[1],
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Alchemy',
+      debugShowCheckedModeBanner: false,
       shortcuts: <ShortcutActivator, Intent>{
         ...WidgetsApp.defaultShortcuts,
         LogicalKeySet(LogicalKeyboardKey.select):
@@ -173,6 +149,11 @@ class _AlchemyAppState extends State<AlchemyApp> {
       home: PopScope(
         canPop: false, // Prevent full app exit
         onPopInvokedWithResult: (bool didPop, Object? result) async {
+          if (playerSheet.isOpen) {
+            playerSheet.close();
+            return;
+          }
+
           // When at least 1 layer inside a custom navigator screen,
           // let the back button move back down the custom navigator stack
           if (customNavigatorKey.currentState?.canPop() ?? false) {
@@ -184,7 +165,7 @@ class _AlchemyAppState extends State<AlchemyApp> {
           await MoveToBackground.moveTaskToBack();
           return;
         },
-        child: I18n(initialLocale: _locale(), child: const LoginMainWrapper()),
+        child: I18n(initialLocale: settings.locale, child: const LoginMainWrapper()),
       ),
       navigatorKey: mainNavigatorKey,
     );
@@ -203,13 +184,6 @@ class _LoginMainWrapperState extends State<LoginMainWrapper> {
   @override
   void initState() {
     super.initState();
-    //GetIt.I<AudioPlayerHandler>().start();
-    //Load token on background
-    deezerAPI.keyBag.arl = settings.arl;
-    settings.offlineMode = true;
-    deezerAPI.authorize().then((b) async {
-      if (b) setState(() => settings.offlineMode = false);
-    });
     //Global logOut function
     logOut = _logOut;
   }
@@ -218,12 +192,16 @@ class _LoginMainWrapperState extends State<LoginMainWrapper> {
     await _logOutInBackground(null);
     setState(() {
       settings.arl = null;
-      settings.offlineMode = false;
       deezerAPI = DeezerAPI();
     });
+    network.reset();
+    settings.forceOffline = false;
     await settings.save();
     await Cache.wipe();
     cache = Cache();
+    await musicLibrary.clear();
+    await episodeProgress.clear();
+    await surfaces.clear();
     await HomePage.wipe();
     Restartable.restart();
     //Restart.restartApp();
@@ -252,7 +230,10 @@ class _LoginMainWrapperState extends State<LoginMainWrapper> {
   @override
   Widget build(BuildContext context) {
     if (settings.arl == null) {
-      return LoginWidget(callback: () => setState(() => {}));
+      return LoginWidget(callback: () {
+        inBackground('session', startSession);
+        setState(() {});
+      });
     }
     return const MainScreen();
   }
@@ -268,14 +249,20 @@ class MainScreen extends StatefulWidget {
 class _MainScreenState extends State<MainScreen>
     with SingleTickerProviderStateMixin {
   late final AppLifecycleListener _lifeCycleListener;
-  final List<Widget> _screens = [
-    const HomeScreen(),
-    const SearchScreen(),
-    const LibraryScreen(),
-    const UserScreen(),
+  static const List<Widget> _screens = [
+    HomeScreen(),
+    SearchScreen(),
+    LibraryScreen(),
+    UserScreen(),
   ];
   Future<void>? _initialization;
   int _selected = 0;
+
+  /// Tabs opened at least once. The others are not built yet.
+  final Set<int> _openedTabs = {0};
+  final FocusScopeNode _navigationFocus = FocusScopeNode();
+  final FocusNode _screenFocus = FocusNode();
+  final FocusNode _keyboardFocus = FocusNode();
   StreamSubscription? _urlLinkStream;
   int _keyPressed = 0;
 
@@ -285,30 +272,45 @@ class _MainScreenState extends State<MainScreen>
       onStateChange: _onLifeCycleChanged,
     );
     _initialization = _init();
+    selectedTab
+      ..value = 0
+      ..addListener(_onTab);
     super.initState();
   }
 
+  /// Only what the first screen needs is awaited: the audio player.
+  /// Everything else runs on its own, and one failure does not stop the rest.
   Future<void> _init() async {
-    await Future.wait<dynamic>([
-      _setDisplayMode(),
-      compute<String?, List<String>?>(
-        _preloadFavoriteTracksToCache,
-        settings.arl,
-      ),
-      Future.microtask(() => _initDownloadManager()),
-      Future.microtask(() => _startStreamingServer()),
-      _setupServiceLocator(),
-      Future.microtask(() => GetIt.I<AudioPlayerHandler>().authorizeLastFM()),
-      compute<AppLinks, void>(_setupDeepLinks, AppLinks()),
-      Future.microtask(() => _loadPreloadInfo()),
-      Future.microtask(() => _prepareQuickActions()),
-      Future.microtask(() => _loadSavedQueue()),
-    ]);
+    inBackground('display mode', _setDisplayMode);
+    await startServices();
 
-    //Check for updates on background
+    // These need the activity
+    inBackground('download manager', downloadManager.init);
+    inBackground('quick actions', _prepareQuickActions);
+    inBackground('deep links', _setupDeepLinks);
+    inBackground('shortcut', _loadPreloadInfo);
+    if (mounted) surfaces.onOpen = _openFromWidget;
+
     Future.delayed(const Duration(seconds: 5), () {
-      compute<void, void>((_) async => DeezerLatest.checkUpdate(), null);
+      inBackground('update check', DeezerLatest.checkUpdate);
     });
+  }
+
+  /// Shortcut of a widget
+  void _openFromWidget(String screen) {
+    playerSheet.close();
+    switch (screen) {
+      case 'search':
+        _selectTab(1);
+      case 'downloads':
+        _selectTab(2);
+        customNavigatorKey.currentState?.push(
+            MaterialPageRoute(builder: (context) => const DownloadedScreen()));
+      case 'player':
+        playerSheet.open();
+      default:
+        inBackground('shortcut', () => _startPreload(screen));
+    }
   }
 
   Future<void> _setDisplayMode() async {
@@ -322,57 +324,9 @@ class _MainScreenState extends State<MainScreen>
     }
   }
 
-  static Future<List<String>?> _preloadFavoriteTracksToCache(
-    String? arl,
-  ) async {
-    if (arl == null) return null;
-    try {
-      final isoApi = DeezerAPI();
-      isoApi.keyBag.arl = arl;
-      if (!await isoApi.authorize()) {
-        Logger.root.warning(
-          'Could not authorize in background isolate for preloading favorites',
-        );
-        return null;
-      }
-      final trackIds = await isoApi.getFavoriteTrackIds();
-      Logger.root.info('Cached favorite trackIds: ${trackIds?.length}');
-      return trackIds;
-    } catch (e, st) {
-      Logger.root.severe('Error loading favorite trackIds!', e, st);
-      return null;
-    }
-  }
-
-  void _initDownloadManager() async {
-    await downloadManager.init();
-  }
-
-  void _startStreamingServer() async {
-    await DownloadManager.platform.invokeMethod('startServer', {
-      'arl': settings.arl,
-    });
-  }
-
-  Future<void> _setupServiceLocator() async {
-    await setupServiceLocator();
-    // Wait for the player to be initialized
-    await GetIt.I<AudioPlayerHandler>().waitForPlayerInitialization();
-    // Initialize the player bar padding listener :
-    GetIt.I<AudioPlayerHandler>().playbackState.listen((event) {
-      playerBarState.setPlayerBarState(
-        GetIt.I<AudioPlayerHandler>().playbackState.value.processingState !=
-                AudioProcessingState.idle &&
-            GetIt.I<AudioPlayerHandler>().mediaItem.value != null,
-      );
-    });
-  }
-
   void _prepareQuickActions() {
     const QuickActions quickActions = QuickActions();
-    quickActions.initialize((type) {
-      _startPreload(type);
-    });
+    quickActions.initialize(_startPreload);
 
     //Actions
     quickActions.setShortcutItems([
@@ -385,8 +339,10 @@ class _MainScreenState extends State<MainScreen>
     ]);
   }
 
-  void _startPreload(String type) async {
-    await deezerAPI.authorize();
+  Future<void> _startPreload(String type) async {
+    // Launched from a shortcut, the player may still be starting
+    await _initialization;
+    await network.ready;
     if (type == 'flow') {
       await GetIt.I<AudioPlayerHandler>().playFromSmartTrackList(
         SmartTrackList(id: 'flow'),
@@ -394,28 +350,34 @@ class _MainScreenState extends State<MainScreen>
       return;
     }
     if (type == 'favorites') {
-      Playlist p = await deezerAPI.fullPlaylist(
-        deezerAPI.favoritesPlaylistId.toString(),
+      final Playlist loved = await musicLibrary
+          .lovedTracks()
+          .firstWhere((list) => list.tracks?.isNotEmpty ?? false);
+      final Track first = loved.tracks!.firstWhere(
+        (t) => musicLibrary.isPlayable(t.id),
+        orElse: () => loved.tracks!.first,
       );
-      GetIt.I<AudioPlayerHandler>().playFromPlaylist(p, p.tracks?[0].id ?? '');
+      await GetIt.I<AudioPlayerHandler>()
+          .playFromPlaylist(loved, first.id ?? '');
     }
   }
 
-  void _loadPreloadInfo() async {
+  Future<void> _loadPreloadInfo() async {
     String info =
         await DownloadManager.platform.invokeMethod('getPreloadInfo') ?? '';
     if (info.isEmpty) return;
-    _startPreload(info);
-  }
-
-  Future<void> _loadSavedQueue() async {
-    GetIt.I<AudioPlayerHandler>().loadQueueFromFile();
+    await _startPreload(info);
   }
 
   @override
   void dispose() {
+    surfaces.onOpen = null;
     _urlLinkStream?.cancel();
     _lifeCycleListener.dispose();
+    selectedTab.removeListener(_onTab);
+    _navigationFocus.dispose();
+    _screenFocus.dispose();
+    _keyboardFocus.dispose();
     super.dispose();
   }
 
@@ -423,8 +385,8 @@ class _MainScreenState extends State<MainScreen>
     switch (state) {
       case AppLifecycleState.detached:
         Logger.root.info('App detached.');
-        Future.microtask(() => GetIt.I<AudioPlayerHandler>().dispose());
-        Future.microtask(() => downloadManager.stop());
+        // The player goes on without the screens, for the car and the widgets.
+        // Swiping the app away stops it, see `onTaskRemoved`.
       case AppLifecycleState.resumed:
       case AppLifecycleState.inactive:
       case AppLifecycleState.hidden:
@@ -432,13 +394,16 @@ class _MainScreenState extends State<MainScreen>
     }
   }
 
-  static Future<void> _setupDeepLinks(AppLinks deepLinks) async {
-    // Check initial link if app was in cold state (terminated)
-    final deepLink = await deepLinks.getInitialLinkString();
-    if (deepLink != null && deepLink.length > 4) {
-      Logger.root.info('Opening app from deeplink: $deepLink');
-      openScreenByURL(deepLink);
-    }
+  /// Opens the link that started the app, then those received while it runs.
+  Future<void> _setupDeepLinks() async {
+    final AppLinks appLinks = AppLinks();
+    await network.ready;
+    if (!mounted) return;
+    // The stream also delivers the initial link
+    _urlLinkStream = appLinks.stringLinkStream.listen((String link) {
+      Logger.root.info('Opening deeplink: $link');
+      openScreenByURL(link);
+    });
   }
 
   void _handleKey(
@@ -487,7 +452,7 @@ class _MainScreenState extends State<MainScreen>
               .parent!
               .parent
               ?.children
-              .last // children.last is used for handling "playlists" screen in library. Under CustomNavigator 2 screens appears.
+              .last // children.last is used for handling "playlists" screen in library. The inner navigator can hold 2 screens.
               .nextFocus(); // nextFocus is used instead of requestFocus because it focuses on last, bottom, non-visible tile of main page
         }
       }
@@ -501,265 +466,184 @@ class _MainScreenState extends State<MainScreen>
     ); // If player bar is hidden, focus won't be visible, so go down once more
   }
 
+  /// Goes to a tab, or back to its root if it is already the current one.
+  void _selectTab(int index) {
+    customNavigatorKey.currentState?.popUntil((route) => route.isFirst);
+    if (index == _selected) return;
+    setState(() {
+      _selected = index;
+      _openedTabs.add(index);
+    });
+    selectedTab.value = index;
+  }
+
+  /// Asked from a page
+  void _onTab() {
+    if (selectedTab.value != _selected) _selectTab(selectedTab.value);
+  }
+
+  static const List<(IconData, IconData, String)> _tabs = [
+    (LineIcons.house, LineIcons.house_fill, 'Home'),
+    (LineIcons.search, LineIcons.search_fill, 'Search'),
+    (LineIcons.heart, LineIcons.heart_fill, 'Library'),
+    (LineIcons.human, LineIcons.human_fill, 'Profile'),
+  ];
+
   @override
   Widget build(BuildContext context) {
-    FocusScopeNode navigationBarFocusNode =
-        FocusScopeNode(); // for bottom navigation bar
-    FocusNode screenFocusNode = FocusNode(); // for CustomNavigator
-    screenFocusNode.requestFocus();
-
-    SystemChrome.setSystemUIOverlayStyle(
-      SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        systemNavigationBarColor: Theme.of(context).scaffoldBackgroundColor,
-      ),
-    );
-
     return FutureBuilder(
       future: _initialization,
       builder: (context, snapshot) {
-        // Check _initialization status
-        if (snapshot.connectionState == ConnectionState.done) {
-          // When _initialization is done, render app
-
-          return OrientationBuilder(
-            builder: (context, orientation) {
-              return KeyboardListener(
-                focusNode: FocusNode(),
-                onKeyEvent: (event) =>
-                    _handleKey(event, navigationBarFocusNode, screenFocusNode),
-                child: Scaffold(
-                  backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-                  bottomNavigationBar: orientation == Orientation.portrait
-                      ? FocusScope(
-                          node: navigationBarFocusNode,
-                          child: Theme(
-                            data: Theme.of(context).copyWith(
-                              canvasColor: Theme.of(
-                                context,
-                              ).scaffoldBackgroundColor,
-                              splashColor: Colors.transparent,
-                              highlightColor: Colors.transparent,
-                            ),
-                            child: BottomNavigationBar(
-                              type: BottomNavigationBarType.fixed,
-                              unselectedItemColor: Theme.of(
-                                context,
-                              ).unselectedWidgetColor,
-                              currentIndex: _selected,
-                              onTap: (int index) async {
-                                //Pop all routes until home screen
-                                while (customNavigatorKey.currentState!
-                                    .canPop()) {
-                                  await customNavigatorKey.currentState!
-                                      .maybePop();
-                                }
-
-                                await customNavigatorKey.currentState!
-                                    .maybePop();
-
-                                setState(() {
-                                  _selected = index;
-                                });
-
-                                SystemChrome.setSystemUIOverlayStyle(
-                                  SystemUiOverlayStyle(
-                                    statusBarColor: Colors.transparent,
-                                  ),
-                                );
-                              },
-                              selectedItemColor: settings.primaryColor
-                                  .withAlpha(200),
-                              showUnselectedLabels: true,
-                              selectedLabelStyle: TextStyle(
-                                color: settings.primaryColor,
-                              ),
-                              unselectedLabelStyle: TextStyle(
-                                color: Settings.secondaryText,
-                              ),
-                              items: <BottomNavigationBarItem>[
-                                BottomNavigationBarItem(
-                                  activeIcon: const Padding(
-                                    padding: EdgeInsets.only(top: 4),
-                                    child: Icon(AlchemyIcons.house_fill),
-                                  ),
-                                  icon: const Padding(
-                                    padding: EdgeInsets.only(top: 4),
-                                    child: Icon(AlchemyIcons.house),
-                                  ),
-                                  label: 'Home'.i18n,
-                                ),
-                                BottomNavigationBarItem(
-                                  activeIcon: const Padding(
-                                    padding: EdgeInsets.only(top: 4),
-                                    child: Icon(AlchemyIcons.search_fill),
-                                  ),
-                                  icon: const Padding(
-                                    padding: EdgeInsets.only(top: 4),
-                                    child: Icon(AlchemyIcons.search),
-                                  ),
-                                  label: 'Search'.i18n,
-                                ),
-                                BottomNavigationBarItem(
-                                  activeIcon: const Padding(
-                                    padding: EdgeInsets.only(top: 4),
-                                    child: Icon(AlchemyIcons.heart_fill),
-                                  ),
-                                  icon: const Padding(
-                                    padding: EdgeInsets.only(top: 4),
-                                    child: Icon(AlchemyIcons.heart),
-                                  ),
-                                  label: 'Library'.i18n,
-                                ),
-                                BottomNavigationBarItem(
-                                  activeIcon: const Padding(
-                                    padding: EdgeInsets.only(top: 4),
-                                    child: Icon(AlchemyIcons.human_fill),
-                                  ),
-                                  icon: const Padding(
-                                    padding: EdgeInsets.only(top: 4),
-                                    child: Icon(AlchemyIcons.human),
-                                  ),
-                                  label: 'Profile'.i18n,
-                                ),
-                              ],
-                            ),
-                          ),
-                        )
-                      : null,
-                  body: Row(
-                    children: [
-                      if (orientation == Orientation.landscape)
-                        LayoutBuilder(
-                          builder: (context, constraints) {
-                            return SingleChildScrollView(
-                              physics: NeverScrollableScrollPhysics(),
-                              child: ConstrainedBox(
-                                constraints: BoxConstraints(
-                                  minHeight: constraints.maxHeight,
-                                ),
-                                child: IntrinsicHeight(
-                                  child: NavigationRail(
-                                    destinations: [
-                                      NavigationRailDestination(
-                                        selectedIcon: const Icon(
-                                          AlchemyIcons.house_fill,
-                                        ),
-                                        icon: const Icon(AlchemyIcons.house),
-                                        label: Text('Home'.i18n),
-                                      ),
-                                      NavigationRailDestination(
-                                        selectedIcon: const Icon(
-                                          AlchemyIcons.search_fill,
-                                        ),
-                                        icon: const Icon(AlchemyIcons.search),
-                                        label: Text('Search'.i18n),
-                                      ),
-                                      NavigationRailDestination(
-                                        selectedIcon: const Icon(
-                                          AlchemyIcons.heart_fill,
-                                        ),
-                                        icon: const Icon(AlchemyIcons.heart),
-                                        label: Text('Library'.i18n),
-                                      ),
-                                      NavigationRailDestination(
-                                        selectedIcon: const Icon(
-                                          AlchemyIcons.human_fill,
-                                        ),
-                                        icon: const Icon(AlchemyIcons.human),
-                                        label: Text('Profile'.i18n),
-                                      ),
-                                    ],
-                                    selectedIndex: _selected,
-                                    onDestinationSelected: (int index) async {
-                                      //Pop all routes until home screen
-                                      while (customNavigatorKey.currentState!
-                                          .canPop()) {
-                                        await customNavigatorKey.currentState!
-                                            .maybePop();
-                                      }
-
-                                      await customNavigatorKey.currentState!
-                                          .maybePop();
-
-                                      setState(() {
-                                        _selected = index;
-                                      });
-
-                                      SystemChrome.setSystemUIOverlayStyle(
-                                        SystemUiOverlayStyle(
-                                          statusBarColor: Colors.transparent,
-                                        ),
-                                      );
-                                    },
-                                    selectedIconTheme: IconThemeData(
-                                      color: settings.primaryColor,
-                                    ),
-                                    groupAlignment: 0,
-                                    selectedLabelTextStyle: TextStyle(
-                                      color: settings.primaryColor,
-                                    ),
-                                    unselectedIconTheme: IconThemeData(
-                                      color: Settings.secondaryText,
-                                    ),
-                                    unselectedLabelTextStyle: TextStyle(
-                                      color: Settings.secondaryText,
-                                    ),
-                                    labelType: NavigationRailLabelType.all,
-                                    backgroundColor: Colors.white.withAlpha(30),
-                                  ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      Expanded(
-                        child: Stack(
-                          children: [
-                            CustomNavigator(
-                              navigatorKey: customNavigatorKey,
-                              home: Focus(
-                                focusNode: screenFocusNode,
-                                skipTraversal: true,
-                                canRequestFocus: false,
-                                child: _screens[_selected],
-                              ),
-                              pageRoute: PageRoutes.materialPageRoute,
-                            ),
-                            Align(
-                              alignment: Alignment.bottomCenter,
-                              child: Container(
-                                color: Colors.transparent,
-                                margin:
-                                    MediaQuery.of(context).orientation ==
-                                        Orientation.portrait
-                                    ? EdgeInsets.all(8)
-                                    : EdgeInsets.fromLTRB(
-                                        MediaQuery.of(context).size.width *
-                                                0.4 +
-                                            8,
-                                        8,
-                                        8,
-                                        MediaQuery.of(context).padding.bottom +
-                                            8,
-                                      ),
-                                child: const PlayerBar(),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          );
-        } else {
-          // While audio_service is initializing
-          return SplashScreen();
+        // While audio_service is initializing
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const SplashScreen();
         }
+
+        final bool isDark = settings.isDark;
+        final Brightness icons = isDark ? Brightness.light : Brightness.dark;
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: icons,
+            systemNavigationBarColor: Theme.of(context).scaffoldBackgroundColor,
+            systemNavigationBarIconBrightness: icons,
+          ),
+          child: OrientationBuilder(
+            builder: (context, orientation) => KeyboardListener(
+              focusNode: _keyboardFocus,
+              onKeyEvent: (event) =>
+                  _handleKey(event, _navigationFocus, _screenFocus),
+              // The player is above everything, navigation bar included: it
+              // grows from the mini bar to the whole screen.
+              child: Stack(
+                children: [
+                  _buildApp(orientation == Orientation.landscape),
+                  const Positioned.fill(child: ExpandablePlayer()),
+                ],
+              ),
+            ),
+          ),
+        );
       },
     );
   }
+
+  Widget _buildApp(bool isLandscape) {
+    return Scaffold(
+      // Pages go on behind the round shoulders of the bar
+      extendBody: true,
+      bottomNavigationBar: isLandscape
+          ? null
+          : FocusScope(
+              node: _navigationFocus,
+              child: BottomBar(
+                selected: _selected,
+                onSelect: _selectTab,
+                tabs: _tabs,
+              ),
+            ),
+      body: Row(
+        children: [
+          if (isLandscape) _buildRail(),
+          Expanded(
+            child: Column(
+              children: [
+                const OfflineStrip(),
+                Expanded(
+                  child: _UnderStrip(
+                    // Screens open in here, under the player and above the
+                    // tabs. The back button is handled by the PopScope above.
+                    child: Navigator(
+                      key: customNavigatorKey,
+                      onGenerateRoute: (route) => MaterialPageRoute(
+                        settings: route,
+                        builder: (context) => Focus(
+                          focusNode: _screenFocus,
+                          skipTraversal: true,
+                          canRequestFocus: false,
+                          child: _buildTabs(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Tabs keep their content and scroll position. Rebuilding them at each
+  /// visit meant loading everything again.
+  Widget _buildTabs() => IndexedStack(
+        index: _selected,
+        children: [
+          for (int i = 0; i < _screens.length; i++)
+            TickerMode(
+              enabled: i == _selected,
+              child: ExcludeFocus(
+                excluding: i != _selected,
+                child: _openedTabs.contains(i)
+                    ? _screens[i]
+                    : const SizedBox.shrink(),
+              ),
+            ),
+        ],
+      );
+
+  Widget _buildRail() => LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: IntrinsicHeight(
+              child: FocusScope(
+                node: _navigationFocus,
+                child: NavigationRail(
+                  selectedIndex: _selected,
+                  onDestinationSelected: _selectTab,
+                  groupAlignment: 0,
+                  labelType: NavigationRailLabelType.all,
+                  backgroundColor: AlchemyPalette.of(context).background,
+                  selectedIconTheme:
+                      IconThemeData(color: Theme.of(context).primaryColor),
+                  unselectedIconTheme:
+                      IconThemeData(color: Settings.secondaryText),
+                  selectedLabelTextStyle:
+                      TextStyle(color: Theme.of(context).primaryColor),
+                  unselectedLabelTextStyle:
+                      TextStyle(color: Settings.secondaryText),
+                  destinations: [
+                    for (final (icon, activeIcon, label) in _tabs)
+                      NavigationRailDestination(
+                        icon: Icon(icon),
+                        selectedIcon: Icon(activeIcon),
+                        label: Text(label.i18n),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+/// The strip is already below the status bar: what is under it does not need to
+/// leave room for it again.
+class _UnderStrip extends StatelessWidget {
+  final Widget child;
+  const _UnderStrip({required this.child});
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: network,
+        child: child,
+        builder: (context, child) => MediaQuery.removePadding(
+          context: context,
+          removeTop: OfflineStrip.isVisible,
+          child: child!,
+        ),
+      );
 }

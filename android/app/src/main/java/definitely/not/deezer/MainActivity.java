@@ -36,7 +36,8 @@ public class MainActivity extends AudioServiceActivity {
     private static final String NATIVE_CHANNEL = "definitely.not.deezer/native";
     private static final String EVENT_CHANNEL = "definitely.not.deezer/events";
     private static final String TAG = "MainActivity";
-    EventChannel.EventSink eventSink;
+    // The Dart side listens once and outlives the activity: a new activity must go on with the same
+    static EventChannel.EventSink eventSink;
 
     // --- Download Service ---
     boolean downloadServiceBound = false;
@@ -49,7 +50,6 @@ public class MainActivity extends AudioServiceActivity {
     Messenger activityMessengerForAcr;
 
     SQLiteDatabase db;
-    StreamServer streamServer;
 
     String intentPreload;
 
@@ -102,9 +102,6 @@ public class MainActivity extends AudioServiceActivity {
                         break;
                     case "arch":
                         getArch(result);
-                        break;
-                    case "startServer":
-                        startServer(call.argument("arl"), result);
                         break;
                     case "getStreamInfo":
                         getStreamInfo(call.argument("id").toString(), result);
@@ -276,21 +273,12 @@ public class MainActivity extends AudioServiceActivity {
 
     // --- Stream Server Methods ---
 
-    private void startServer(String arl, MethodChannel.Result result) {
-        if (streamServer == null) {
-            String offlinePath = getExternalFilesDir("offline").getAbsolutePath();
-            streamServer = new StreamServer(arl, offlinePath);
-            streamServer.start();
-        }
-        result.success(null);
+    private AlchemyApplication app() {
+        return (AlchemyApplication) getApplication();
     }
 
     private void getStreamInfo(String id, MethodChannel.Result result) {
-        if (streamServer == null) {
-            result.success(null);
-            return;
-        }
-        StreamServer.StreamInfo info = streamServer.streams.get(id);
+        StreamServer.StreamInfo info = app().getStreamInfo(id);
         result.success(info != null ? info.toJSON() : null);
     }
 
@@ -298,7 +286,7 @@ public class MainActivity extends AudioServiceActivity {
         Log.d(TAG, "Kill command received");
         stopDownloadService();
         stopAcrService();
-        stopStreamServer();
+        app().stopServer();
         result.success(null);
     }
 
@@ -310,13 +298,6 @@ public class MainActivity extends AudioServiceActivity {
     private void stopAcrService() {
         Intent acrIntent = new Intent(this, AcrCloudHandler.class);
         stopService(acrIntent);
-    }
-
-    private void stopStreamServer() {
-        if (streamServer != null) {
-            streamServer.stop();
-            streamServer = null;
-        }
     }
 
     // --- ACRCloud Service Methods ---
@@ -425,12 +406,11 @@ public class MainActivity extends AudioServiceActivity {
                 Log.w(TAG, "IncomingHandler: Activity is null, ignoring message: " + msg.what);
                 return;
             }
-            if (activity.eventSink == null) {
+            if (eventSink == null) {
                 Log.w(TAG, "IncomingHandler: EventSink is null, cannot forward message: " + msg.what);
                 return;
             }
 
-            EventChannel.EventSink eventSink = activity.eventSink;
             Bundle data = msg.getData();
             HashMap<String, Object> eventData = new HashMap<>();
 
@@ -609,7 +589,6 @@ public class MainActivity extends AudioServiceActivity {
     protected void onDestroy() {
         Log.i(TAG, "onDestroy");
         super.onDestroy();
-        stopStreamServer();
         unbindDownloadService();
         unbindAcrService();
         closeDatabase();

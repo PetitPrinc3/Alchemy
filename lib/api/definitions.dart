@@ -1,19 +1,30 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:json_annotation/json_annotation.dart';
-import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
-import 'package:alchemy/api/deezer.dart';
 
 import '../api/cache.dart';
 import '../translations.i18n.dart';
+import '../utils/json_file.dart';
 
 part 'definitions.g.dart';
+
+/// Ids kept as "1,2,3" in the database.
+List<String> _splitIds(dynamic ids) => ids is String
+    ? ids.split(',').where((id) => id.isNotEmpty && id != 'null').toList()
+    : const [];
+
+LyricsFull? _lyricsFromSQL(dynamic json) {
+  if (json is! String || json.isEmpty) return null;
+  final dynamic lyrics = jsonDecode(json);
+  return lyrics is Map<String, dynamic> ? LyricsFull.fromJson(lyrics) : null;
+}
 
 @JsonSerializable()
 class Track {
@@ -63,11 +74,11 @@ class Track {
   MediaItem toMediaItem() => MediaItem(
           title: title ?? '',
           album: album?.title ?? '',
-          artist: artists?[0].name,
+          artist: artists?.firstOrNull?.name,
           displayTitle: title,
           displaySubtitle: artistString,
           displayDescription: album?.title,
-          artUri: Uri.parse(image?.full ?? ''),
+          artUri: image?.full == null ? null : Uri.parse(image!.full!),
           duration: duration,
           id: id ?? '',
           extras: {
@@ -87,13 +98,6 @@ class Track {
     Album album = Album(title: mi.album);
     List<Artist> artists = [Artist(name: mi.displaySubtitle ?? mi.artist)];
     album.id = mi.extras?['albumId'];
-    if (album.id != '') {
-      try {
-        deezerAPI.album(album.id!).then((Album a) => album = a);
-      } catch (e) {
-        Logger.root.severe(e);
-      }
-    }
     if (mi.extras?['artists'] != null) {
       artists = jsonDecode(mi.extras?['artists'])
           .map<Artist>((j) => Artist.fromJson(j))
@@ -120,7 +124,9 @@ class Track {
         album: album,
         id: mi.id,
         image: ImageDetails(
-            fullUrl: mi.artUri.toString(), thumbUrl: mi.extras?['thumb']),
+            // The original one: `artUri` may be a local copy
+            fullUrl: mi.extras?['cover'] ?? mi.artUri?.toString(),
+            thumbUrl: mi.extras?['thumb']),
         duration: mi.duration ?? Duration.zero,
         playbackDetails: playbackDetails,
         lyrics: LyricsFull.fromJson(
@@ -215,13 +221,13 @@ class Track {
         id: data['trackId'] ?? data['id'], //If loading from downloads table
         title: data['title'],
         album: Album(id: data['album'], title: ''),
-        duration: Duration(seconds: data['duration']),
-        image: ImageDetails(fullUrl: data['image']),
+        duration: Duration(seconds: data['duration'] ?? 0),
+        image: ImageDetails.fromSQL(data['image']),
         trackNumber: data['trackNumber'],
-        artists: List<Artist>.generate(data['artists'].split(',').length,
-            (i) => Artist(id: data['artists'].split(',')[i])),
+        artists: [for (final String id in _splitIds(data['artists'])) Artist(id: id)],
         offline: (data['offline'] == 1) ? true : false,
-        lyrics: LyricsFull.fromJson(jsonDecode(data['lyrics'])),
+        // Not read with lists of tracks: they are heavy
+        lyrics: _lyricsFromSQL(data['lyrics']),
         favorite: (data['favorite'] == 1) ? true : false,
         diskNumber: data['diskNumber'],
         explicit: (data['explicit'] == 1) ? true : false,
@@ -360,15 +366,14 @@ class Album {
   factory Album.fromSQL(Map<String, dynamic> data) => Album(
         id: data['id'],
         title: data['title'],
-        artists: List<Artist>.generate(data['artists'].split(',').length,
-            (i) => Artist(id: data['artists'].split(',')[i])),
-        tracks: List<Track>.generate(data['tracks'].split(',').length,
-            (i) => Track(id: data['tracks'].split(',')[i])),
-        image: ImageDetails(fullUrl: data['image']),
+        artists: [for (final String id in _splitIds(data['artists'])) Artist(id: id)],
+        tracks: [for (final String id in _splitIds(data['tracks'])) Track(id: id)],
+        image: ImageDetails.fromSQL(data['image']),
         fans: data['fans'],
         offline: (data['offline'] == 1) ? true : false,
         library: (data['library'] == 1) ? true : false,
-        type: AlbumType.values[(data['type'] == -1) ? 0 : data['type']],
+        type: AlbumType.values.elementAtOrNull(max(0, data['type'] ?? 0)) ??
+            AlbumType.ALBUM,
         releaseDate: data['releaseDate'],
         //favoriteDate: data['favoriteDate']
       );
@@ -596,12 +601,15 @@ class Artist {
   factory Artist.fromSQL(Map<String, dynamic> data) => Artist(
         id: data['id'],
         name: data['name'],
-        topTracks: List<Track>.generate(data['topTracks'].split(',').length,
-            (i) => Track(id: data['topTracks'].split(',')[i])),
-        albums: List<Album>.generate(data['albums'].split(',').length,
-            (i) => Album(id: data['albums'].split(',')[i], title: '')),
+        topTracks: [
+          for (final String id in _splitIds(data['topTracks'])) Track(id: id)
+        ],
+        albums: [
+          for (final String id in _splitIds(data['albums']))
+            Album(id: id, title: '')
+        ],
         hasNextPage: (data['hasNextPage'] == 1) ? true : false,
-        image: ImageDetails(fullUrl: data['image']),
+        image: ImageDetails.fromSQL(data['image']),
         fans: data['fans'],
         offline: (data['offline'] == 1) ? true : false,
         library: (data['library'] == 1) ? true : false,
@@ -718,9 +726,9 @@ class Playlist {
         id: data['id'].toString(),
         title: data['title'],
         description: data['description'],
-        tracks: List<Track>.generate(data?['tracks']?.split(',')?.length ?? 0,
-            (i) => Track(id: data?['tracks']?.split(',')[i])),
-        image: ImageDetails(fullUrl: data['image']),
+        tracks: [for (final String id in _splitIds(data['tracks'])) Track(id: id)],
+        trackCount: _splitIds(data['tracks']).length,
+        image: ImageDetails.fromSQL(data['image']),
         duration: Duration(seconds: data?['duration'] ?? 0),
         user: User(id: data['userId'], name: data['userName']),
         fans: data['fans'],
@@ -778,29 +786,51 @@ class ImageDetails {
   String? get full => fullUrl ?? thumbUrl;
   String? get thumb => thumbUrl ?? fullUrl;
 
+  /// Only the full size is kept in the database. The hash is read back from it.
+  factory ImageDetails.fromSQL(String? url) {
+    final List<String> parts =
+        url == null ? const [] : (Uri.tryParse(url)?.pathSegments ?? const []);
+    final bool isKnown = parts.length > 3 && parts.first == 'images';
+    return ImageDetails(
+      fullUrl: url == null || url.isEmpty || _isBlank(url) ? null : url,
+      type: isKnown ? parts[1] : null,
+      imageHash: isKnown ? parts[2] : null,
+    );
+  }
+
   //Get custom sized image
   String customUrl(String height, String width, {String quality = '80'}) {
     return 'https://e-cdns-images.dzcdn.net/images/$type/$imageHash/${height}x$width-000000-$quality-0-0.jpg';
   }
 
   //JSON
-  factory ImageDetails.fromPrivateString(String imageHash,
-          {String type = 'cover'}) =>
-      ImageDetails(
-          type: type,
-          imageHash: imageHash,
-          fullUrl:
-              'https://e-cdns-images.dzcdn.net/images/$type/$imageHash/1000x1000-000000-80-0-0.jpg',
-          thumbUrl:
-              'https://e-cdns-images.dzcdn.net/images/$type/$imageHash/140x140-000000-80-0-0.jpg');
+  factory ImageDetails.fromPrivateString(String? imageHash,
+      {String type = 'cover'}) {
+    if (imageHash == null || imageHash.isEmpty) return ImageDetails(type: type);
+    final String base = 'https://e-cdns-images.dzcdn.net/images/$type/$imageHash';
+    return ImageDetails(
+      type: type,
+      imageHash: imageHash,
+      fullUrl: '$base/1000x1000-000000-80-0-0.jpg',
+      thumbUrl: '$base/140x140-000000-80-0-0.jpg',
+    );
+  }
   factory ImageDetails.fromPrivateJson(Map<dynamic, dynamic> json) =>
       ImageDetails.fromPrivateString(json['MD5'] ?? json['md5'],
           type: json['TYPE'] ?? json['type']);
   //ImageDetails.fromPrivateString((json['MD5']?.split('-')?.first) ?? json['md5'],
   //type: json['TYPE'] ?? json['type']);
 
-  factory ImageDetails.fromJson(Map<String, dynamic> json) =>
-      _$ImageDetailsFromJson(json);
+  factory ImageDetails.fromJson(Map<String, dynamic> json) {
+    final ImageDetails image = _$ImageDetailsFromJson(json);
+    // Saved by an older version
+    return _isBlank(image.full) ? ImageDetails(type: image.type) : image;
+  }
+
+  /// Without a hash, Deezer answers with a grey square of its own: rather the
+  /// one of the app.
+  static bool _isBlank(String? url) => url != null && _blank.hasMatch(url);
+  static final RegExp _blank = RegExp(r'/images/\w*/(null)?/\d+x\d+');
   Map<String, dynamic> toJson() => _$ImageDetailsToJson(this);
 }
 
@@ -1184,29 +1214,21 @@ class HomePage {
     return p.join(d.path, 'homescreen.json');
   }
 
-  Future exists() async {
-    String path = await _getPath();
-    return await File(path).exists();
-  }
+  static JsonFile? _savedFile;
+  static Future<JsonFile> _file() async =>
+      _savedFile ??= JsonFile(await _getPath());
 
-  Future save() async {
-    String path = await _getPath();
-    await File(path).writeAsString(jsonEncode(toJson()));
-  }
+  Future save() async => (await _file()).write(toJson());
 
   Future<HomePage> load() async {
-    String path = await _getPath();
-    if (!await File(path).exists()) {
+    final Object? data = await (await _file()).read();
+    if (data is! Map<String, dynamic>) {
       throw Exception('HomePage is not available.');
     }
-    String jsonString = await File(path).readAsString();
-    Map<String, dynamic> data = jsonDecode(jsonString);
     return HomePage.fromJson(data);
   }
 
-  static Future wipe() async {
-    await File(await _getPath()).delete();
-  }
+  static Future wipe() async => (await _file()).delete();
 
   //JSON
   factory HomePage.fromPrivateJson(Map<dynamic, dynamic> json) {
@@ -1672,7 +1694,7 @@ class Show {
         fans: data['fans'],
         isExplicit: data['isExplicit'] == 1,
         isLibrary: data['isLibrary'] == 1,
-        image: ImageDetails(fullUrl: data['art']),
+        image: ImageDetails.fromSQL(data['image']),
       );
 
   Map<String, dynamic> toSQL({bool off = false}) => {
@@ -1689,6 +1711,16 @@ class Show {
 
   factory Show.fromJson(Map<String, dynamic> json) => _$ShowFromJson(json);
   Map<String, dynamic> toJson() => _$ShowToJson(this);
+
+  /// Enough to name it and to open its page, for each of its episodes to carry.
+  /// With the episodes inside, a podcast that has a thousand of them was written
+  /// a thousand times: gigabytes.
+  String toLightJson() => jsonEncode({
+        'id': id,
+        'name': name,
+        'authors': authors,
+        'image': image?.toJson(),
+      });
 }
 
 @JsonSerializable()
@@ -1729,9 +1761,9 @@ class ShowEpisode {
       title: data['title'],
       description: data['description'],
       url: data['url'],
-      duration: Duration(seconds: data['duration']),
+      duration: Duration(seconds: data['duration'] ?? 0),
       publishedDate: data['publishedDate'],
-      image: ImageDetails(fullUrl: data['image']),
+      image: ImageDetails.fromSQL(data['image']),
       isExplicit: data['isExplicit'] == 1,
       show: Show(id: data['showId']));
 
@@ -1760,12 +1792,12 @@ class ShowEpisode {
       id: id ?? '',
       extras: {
         'showUrl': url,
-        'show': jsonEncode(show.toJson()),
-        'thumb': show.image?.thumb
+        'show': show.toLightJson(),
+        'thumb': image?.thumb ?? show.image?.thumb
       },
       displayDescription: description,
       duration: duration,
-      artUri: Uri.parse(image?.full ?? ''),
+      artUri: image?.full == null ? null : Uri.parse(image!.full!),
     );
   }
 
@@ -1843,53 +1875,6 @@ class StreamQualityInfo {
     if (bitrate > 122 && bitrate < 134) return 128;
     if (bitrate > 315 && bitrate < 325) return 320;
     return bitrate;
-  }
-}
-
-class BlindTest {
-  String? testToken;
-  List<Question> questions = [];
-  int points = 0;
-
-  dynamic toJson() {
-    return {
-      'testToken': testToken,
-      'questions':
-          List.generate(questions.length, (int i) => questions[i].toJson()),
-      'points': points,
-    };
-  }
-}
-
-class Question {
-  String? mediaToken;
-  int index;
-  Track? track;
-  Artist? artist;
-  List<Track> trackChoices;
-  List<Artist> artistChoices;
-
-  Question({
-    this.mediaToken,
-    required this.index,
-    this.track,
-    this.artist,
-    List<Track>? trackChoices,
-    List<Artist>? artistChoices,
-  })  : trackChoices = trackChoices ?? [],
-        artistChoices = artistChoices ?? [];
-
-  dynamic toJson() {
-    return {
-      'mediaToken': mediaToken,
-      'index': index,
-      'track': track?.toJson(),
-      'artist': artist?.toJson(),
-      'trackChoices': List.generate(
-          trackChoices.length, (int i) => trackChoices[i].toJson()),
-      'artistChoices': List.generate(
-          artistChoices.length, (int i) => artistChoices[i].toJson())
-    };
   }
 }
 

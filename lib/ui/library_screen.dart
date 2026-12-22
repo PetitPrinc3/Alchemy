@@ -1,24 +1,27 @@
-import 'dart:math';
+import 'dart:async';
 
-import 'package:alchemy/service/audio_service.dart';
-import 'package:alchemy/ui/cached_image.dart';
 import 'package:flutter/material.dart';
-import 'package:alchemy/fonts/alchemy_icons.dart';
-import 'package:alchemy/main.dart';
-import 'package:alchemy/ui/details_screens.dart';
-import 'package:alchemy/ui/library.dart';
-import 'package:alchemy/ui/menu.dart';
-import 'package:alchemy/ui/tiles.dart';
-import 'package:alchemy/utils/connectivity.dart';
-import 'package:figma_squircle/figma_squircle.dart';
 import 'package:get_it/get_it.dart';
+import 'package:logging/logging.dart';
 
 import '../api/cache.dart';
 import '../api/deezer.dart';
 import '../api/definitions.dart';
-import '../api/download.dart';
-import '../settings.dart';
+import '../api/music_library.dart';
+import '../api/offline_library.dart';
+import '../fonts/line_icons.dart';
+import '../main.dart';
+import '../service/audio_service.dart';
 import '../translations.i18n.dart';
+import '../utils/connectivity.dart';
+import 'components.dart';
+import 'details_screens.dart';
+import 'downloaded_screen.dart';
+import 'elements.dart';
+import 'library.dart';
+import 'menu.dart';
+import 'theme.dart';
+import 'tiles.dart';
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key});
@@ -27,572 +30,230 @@ class LibraryScreen extends StatefulWidget {
   State<LibraryScreen> createState() => _LibraryScreenState();
 }
 
+enum _Kind { playlists, albums, artists, shows }
+
 class _LibraryScreenState extends State<LibraryScreen> {
-  String? favoriteShows = '0';
-  String? favoriteArtists = '0';
-  String? favoriteAlbums = '0';
-  Playlist? topPlaylist;
+  static const int _tabIndex = 2;
 
-  List<Playlist>? _playlists;
+  _Kind _kind = _Kind.playlists;
+  bool _isSearching = false;
+  List<Track> _topTracks = cache.topTracks;
+  DateTime _lastLoad = DateTime.now();
 
-  Playlist? favoritesPlaylist;
-  bool _loading = false;
-
-  List<Track> tracks = [];
-  List<Track> randomTracks = [];
-  int? trackCount;
-
-  void _makeFavorite() {
-    for (final track in tracks) {
-      track.favorite = true;
-    }
-  }
-
-  Future<void> _load() async {
-    if (mounted) setState(() => _loading = true);
-
-    // --- Initial fast load from cache ---
-    if (cache.favoritePlaylists.isNotEmpty &&
-        cache.favoritePlaylists[0].id != null) {
-      _playlists = cache.favoritePlaylists;
-    }
-    if (cache.favortirePlaylist != null) {
-      trackCount = cache.favortirePlaylist?.tracks?.length;
-    }
-    if (cache.topTracks.isNotEmpty) {
-      tracks = cache.topTracks;
-      trackCount = trackCount ?? tracks.length;
-    }
-    // Immediate UI update with cached data
-    if (mounted) setState(() {});
-
-    // --- Fetch data from sources ---
-    final isOnline = await isConnected();
-    List<Future> futures = [];
-
-    if (!isOnline) {
-      futures.add(downloadManager
-          .getOfflinePlaylist(cache.favoritesPlaylistId)
-          .then((favPlaylist) {
-        if (mounted && favPlaylist != null) {
-          setState(() {
-            tracks = favPlaylist.tracks ?? [];
-            favoritesPlaylist = favPlaylist;
-            trackCount = favPlaylist.tracks?.length;
-            _makeFavorite();
-          });
-        } else if (mounted) {
-          // Fallback to all offline tracks if favorites playlist is not downloaded
-          futures.add(downloadManager.allOfflineTracks().then((offlineTracks) {
-            if (mounted) {
-              setState(() {
-                tracks = offlineTracks;
-                trackCount = offlineTracks.length;
-                favoritesPlaylist = Playlist(
-                    id: '0',
-                    title: 'Offline tracks'.i18n,
-                    duration: Duration.zero,
-                    tracks: offlineTracks);
-              });
-            }
-          }));
-        }
-      }));
-      futures.add(downloadManager.getOfflinePlaylists().then((playlists) {
-        if (mounted) setState(() => _playlists = playlists);
-      }));
-      futures.add(downloadManager.getOfflineAlbums().then((albums) {
-        if (mounted) setState(() => favoriteAlbums = albums.length.toString());
-      }));
-      futures.add(downloadManager.getOfflineShows().then((shows) {
-        if (mounted) setState(() => favoriteShows = shows.length.toString());
-      }));
-    } else {
-      // isOnline
-      futures.add(deezerAPI.getPlaylists().then((onlinePlaylists) {
-        if (mounted && onlinePlaylists.isNotEmpty) {
-          setState(() {
-            _playlists = onlinePlaylists;
-            cache.favoritePlaylists = onlinePlaylists;
-          });
-        }
-      }));
-
-      futures.add(deezerAPI.getArtists().then((userArtists) {
-        if (mounted) {
-          setState(() => favoriteArtists = userArtists.length.toString());
-        }
-      }));
-
-      futures.add(deezerAPI.getAlbums().then((userAlbums) {
-        if (mounted) {
-          setState(() => favoriteAlbums = userAlbums.length.toString());
-        }
-      }));
-
-      futures.add(deezerAPI.getUserShows().then((userShows) {
-        if (mounted) {
-          setState(() => favoriteShows = userShows.length.toString());
-        }
-      }));
-
-      // Top tracks and favorites are fetched together to decide which one to display
-      final trackFutures = Future.wait([
-        deezerAPI.userTracks(),
-        deezerAPI.fullPlaylist(cache.favoritesPlaylistId),
-      ]);
-      futures.add(trackFutures);
-
-      trackFutures.then((results) async {
-        if (!mounted) return;
-        List<Track>? topTracks = results[0] as List<Track>?;
-        final onlineFavPlaylist = results[1] as Playlist?;
-
-        if (topTracks != null && topTracks.isNotEmpty) {
-          topTracks = await deezerAPI.completeTracks(topTracks);
-        }
-
-        if (mounted) {
-          setState(() {
-            // Always update favorites playlist for its own tile
-            if (onlineFavPlaylist != null) {
-              favoritesPlaylist = onlineFavPlaylist;
-              trackCount = onlineFavPlaylist.trackCount ??
-                  onlineFavPlaylist.tracks?.length ??
-                  topTracks?.length ??
-                  0;
-            }
-
-            if (topTracks != null && topTracks.isNotEmpty) {
-              tracks = topTracks;
-              topPlaylist = Playlist(
-                id: '1',
-                title: 'Your top tracks'.i18n,
-                image: ImageDetails.fromJson(cache.userPicture),
-                tracks: topTracks,
-              );
-            } else if (onlineFavPlaylist != null) {
-              tracks = onlineFavPlaylist.tracks ?? [];
-              topPlaylist = onlineFavPlaylist;
-            }
-            cache.favortirePlaylist = onlineFavPlaylist;
-            cache.topTracks =
-                topTracks ?? onlineFavPlaylist?.tracks ?? cache.topTracks;
-            cache.save();
-          });
-        }
-      });
-    }
-
-    // When all futures are complete, stop loading indicator and save cache
-    Future.wait(futures).whenComplete(() {
-      if (mounted) {
-        setState(() => _loading = false);
-        if (isOnline) {
-          cache.save();
-        }
-      }
-    });
-  }
+  /// Changes to read the current list again
+  int _version = 0;
+  Timer? _later;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    selectedTab.addListener(_onTabSelected);
+    network.addListener(_refreshLater);
+    musicLibrary.addListener(_refreshLater);
+    _loadTopTracks();
   }
 
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      body: RefreshIndicator(
-        color: Theme.of(context).primaryColor,
-        backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-        onRefresh: _load,
-        child: SafeArea(
-          child: ListView(
-              padding: const EdgeInsets.only(top: 12.0),
-              children: <Widget>[
-                ListTile(
-                  contentPadding: EdgeInsets.symmetric(
-                      horizontal: MediaQuery.of(context).size.width * 0.05),
-                  leading: ClipRRect(
-                    borderRadius: BorderRadius.circular(60),
-                    child: Container(
-                      width: 60,
-                      height: 60,
-                      alignment: Alignment.centerLeft,
-                      child: SizedBox(
-                        width: 30,
-                        height: 30,
-                        child: CachedImage(
-                          url: ImageDetails.fromJson(cache.userPicture)
-                                  .fullUrl ??
-                              '',
-                          circular: true,
-                        ),
-                      ),
-                    ),
-                  ),
-                  title: const Center(
-                    child: Text(
-                      'Library',
-                      style:
-                          TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  trailing: SizedBox(
-                    height: 60,
-                    width: 60,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: IconButton(
-                        splashRadius: 20,
-                        alignment: Alignment.center,
-                        onPressed: () {
-                          List<Track> trackList = List.from(tracks);
-                          trackList.shuffle();
-                          GetIt.I<AudioPlayerHandler>().playFromTrackList(
-                              trackList,
-                              trackList[0].id ?? '',
-                              QueueSource(
-                                  id: '',
-                                  source: 'Library',
-                                  text: 'Library shuffle'.i18n));
-                        },
-                        icon: const Icon(AlchemyIcons.shuffle),
-                      ),
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  width: MediaQuery.of(context).size.width,
-                  child: Padding(
-                    padding: EdgeInsets.all(
-                        MediaQuery.of(context).size.width * 0.05),
-                    child: Column(
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Expanded(
-                              child: LibraryGridItem(
-                                title: 'Favorites'.i18n,
-                                subtitle:
-                                    '${(trackCount ?? 0)} ' + 'Songs'.i18n,
-                                icon: AlchemyIcons.heart,
-                                onTap: () {
-                                  Navigator.of(context).push(MaterialPageRoute(
-                                      builder: (context) => PlaylistDetails(
-                                          favoritesPlaylist ??
-                                              Playlist(
-                                                  id: cache
-                                                      .favoritesPlaylistId))));
-                                },
-                              ),
-                            ),
+  void dispose() {
+    selectedTab.removeListener(_onTabSelected);
+    network.removeListener(_refreshLater);
+    musicLibrary.removeListener(_refreshLater);
+    _later?.cancel();
+    super.dispose();
+  }
 
-                            SizedBox(
-                                width: MediaQuery.of(context).size.width *
-                                    0.05), // Spacing between items
-                            Expanded(
-                              child: LibraryGridItem(
-                                title: 'Artists'.i18n,
-                                subtitle: favoriteArtists != null
-                                    ? '$favoriteArtists ' + 'Artists'.i18n
-                                    : 'You are offline',
-                                icon: AlchemyIcons.human_circle,
-                                onTap: () {
-                                  Navigator.of(context).push(MaterialPageRoute(
-                                      builder: (context) => LibraryArtists()));
-                                },
-                              ),
-                            ),
-                          ],
+  Future<void> _refresh() async {
+    _lastLoad = DateTime.now();
+    if (mounted) setState(() => _version++);
+    await _loadTopTracks();
+    await cache.save();
+  }
+
+  Future<void> _loadTopTracks() async {
+    if (!await isConnected()) return;
+    try {
+      final List<Track>? tracks = await deezerAPI.userTracks();
+      if (tracks == null || tracks.isEmpty) return;
+      final List<Track> complete = await deezerAPI.completeTracks(tracks);
+      cache.topTracks = complete;
+      if (mounted) setState(() => _topTracks = complete);
+    } catch (e) {
+      Logger.root.info('Top tracks not loaded: $e');
+    }
+  }
+
+  /// Something was loved or created elsewhere: catch up, without rush.
+  void _refreshLater() {
+    _later?.cancel();
+    if (selectedTab.value != _tabIndex) {
+      // Out of sight: wait until it is opened
+      _lastLoad = DateTime.fromMillisecondsSinceEpoch(0);
+      return;
+    }
+    _later = Timer(const Duration(milliseconds: 600), () {
+      if (mounted) _refresh();
+    });
+  }
+
+  /// The tab stays alive when hidden: catch up with what changed meanwhile,
+  /// under the content already on screen.
+  void _onTabSelected() {
+    if (selectedTab.value == _tabIndex &&
+        DateTime.now().difference(_lastLoad) > const Duration(seconds: 30)) {
+      _refresh();
+    }
+  }
+
+  Future<void> _shuffleLoved() async {
+    try {
+      final Playlist loved = await musicLibrary
+          .lovedTracks()
+          .firstWhere((list) => list.tracks?.isNotEmpty ?? false);
+      final List<Track> tracks = loved.tracks!
+          .where((t) => musicLibrary.isPlayable(t.id))
+          .toList()
+        ..shuffle();
+      if (tracks.isEmpty) return tellNotDownloaded();
+      await GetIt.I<AudioPlayerHandler>().playFromTrackList(
+        tracks,
+        tracks.first.id ?? '',
+        QueueSource(
+            id: loved.id, source: 'shuffle', text: 'Library shuffle'.i18n),
+      );
+    } catch (_) {
+      tellNotDownloaded();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: SafeArea(
+          bottom: false,
+          child: Refreshable(
+            _refresh,
+            child: CustomScrollView(
+              slivers: [
+                SliverList.list(
+                  children: [
+                    TabTitle(
+                      'Library'.i18n,
+                      actions: [
+                        IconButton(
+                          isSelected: _isSearching,
+                          icon: Icon(
+                            _isSearching ? LineIcons.cross : LineIcons.search,
+                            semanticLabel: 'Search'.i18n,
+                          ),
+                          onPressed: () =>
+                              setState(() => _isSearching = !_isSearching),
                         ),
-                        SizedBox(
-                            height: MediaQuery.of(context).size.width *
-                                0.05), // Spacing between rows
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          crossAxisAlignment: CrossAxisAlignment.center,
-                          children: [
-                            Expanded(
-                              child: LibraryGridItem(
-                                title: 'Podcasts'.i18n,
-                                subtitle: '$favoriteShows ' + 'Shows'.i18n,
-                                icon: AlchemyIcons.podcast,
-                                onTap: () {
-                                  Navigator.of(context).push(MaterialPageRoute(
-                                      builder: (context) =>
-                                          const LibraryShows()));
-                                },
-                              ),
-                            ),
-                            SizedBox(
-                                width: MediaQuery.of(context).size.width *
-                                    0.05), // Spacing between items
-                            Expanded(
-                              child: LibraryGridItem(
-                                title: 'Albums'.i18n,
-                                subtitle: favoriteAlbums != null
-                                    ? '$favoriteAlbums ' + 'Albums'.i18n
-                                    : 'You are offline',
-                                icon: AlchemyIcons.album,
-                                onTap: () {
-                                  Navigator.of(context).push(MaterialPageRoute(
-                                      builder: (context) => LibraryAlbums()));
-                                },
-                              ),
-                            ),
-                          ],
+                        IconButton(
+                          icon: Icon(
+                            LineIcons.plus,
+                            semanticLabel: 'Create new playlist'.i18n,
+                          ),
+                          onPressed: () => MenuSheet().createPlaylist(context),
                         ),
                       ],
                     ),
-                  ),
-                ),
-                if ((_playlists?.isEmpty ?? true) && _loading)
-                  SizedBox(
-                    height: 260,
-                    child: ListTile(
-                      contentPadding: EdgeInsets.symmetric(
-                          horizontal: MediaQuery.of(context).size.width * 0.05),
-                      title: Text(
-                        'Your Playlists'.i18n,
-                        style: const TextStyle(
-                            fontSize: 18, fontWeight: FontWeight.bold),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                          pageMargin, 4, pageMargin, 22),
+                      child: ListenableBuilder(
+                        listenable: musicLibrary,
+                        builder: (context, _) => HeroCard(
+                          color: AlchemyColors.gold,
+                          onColor: AlchemyColors.onGold,
+                          signColor: const Color(0xFFFFDB8C),
+                          sign: LineIcons.heart_fill,
+                          title: 'Favorites'.i18n,
+                          subtitle: describeTracks(
+                              cache.libraryTracks?.length ?? 0, null),
+                          onTap: () => push(
+                            context,
+                            PlaylistDetails(
+                                Playlist(id: cache.favoritesPlaylistId)),
+                          ),
+                          onShuffle: _shuffleLoved,
+                        ),
                       ),
-                      trailing: Transform.scale(
-                          scale: 0.5,
-                          child: CircularProgressIndicator(
-                              color: Theme.of(context).primaryColor)),
-                      onTap: () => {
-                        Navigator.of(context).push(MaterialPageRoute(
-                            builder: (context) => const LibraryPlaylists()))
+                    ),
+                    ChipRow<_Kind>(
+                      selected: _kind,
+                      onSelected: (kind) => setState(() => _kind = kind),
+                      labels: {
+                        _Kind.playlists: 'Playlists'.i18n,
+                        _Kind.albums: 'Albums'.i18n,
+                        _Kind.artists: 'Artists'.i18n,
+                        _Kind.shows: 'Podcasts'.i18n,
                       },
                     ),
-                  ),
-                if (_playlists?.isNotEmpty ?? false)
-                  SizedBox(
-                    height: 260,
-                    child: Column(
-                      children: [
-                        ListTile(
-                          contentPadding: EdgeInsets.symmetric(
-                              horizontal:
-                                  MediaQuery.of(context).size.width * 0.05),
-                          title: Text(
-                            'Your Playlists'.i18n,
-                            style: const TextStyle(
-                                fontSize: 18, fontWeight: FontWeight.bold),
-                          ),
-                          trailing: _loading
-                              ? Transform.scale(
-                                  scale: 0.5,
-                                  child: CircularProgressIndicator(
-                                      color: Theme.of(context).primaryColor))
-                              : Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  mainAxisAlignment: MainAxisAlignment.end,
-                                  crossAxisAlignment: CrossAxisAlignment.center,
-                                  children: [
-                                    Text((_playlists!.length).toString(),
-                                        style: TextStyle(
-                                            color: Settings.secondaryText)),
-                                    const Icon(
-                                      Icons.chevron_right,
-                                    )
-                                  ],
-                                ),
-                          onTap: () => {
-                            Navigator.of(context).push(MaterialPageRoute(
-                                builder: (context) => const LibraryPlaylists()))
-                          },
-                        ),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          physics: const ClampingScrollPhysics(),
-                          padding: EdgeInsets.only(
-                              left: MediaQuery.of(context).size.width * 0.03),
-                          child: Row(children: [
-                            if (_playlists != null)
-                              ...List.generate(_playlists!.length,
-                                  (int i) => LargePlaylistTile(_playlists![i]))
-                          ]),
-                        ),
-                      ],
-                    ),
-                  ),
-                if (tracks.isEmpty && _loading)
-                  Column(children: [
-                    SizedBox(
-                      height: 224,
-                      child: ListTile(
-                        contentPadding: EdgeInsets.symmetric(
-                            horizontal:
-                                MediaQuery.of(context).size.width * 0.05),
-                        title: Text(
-                          'Your Top Tracks'.i18n,
-                          style: const TextStyle(
-                              fontSize: 18, fontWeight: FontWeight.bold),
-                        ),
-                        trailing: Transform.scale(
-                            scale: 0.5,
-                            child: CircularProgressIndicator(
-                                color: Theme.of(context).primaryColor)),
-                        onTap: () => (favoritesPlaylist != null)
-                            ? Navigator.of(context).push(MaterialPageRoute(
-                                builder: (context) => PlaylistDetails(
-                                    favoritesPlaylist ?? Playlist())))
-                            : null,
-                      ),
-                    ),
-                  ]),
-                if (tracks.isNotEmpty)
-                  SizedBox(
-                    child: Column(children: [
-                      ListTile(
-                        contentPadding: EdgeInsets.symmetric(
-                            horizontal:
-                                MediaQuery.of(context).size.width * 0.05),
-                        title: Text(
-                          'Your Top Tracks'.i18n,
-                          style: const TextStyle(
-                              fontSize: 18, fontWeight: FontWeight.bold),
-                        ),
-                        trailing: _loading
-                            ? Transform.scale(
-                                scale: 0.5,
-                                child: CircularProgressIndicator(
-                                    color: Theme.of(context).primaryColor))
-                            : Row(
-                                mainAxisSize: MainAxisSize.min,
-                                mainAxisAlignment: MainAxisAlignment.end,
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  Text((tracks.length).toString(),
-                                      style: TextStyle(
-                                          color: Settings.secondaryText)),
-                                  const Icon(
-                                    Icons.chevron_right,
-                                  )
-                                ],
-                              ),
-                        onTap: () =>
-                            (topPlaylist != null || favoritesPlaylist != null)
-                                ? Navigator.of(context).push(MaterialPageRoute(
-                                    builder: (context) => PlaylistDetails(
-                                        topPlaylist ??
-                                            favoritesPlaylist ??
-                                            Playlist())))
-                                : null,
-                      ),
-                      ...List.generate(
-                        min(5, tracks.length),
-                        (int index) => Padding(
-                            padding: EdgeInsets.symmetric(
-                                horizontal:
-                                    MediaQuery.of(context).size.width * 0.05),
-                            child: SimpleTrackTile(tracks[index], topPlaylist)),
-                      ),
-                    ]),
-                  ),
-                ListenableBuilder(
-                    listenable: playerBarState,
-                    builder: (BuildContext context, Widget? child) {
-                      return AnimatedPadding(
-                        duration: const Duration(milliseconds: 200),
-                        padding: EdgeInsets.only(
-                            bottom: playerBarState.state ? 80 : 0),
-                      );
-                    }),
-              ]),
-        ),
-      ),
-    );
-  }
-}
-
-class PlayerMenuButton extends StatelessWidget {
-  final Track track;
-  const PlayerMenuButton(this.track, {super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      icon: const Icon(
-        AlchemyIcons.more_vert,
-        semanticLabel: 'Options',
-      ),
-      onPressed: () {
-        MenuSheet m = MenuSheet();
-        m.defaultTrackMenu(track, context: context);
-      },
-    );
-  }
-}
-
-class LibraryGridItem extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  final IconData icon;
-  final VoidCallback? onTap;
-
-  const LibraryGridItem({
-    super.key,
-    required this.title,
-    required this.subtitle,
-    required this.icon,
-    this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(25),
-      onTap: onTap,
-      child: Container(
-        padding: EdgeInsets.all(MediaQuery.of(context).size.width * 0.04),
-        decoration: ShapeDecoration(
-          color: settings.theme == Themes.Light
-              ? Colors.black.withAlpha(30)
-              : Colors.white.withAlpha(30),
-          shape: SmoothRectangleBorder(
-            borderRadius: SmoothBorderRadius(
-              cornerRadius: 25,
-              cornerSmoothing: 0.6,
+                    const SizedBox(height: 14),
+                  ],
+                ),
+                _list(),
+                const SliverToBoxAdapter(child: MiniBarSpace()),
+              ],
             ),
           ),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.start,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(right: 12.0, top: 4.0),
-              child: Icon(icon, size: 20),
-            ),
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.start,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  style: const TextStyle(
-                      fontSize: 18, fontWeight: FontWeight.w600),
-                ),
-                Text(
-                  subtitle,
-                  style: const TextStyle(
-                      fontSize: 14, fontWeight: FontWeight.w500),
-                )
-              ],
-            )
-          ],
-        ),
-      ),
+      );
+
+  Widget _list() {
+    final Key key = ValueKey((_kind, _version));
+    final LibraryPart part = LibraryPart(
+      hasTools: _isSearching,
+      first: _kind == _Kind.playlists ? _specials() : const [],
     );
+    return switch (_kind) {
+      _Kind.playlists => LibraryPlaylists(key: key, part: part),
+      _Kind.albums => LibraryAlbums(key: key, part: part),
+      _Kind.artists => LibraryArtists(key: key, part: part),
+      _Kind.shows => LibraryShows(key: key, part: part),
+    };
   }
+
+  /// Lists that Alchemy makes itself
+  List<Widget> _specials() => [
+        ListenableBuilder(
+          listenable: offlineLibrary,
+          builder: (context, _) => offlineLibrary.trackCount == 0
+              ? const SizedBox.shrink()
+              : MediaRow(
+                  image: null,
+                  size: 56,
+                  height: 72,
+                  cover: SignCover(
+                    icon: LineIcons.download,
+                    color: Theme.of(context).primaryColor,
+                    iconColor: Theme.of(context).colorScheme.onPrimary,
+                  ),
+                  title: 'Downloads'.i18n,
+                  subtitle: describeTracks(offlineLibrary.trackCount, null),
+                  onTap: () => push(context, const DownloadedScreen()),
+                ),
+        ),
+        if (_topTracks.isNotEmpty)
+          MediaRow(
+            image: null,
+            size: 56,
+            height: 72,
+            cover: const SignCover(
+              icon: LineIcons.audio_setting,
+              color: Color(0xFFB9A5F5),
+              iconColor: Color(0xFF241552),
+            ),
+            title: 'Your Top Tracks'.i18n,
+            subtitle: describeTracks(_topTracks.length, null),
+            onTap: () => push(
+              context,
+              PlaylistDetails(Playlist(
+                id: '1',
+                title: 'Your Top Tracks'.i18n,
+                image: _topTracks.first.image,
+                tracks: _topTracks,
+              )),
+            ),
+          ),
+      ];
 }

@@ -1,9 +1,9 @@
 ![Alchemy](./assets/banner.png?raw=true)
 
-[![Flutter](https://img.shields.io/badge/Flutter-v3.35.1-blue?logo=flutter)](https://flutter.dev/)
-[![Dart](https://img.shields.io/badge/Dart-v3.9.0-blue?logo=dart)](https://dart.dev/)
+[![Flutter](https://img.shields.io/badge/Flutter-v3.50.4-blue?logo=flutter)](https://flutter.dev/)
+[![Dart](https://img.shields.io/badge/Dart-v3.14.4-blue?logo=dart)](https://dart.dev/)
 [![Android API](https://img.shields.io/badge/Android%20API-35-green?logo=android)](https://developer.android.com/about/versions/14)
-[![Java JDK](https://img.shields.io/badge/Java%20JDK-17-blue?logo=openjdk)](https://openjdk.java.net/projects/jdk/17/)
+[![Java JDK](https://img.shields.io/badge/Java%20JDK-25-blue?logo=openjdk)](https://openjdk.java.net/projects/jdk/25/)
 [![License](https://img.shields.io/github/license/PetitPrinc3/Deezer?flat)](./LICENSE)
 
 ---
@@ -19,85 +19,38 @@
 > While individual commits should compile and produce working APKs, it is highly recommended to use releases.
 > To download the latest release, visit [latest](https://github.com/PetitPrinc3/Alchemy/releases/latest)
 
-## Prerequisites
+## Quick start
 
-Before you begin, ensure you have the following installed:
+You need [Flutter](https://docs.flutter.dev/get-started) 3.50 and Android Studio, whose own JDK is the one Flutter uses. Any JDK from 17 to 25 works. Dart comes with Flutter, and the first build downloads Gradle, the Android SDK packages and the NDK.
 
-*   Flutter: v3.32.2 ([Flutter SDK](https://docs.flutter.dev/tools/sdk))
-*   Dart: v3.8.1 ([Dart SDK](https://dart.dev/get-dart))
-
-Alchemy relies on several custom Git submodules. Clone these repositories and their dependencies:
-
-You will need to obtain the specified Git modules:
-
-*   @DJDoubleD's [custom\_navigator](https://github.com/DJDoubleD/custom_navigator)
-*   @DJDoubleD's [external\_path](https://github.com/DJDoubleD/external_path)
-*   @DJDoubleD's [marquee](https://github.com/DJDoubleD/marquee)
-*   @DJDoubleD's [move\_to\_background](https://github.com/DJDoubleD/move_to_background)
-*   @DJDoubleD's [scrobblenaut](https://github.com/DJDoubleD/Scrobblenaut)
-*   @SedlarDavid's [figma\_squircle](https://github.com/SedlarDavid/figma_squircle)
-*   @mufassalhussain's [open\_filex](https://github.com/mufassalhussain/open_filex)
-*   My [liquid\_progress\_indicator\_v2](https://github.com/PetitPrinc3/liquid_progress_indicator_v2)
-
-For each submodule, navigate to its directory and run:
-
-```powershell
-flutter pub get
-flutter pub upgrade
-dart run build_runner clean
-dart run build_runner build --delete-conflicting-outputs
-flutter clean
+```bash
+git clone https://github.com/PetitPrinc3/Alchemy.git
+cd Alchemy
+./tool/setup.sh          # Windows: powershell -ExecutionPolicy Bypass -File tool\setup.ps1
 ```
 
-> [!TIP]
-> All of this can be achieved by using the provided script:
-> ```powershell -ep bypass -c .\run_build_runner.ps1```
+The script creates `lib/.env`, fetches every dependency (forks included) and generates the code. Fill in `lib/.env`, run the script again, then:
 
-> [!WARNING]  
-> **Scrobblenaut** has a known compatibility issue (as of 08/2025).  
-> Refer to my [pull request](https://github.com/DJDoubleD/Scrobblenaut/pull/1) for a potential fix.  
+```bash
+flutter run              # on a connected device or an emulator
+```
 
-> [!WARNING]  
-> **sqflite** also seems to have a compatibility issue with the latest AGP, Kotlin and Flutter version.  
-> Compilation may fail with errors such as:  
-> - `error: cannot find symbol variable BAKLAVA`  
-> - `error: cannot find symbol method of(String,String,String)`  
-> - `error: cannot find symbol method threadId()`  
->
-> I was able to bypass this issue by editing the affected lines in the `sqflite` package at:  
-> ```
-> ...\pub.dev\sqflite_android-2.4.2+2\android\src\main\java\com\tekartik\sqflite\Utils.java
-> ```
+> [!NOTE]
+> Run the script again whenever you change `lib/.env` or a class annotated with `@JsonSerializable`.
 
 ## Providing API Keys
 
-To use Alchemy, you'll need API keys from Deezer, Last.fm and ACRCloud:
+`lib/.env` is created from [`lib/.env.example`](./lib/.env.example) and is never committed:
 
-*   Deezer: You will need both the full gateway API key and the Mobile Key (Required for authentication)
-*   LastFm: [https://www.last.fm/fr/api](https://www.last.fm/fr/api) (Required for optional scrobbling)
-*   ACR Cloud [https://console.acrcloud.com/](https://console.acrcloud.com/) (Required for optional song or humming recognition)
+*   Deezer: the full gateway API key and the Mobile Key (required for authentication)
+*   Last.fm: [https://www.last.fm/api](https://www.last.fm/api) (optional, for scrobbling)
+*   ACRCloud: [https://console.acrcloud.com/](https://console.acrcloud.com/) (optional, for song or humming recognition)
 
-Create a `.env` file in the `/lib` directory with your API credentials:
-
-```bash
-# Deezer Mobile GateWay API
-deezerGatewayAPI = '<Required_Deezer_Gateway_Key>';
-deezerMobileKey = '<Required_Deezer_Mobile_Key>';
-
-# LastFM API credentials
-lastFmApiKey = '<LastFM_API_Key_Can_Be_Left_Empty>';
-lastFmApiSecret = '<LastFM_API_Secret_Can_Be_Left_Empty>';
-
-# ACRCloud's API Key
-acrcloudHost = '<ACRCloud_host_address>'; # eg. "identify-eu-west-1.acrcloud.com"
-acrcloudSongApiKey = '<ACRCloud_Song_Recognition_API_Key_Can_Be_Left_Empty>';
-acrcloudSongApiSecret = '<ACRCloud_Song_Recognition_API_Secret_Can_Be_Left_Empty>';
-acrcloudHumsApiKey = '<ACRCloud_Humming_Recognition_API_Key_Can_Be_Left_Empty>';
-acrcloudHumsApiSecret = '<ACRCloud_Humming_Recognition_API_Secret_Can_Be_Left_Empty>';
-
-```
+The project compiles with empty keys, which is what the continuous integration does.
 
 ## Creating Signing Keys
+
+This step is optional. Without `android/key.properties`, release builds are signed with the debug key: fine for your own device, not for distribution.
 
 Generate signing keys for your release build using Java's `keytool`:
 
@@ -107,7 +60,7 @@ keytool -genkey -v -keystore ./keys.jks -keyalg RSA -keysize 2048 -validity 1000
 
 Move `keys.jks` to `android/app` and create `android/key.properties`:
 
-```dart
+```properties
 storePassword=<storePassword>
 keyPassword=<keyPassword>
 keyAlias=<keyAlias>
@@ -124,6 +77,34 @@ flutter build apk --split-per-abi --release
 
 The generated APKs will be found under `build/app/outputs/flutter-apk`.
 
+## How the project is organized
+
+*   `lib/api`: Deezer, and everything that works without it. `music_library.dart` is what the screens talk to: it answers from the device first, then from the network. `offline_library.dart` is the database of the downloads, `pending_actions.dart` keeps the changes made offline.
+*   `lib/utils/network.dart`: whether Deezer can be reached, and why not.
+*   `lib/service`: the player and its notification. `startup.dart` starts them without any screen, for Android Auto and the widgets.
+*   `lib/ui`: the screens. They are all made of `components.dart` and `tiles.dart`.
+*   `packages/alchemy_surfaces`: the Android side of the widgets, the wallpaper and the covers of Android Auto.
+
+`flutter test` runs the tests of the offline library, the network, the search and the pending changes on your computer.
+
+## Build tools
+
+These versions go together. After a Flutter upgrade, take the new ones from the output of `flutter create` in an empty folder rather than from the latest release of each tool.
+
+| Tool | Version | Where |
+|---|---|---|
+| Flutter (with Dart) | 3.50.4 (3.14.4) | `flutter upgrade` |
+| Gradle | 9.5.0 | `android/gradle/wrapper/gradle-wrapper.properties` |
+| Android Gradle Plugin | 9.3.1 | `android/settings.gradle` |
+| Kotlin Gradle Plugin | 2.4.20 | `android/settings.gradle` |
+| JDK | 17 to 25 | the one of Android Studio, or `flutter config --jdk-dir` |
+
+## Troubleshooting
+
+*   **`InternalProblems` was removed in Gradle 9.6.0**: something upgraded Gradle alone, often a suggestion of Android Studio. Put back the version above in `gradle-wrapper.properties`.
+*   **`cannot find symbol` `BAKLAVA`, `threadId()` or `of(String,String,String)` in sqflite**: `compileSdk` is lower than 36. Do not edit the package, check `androidApiVersion` in `android/build.gradle`.
+*   **`env.g.dart` or `*.g.dart` not found**: run `tool/setup` again.
+*   **A dependency changed after a `git pull`**: run `flutter pub get`. Versions are locked by `pubspec.lock`, commit it when you upgrade a package on purpose.
 
 ---
 

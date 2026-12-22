@@ -1,583 +1,750 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:ui';
+import 'dart:math';
 
-import 'package:alchemy/utils/connectivity.dart';
-import 'package:async/async.dart';
 import 'package:audio_service/audio_service.dart';
-import 'package:cached_network_image/cached_network_image.dart';
-import 'package:alchemy/fonts/alchemy_icons.dart';
-import 'package:alchemy/utils/navigator_keys.dart';
+import 'package:alchemy/fonts/line_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
-import 'package:flutter_screenutil/flutter_screenutil.dart';
-import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
 import 'package:just_audio/just_audio.dart';
-import 'package:logging/logging.dart';
-import 'package:marquee/marquee.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
 import '../api/cache.dart';
-import '../api/deezer.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
+import '../api/music_library.dart';
 import '../service/audio_service.dart';
-import '../settings.dart';
 import '../translations.i18n.dart';
 import 'cached_image.dart';
+import 'components.dart';
 import 'elements.dart';
+import 'expandable_player.dart';
+import 'liquid.dart';
 import 'lyrics.dart';
 import 'menu.dart';
-import 'player_bar.dart';
-import 'router.dart';
-import 'settings_screen.dart';
+import 'settings/quality_settings.dart';
+import 'theme.dart';
 import 'tiles.dart';
 
-//So can be updated when going back from lyrics
-late Function updateColor;
-late Color scaffoldBackgroundColor;
+/// Cover of the playing track, at the size of the full screen player.
+class PlayerCover extends StatelessWidget {
+  const PlayerCover(this.item, {required this.size, super.key});
 
-class PlayerScreen extends StatefulWidget {
-  const PlayerScreen({super.key});
+  static const double radius = 40;
 
-  @override
-  _PlayerScreenState createState() => _PlayerScreenState();
-}
-
-class _PlayerScreenState extends State<PlayerScreen> {
-  AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
-  LinearGradient? _bgGradient;
-  StreamSubscription? _mediaItemSub;
-  ImageProvider? _blurImage;
-
-  //Calculate background color
-  Future _updateColor() async {
-    if (audioHandler.mediaItem.value == null) return;
-
-    if (!settings.colorGradientBackground && !settings.blurPlayerBackground) {
-      return;
-    }
-
-    //BG Image
-    if (settings.blurPlayerBackground) {
-      setState(() {
-        _blurImage = NetworkImage(
-          audioHandler.mediaItem.value?.extras?['thumb'] ??
-              audioHandler.mediaItem.value?.artUri,
-        );
-      });
-    }
-
-    //Run in isolate
-    ColorScheme palette = await ColorScheme.fromImageProvider(
-      provider: CachedNetworkImageProvider(
-        audioHandler.mediaItem.value?.extras?['thumb'] ??
-            audioHandler.mediaItem.value?.artUri,
-      ),
-    );
-
-    //Update notification
-    if (settings.blurPlayerBackground) {
-      SystemChrome.setSystemUIOverlayStyle(
-        SystemUiOverlayStyle(
-          statusBarColor: palette.primary.withAlpha(65),
-          systemNavigationBarColor: Color.alphaBlend(
-            palette.primary.withAlpha(65),
-            scaffoldBackgroundColor,
-          ),
-        ),
-      );
-    }
-
-    //Color gradient
-    if (!settings.blurPlayerBackground) {
-      SystemChrome.setSystemUIOverlayStyle(
-        SystemUiOverlayStyle(statusBarColor: palette.primary.withAlpha(180)),
-      );
-      setState(
-        () => _bgGradient = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [palette.primary.withAlpha(180), scaffoldBackgroundColor],
-          stops: const [0.0, 0.6],
-        ),
-      );
-    }
-  }
-
-  @override
-  void initState() {
-    _updateColor;
-    _mediaItemSub = audioHandler.mediaItem.listen((event) {
-      _updateColor();
-    });
-
-    updateColor = _updateColor;
-    super.initState();
-  }
-
-  @override
-  void dispose() {
-    _mediaItemSub?.cancel();
-    //Fix bottom buttons
-    SystemChrome.setSystemUIOverlayStyle(
-      SystemUiOverlayStyle(
-        systemNavigationBarColor: settings.themeData.bottomAppBarTheme.color,
-        statusBarColor: Colors.transparent,
-      ),
-    );
-    super.dispose();
-  }
+  final MediaItem? item;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
-    //Avoid async gap
-    scaffoldBackgroundColor = Theme.of(context).scaffoldBackgroundColor;
-
-    return Scaffold(
-      body: Container(
-        padding: EdgeInsets.only(
-          top: MediaQuery.of(context).padding.top,
-          bottom: MediaQuery.of(context).padding.bottom,
+    final String url = item?.artUri?.toString() ?? '';
+    final String thumbnail = item?.extras?['thumb'] ?? url;
+    final int pixels =
+        min(1000, (size * MediaQuery.devicePixelRatioOf(context)).round());
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // Already in memory from the lists: shown while the large one loads
+        Image(
+          image: ResizeImage(imagesDatabase.getProvider(thumbnail), width: 160),
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          errorBuilder: (context, error, stackTrace) =>
+              Image.asset('assets/cover.jpg', fit: BoxFit.cover),
         ),
-        decoration: BoxDecoration(
-          gradient: settings.blurPlayerBackground ? null : _bgGradient,
-        ),
-        child: Stack(
-          children: [
-            if (settings.blurPlayerBackground)
-              ClipRect(
-                child: Container(
-                  decoration: BoxDecoration(
-                    image: DecorationImage(
-                      image: _blurImage ?? const NetworkImage(''),
-                      fit: BoxFit.fill,
-                      colorFilter: ColorFilter.mode(
-                        Colors.black.withAlpha(65),
-                        BlendMode.dstATop,
-                      ),
-                    ),
-                  ),
-                  child: BackdropFilter(
-                    filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                    child: Container(color: Colors.transparent),
-                  ),
-                ),
-              ),
-            StreamBuilder(
-              stream: StreamZip([
-                audioHandler.playbackState,
-                audioHandler.mediaItem,
-              ]),
-              builder: (BuildContext context, AsyncSnapshot snapshot) {
-                //When disconnected
-                if (audioHandler.mediaItem.value == null) {
-                  //playerHelper.startService();
-                  return const Center(child: CircularProgressIndicator());
-                }
-
-                return OrientationBuilder(
-                  builder: (context, orientation) {
-                    //Responsive
-                    ScreenUtil.init(context, minTextAdapt: true);
-                    //Landscape
-                    if (orientation == Orientation.landscape) {
-                      // ignore: prefer_const_constructors
-                      return PlayerScreenHorizontal();
-                    }
-                    //Portrait
-                    // ignore: prefer_const_constructors
-                    return PlayerScreenVertical();
-                  },
-                );
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-//Landscape
-class PlayerScreenHorizontal extends StatefulWidget {
-  const PlayerScreenHorizontal({super.key});
-
-  @override
-  _PlayerScreenHorizontalState createState() => _PlayerScreenHorizontalState();
-}
-
-class _PlayerScreenHorizontalState extends State<PlayerScreenHorizontal> {
-  StreamSubscription? _mediaItemSub;
-  AudioPlayerHandler audioPlayerHandler = GetIt.I<AudioPlayerHandler>();
-  String? mediaItemId;
-
-  @override
-  void initState() {
-    if (mounted) {
-      setState(() {
-        mediaItemId = audioPlayerHandler.mediaItem.value?.id;
-      });
-    }
-    _mediaItemSub = audioPlayerHandler.mediaItem.listen((event) {
-      if (mounted) {
-        setState(() {
-          mediaItemId = audioPlayerHandler.mediaItem.value?.id;
-        });
-      }
-    });
-    super.initState();
-  }
-
-  @override
-  void dispose() {
-    _mediaItemSub?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.max,
-      mainAxisAlignment: MainAxisAlignment.spaceAround,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 0, 4, 2),
-          child: SizedBox(
-            width: ScreenUtil().setWidth(160),
-            child: Stack(children: <Widget>[BigAlbumArt()]),
-          ),
-        ),
-        //Right side
-        SizedBox(
-          width: ScreenUtil().setWidth(170),
-          child: Column(
-            mainAxisSize: MainAxisSize.max,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: <Widget>[
-              Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  SizedBox(
-                    height: ScreenUtil().setSp(50),
-                    child:
-                        GetIt.I<AudioPlayerHandler>()
-                                .mediaItem
-                                .value!
-                                .displayTitle!
-                                .length >=
-                            52
-                        ? Marquee(
-                            text: GetIt.I<AudioPlayerHandler>()
-                                .mediaItem
-                                .value!
-                                .displayTitle!,
-                            style: TextStyle(
-                              fontSize: ScreenUtil().setSp(30),
-                              fontWeight: FontWeight.bold,
-                            ),
-                            blankSpace: 32.0,
-                            startPadding: 10.0,
-                            accelerationDuration: const Duration(seconds: 1),
-                            pauseAfterRound: const Duration(seconds: 2),
-                          )
-                        : Text(
-                            GetIt.I<AudioPlayerHandler>()
-                                .mediaItem
-                                .value!
-                                .displayTitle!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: ScreenUtil().setSp(30),
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                  ),
-                  Container(height: 4),
-                  Text(
-                    GetIt.I<AudioPlayerHandler>()
-                            .mediaItem
-                            .value!
-                            .displaySubtitle ??
-                        '',
-                    maxLines: 1,
-                    textAlign: TextAlign.center,
-                    overflow: TextOverflow.clip,
-                    style: TextStyle(fontSize: ScreenUtil().setSp(32)),
-                  ),
-                ],
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                child: const SeekBar(24.0),
-              ),
-              PlaybackControls(ScreenUtil().setSp(40)),
-              Padding(
-                //padding: EdgeInsets.fromLTRB(4, 0, 4, 8),
-                padding: const EdgeInsets.symmetric(vertical: 8.0),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 2.0),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.max,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: <Widget>[
-                      LyricsIconButton(
-                        12,
-                        afterOnPressed: updateColor,
-                        key: mediaItemId != null
-                            ? Key(mediaItemId! + '_lrcBtn')
-                            : null,
-                      ),
-                      IconButton(
-                        icon: Icon(
-                          AlchemyIcons.download,
-                          size: ScreenUtil().setWidth(12),
-                          semanticLabel: 'Download'.i18n,
-                        ),
-                        onPressed: () async {
-                          Track t = Track.fromMediaItem(
-                            GetIt.I<AudioPlayerHandler>().mediaItem.value!,
-                          );
-                          if (await downloadManager.addOfflineTrack(
-                                t,
-                                private: false,
-                                isSingleton: true,
-                              ) !=
-                              false) {
-                            Fluttertoast.showToast(
-                              msg: 'Downloads added!'.i18n,
-                              gravity: ToastGravity.BOTTOM,
-                              toastLength: Toast.LENGTH_SHORT,
-                            );
-                          }
-                        },
-                      ),
-                      const QualityInfoWidget(),
-                      RepeatButton(ScreenUtil().setWidth(12)),
-                      const PlayerMenuButton(),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
+        Image(
+          image: ResizeImage(imagesDatabase.getProvider(url), width: pixels),
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          // Drawn eight times smaller in the mini bar: needs mipmaps
+          filterQuality: FilterQuality.medium,
+          errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
         ),
       ],
     );
   }
 }
 
-//Portrait
-class PlayerScreenVertical extends StatefulWidget {
-  const PlayerScreenVertical({super.key});
-
-  @override
-  _PlayerScreenVerticalState createState() => _PlayerScreenVerticalState();
+/// Opens the menu of the playing track or episode.
+void openPlayingMenu(BuildContext context, {VoidCallback? onNavigate}) {
+  final MediaItem? item = GetIt.I<AudioPlayerHandler>().mediaItem.value;
+  if (item == null) return;
+  final MenuSheet menu = MenuSheet(navigateCallback: onNavigate);
+  final List<Widget> options = [
+    menu.sleepTimer(context),
+    menu.wakelock(context),
+  ];
+  final String? show = item.extras?['show'];
+  if (show == null) {
+    menu.defaultTrackMenu(
+      Track.fromMediaItem(item),
+      context: context,
+      options: options,
+    );
+  } else {
+    menu.defaultShowEpisodeMenu(
+      Show.fromJson(jsonDecode(show)),
+      ShowEpisode.fromMediaItem(item),
+      context: context,
+      options: options,
+    );
+  }
 }
 
-class _PlayerScreenVerticalState extends State<PlayerScreenVertical> {
-  final GlobalKey iconButtonKey = GlobalKey();
-  StreamSubscription? _mediaItemSub;
-  AudioPlayerHandler audioPlayerHandler = GetIt.I<AudioPlayerHandler>();
-  String? mediaItemId;
+class PlayerTopBar extends StatelessWidget {
+  final VoidCallback onClose;
+  const PlayerTopBar({required this.onClose, super.key});
 
-  @override
-  void initState() {
-    if (mounted) {
-      setState(() {
-        mediaItemId = audioPlayerHandler.mediaItem.value?.id;
-      });
-    }
-    _mediaItemSub = audioPlayerHandler.mediaItem.listen((event) {
-      if (mounted) {
-        setState(() {
-          mediaItemId = audioPlayerHandler.mediaItem.value?.id;
-        });
-      }
-    });
-    super.initState();
-  }
+  static String _origin(String? source) => switch (source) {
+        'album' => _from('Playing from the album'),
+        'playlist' => _from('Playing from the playlist'),
+        'topTracks' => _from('Playing from the artist'),
+        'show' => _from('Playing from the podcast'),
+        _ => _from('Playing from:'),
+      };
 
-  @override
-  void dispose() {
-    _mediaItemSub?.cancel();
-    super.dispose();
-  }
+  static String _from(String text) =>
+      text.i18nOr('Playing from:').replaceAll(':', '').trim();
 
   @override
   Widget build(BuildContext context) {
+    final AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
+    return Row(
+      children: [
+        IconButton(
+          icon: Icon(
+            LineIcons.chevron_bottom,
+            semanticLabel: 'Close the player'.i18n,
+          ),
+          iconSize: 26,
+          onPressed: onClose,
+        ),
+        Expanded(
+          child: StreamBuilder<MediaItem?>(
+            stream: audioHandler.mediaItem,
+            builder: (context, _) => Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  _origin(audioHandler.queueSource?.source),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: PlayerColors.of(context).soft,
+                  ),
+                ),
+                Text(
+                  audioHandler.queueSource?.text ?? '',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        IconButton(
+          icon: Icon(
+            LineIcons.more_horizontal,
+            semanticLabel: 'Options'.i18n,
+          ),
+          iconSize: 24,
+          // The page opened from the menu is behind the player
+          onPressed: () =>
+              openPlayingMenu(context, onNavigate: playerSheet.close),
+        ),
+      ],
+    );
+  }
+}
+
+/// Everything under the cover.
+class PlayerControls extends StatelessWidget {
+  final PlaybackClock clock;
+  const PlayerControls({required this.clock, super.key});
+
+  /// Below this height, everything is scaled down instead of overflowing
+  static const double _minHeight = 268;
+
+  /// Between the edge of the buttons at the ends and the rest
+  static const double sideMargin = 12;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, constraints) {
+          final double height = constraints.maxHeight;
+          if (height >= _minHeight) return _buildContent(context);
+          return FittedBox(
+            child: SizedBox(
+              width: constraints.maxWidth * _minHeight / height,
+              height: _minHeight,
+              child: _buildContent(context),
+            ),
+          );
+        },
+      );
+
+  Widget _buildContent(BuildContext context) {
+    final AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
+    // The buttons at the ends have their own margin: they go further out than
+    // the rest, for their signs to be lined up with it
+    Widget inset(Widget child) => Padding(
+          padding: const EdgeInsets.symmetric(horizontal: sideMargin),
+          child: child,
+        );
     return Column(
-      mainAxisSize: MainAxisSize.max,
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: <Widget>[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(0, 4, 16, 0),
-          child: PlayerScreenTopRow(
-            textSize: ScreenUtil().setSp(14),
-            iconSize: ScreenUtil().setSp(18),
-            textWidth: ScreenUtil().setWidth(350),
-            short: true,
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-          child: SizedBox(
-            height: ScreenUtil().setHeight(
-              MediaQuery.of(context).size.height * 0.35,
-            ),
-            child: Stack(
-              children: <Widget>[Hero(tag: 'player-art', child: BigAlbumArt())],
-            ),
-          ),
-        ),
-        Container(height: 4.0),
-        ActionControls(
-          24.0,
-          key: mediaItemId != null ? Key(mediaItemId! + '_actnBtn') : null,
-        ),
-        Container(
-          padding: EdgeInsets.fromLTRB(18, 0, 18, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              SeekBar(8.0),
-              Container(height: 8.0),
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: 4.0),
-                child: Hero(
-                  tag: 'player-title',
-                  child: SizedBox(
-                    height: ScreenUtil().setSp(18),
-                    child:
-                        (GetIt.I<AudioPlayerHandler>()
-                                        .mediaItem
-                                        .value
-                                        ?.displayTitle ??
-                                    '')
-                                .length >=
-                            42
-                        ? Marquee(
-                            text:
-                                GetIt.I<AudioPlayerHandler>()
-                                    .mediaItem
-                                    .value
-                                    ?.displayTitle ??
-                                '',
-                            style: TextStyle(
-                              fontFamily: 'Poppins',
-                              fontSize: ScreenUtil().setSp(16),
-                              fontWeight: FontWeight.bold,
-                              decoration: TextDecoration.none,
-                              color: Theme.of(
-                                context,
-                              ).textTheme.titleMedium?.color,
-                            ),
-
-                            blankSpace: 32.0,
-                            startPadding: 0,
-                            accelerationDuration: const Duration(seconds: 1),
-                            pauseAfterRound: const Duration(seconds: 2),
-                          )
-                        : Text(
-                            GetIt.I<AudioPlayerHandler>()
-                                    .mediaItem
-                                    .value
-                                    ?.displayTitle ??
-                                '',
+      children: [
+        inset(StreamBuilder<MediaItem?>(
+          stream: audioHandler.mediaItem,
+          builder: (context, _) {
+            final MediaItem? item = audioHandler.mediaItem.value;
+            return Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Smaller rather than cut: the ones of podcasts are long.
+                      // The height stays the same from one to the next
+                      SizedBox(
+                        height: MediaQuery.textScalerOf(context).scale(30),
+                        child: Align(
+                          alignment: AlignmentDirectional.bottomStart,
+                          child: FittedText(
+                            item?.displayTitle ?? item?.title ?? '',
+                            size: 23,
                             maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: ScreenUtil().setSp(16),
-                              fontWeight: FontWeight.bold,
-                              decoration: TextDecoration.none,
-                              color: Theme.of(
-                                context,
-                              ).textTheme.titleMedium?.color,
-                            ),
                           ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        item?.displaySubtitle ?? item?.artist ?? '',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: FontWeight.w500,
+                          color: PlayerColors.of(context).soft,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ),
-              Container(height: 4),
-              Hero(
-                tag: 'player-artist',
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: Text(
-                    GetIt.I<AudioPlayerHandler>()
-                            .mediaItem
-                            .value
-                            ?.displaySubtitle ??
-                        '',
-                    maxLines: 1,
-                    textAlign: TextAlign.center,
-                    overflow: TextOverflow.clip,
-                    style: TextStyle(
-                      fontSize: ScreenUtil().setSp(12),
-                      color: Colors.white,
+                if (item != null && item.extras?['show'] == null)
+                  Transform.translate(
+                    offset: const Offset(10, 0),
+                    child: FavoriteButton(
+                      Track.fromMediaItem(item),
+                      key: ValueKey('favorite_${item.id}'),
+                      size: 30,
+                    ),
+                  ),
+              ],
+            );
+          },
+        )),
+        const Spacer(flex: 2),
+        inset(SeekBar(clock: clock)),
+        const Spacer(flex: 2),
+        const PlaybackControls(),
+        const Spacer(flex: 7),
+        inset(StreamBuilder<MediaItem?>(
+          stream: audioHandler.mediaItem,
+          builder: (context, _) {
+            final MediaItem? item = audioHandler.mediaItem.value;
+            return Row(
+              children: [
+                // Nobody writes the lyrics of a podcast
+                if (item == null || !AudioPlayerHandler.isPodcast(item)) ...[
+                  Expanded(
+                    child: item == null
+                        ? const SizedBox(height: 50)
+                        : LyricsButton(item,
+                            key: ValueKey('lyrics_${item.id}')),
+                  ),
+                  const SizedBox(width: 10),
+                ],
+                Expanded(
+                  child: PlayerPillButton(
+                    icon: LineIcons.queue,
+                    label: 'Up next'.i18nOr('Queue'),
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute(
+                          builder: (context) => const QueueScreen()),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
-        ),
-        PlaybackControls(ScreenUtil().setSp(25)),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16.0, 16.0, 16.0, 8.0),
-          child: Row(
-            mainAxisSize: MainAxisSize.max,
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: <Widget>[
-              LyricsIconButton(
-                ScreenUtil().setSp(25) * 0.6,
-                afterOnPressed: updateColor,
-                key: mediaItemId != null ? Key(mediaItemId! + '_lrcBtn') : null,
-              ),
-              IconButton(
-                key: iconButtonKey,
-                icon: Icon(
-                  //Icons.menu,
-                  AlchemyIcons.queue,
-                  semanticLabel: 'Queue'.i18n,
-                ),
-                iconSize: ScreenUtil().setSp(25) * 0.6,
-                onPressed: () async {
-                  //Fix bottom buttons (Not needed anymore?)
-                  SystemChrome.setSystemUIOverlayStyle(
-                    const SystemUiOverlayStyle(
-                      statusBarColor: Colors.transparent,
-                    ),
-                  );
+              ],
+            );
+          },
+        )),
+      ],
+    );
+  }
+}
 
-                  // Calculate the center of the icon
-                  final RenderBox buttonRenderBox =
-                      iconButtonKey.currentContext!.findRenderObject()
-                          as RenderBox;
-                  final Offset buttonOffset = buttonRenderBox.localToGlobal(
-                    buttonRenderBox.size.center(Offset.zero),
-                  );
-                  //Navigate
-                  //await Navigator.of(context).push(MaterialPageRoute(builder: (context) => QueueScreen()));
-                  await Navigator.of(context).push(
-                    CircularExpansionRoute(
-                      widget: const QueueScreen(),
-                      //centerAlignment: Alignment.topRight,
-                      centerOffset: buttonOffset,
-                    ),
-                  ); // Expand from icon
-                  //Fix colors
-                  updateColor();
-                },
-              ),
-            ],
+class PlayerPillButton extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+
+  const PlayerPillButton({
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: 50,
+        child: TextButton.icon(
+          style: TextButton.styleFrom(
+            foregroundColor: Colors.white,
+            disabledForegroundColor: Colors.white54,
+            backgroundColor: PlayerColors.of(context).button,
+            disabledBackgroundColor:
+                PlayerColors.of(context).button.withValues(alpha: 0.5),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(17),
+            ),
+            textStyle: Theme.of(context)
+                .textTheme
+                .labelLarge
+                ?.copyWith(fontSize: 15, fontWeight: FontWeight.w600),
+          ),
+          onPressed: onPressed,
+          icon: Icon(icon, size: 20),
+          label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+      );
+}
+
+/// Heart of a track: turns to gold once loved.
+class FavoriteButton extends StatefulWidget {
+  final Track track;
+  final double size;
+  const FavoriteButton(this.track, {this.size = 24, super.key});
+
+  @override
+  State<FavoriteButton> createState() => _FavoriteButtonState();
+}
+
+class _FavoriteButtonState extends State<FavoriteButton> {
+  bool get _isLoved => cache.checkTrackFavorite(widget.track);
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+        // Also loved from the notification, the car or a widget
+        listenable: musicLibrary,
+        builder: (context, _) => _button(_isLoved),
+      );
+
+  Widget _button(bool isLoved) => IconButton(
+        iconSize: widget.size,
+        icon: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 260),
+          switchInCurve: Curves.easeOutBack,
+          transitionBuilder: (child, animation) =>
+              ScaleTransition(scale: animation, child: child),
+          child: Icon(
+            isLoved ? LineIcons.heart_fill : LineIcons.heart,
+            key: ValueKey(isLoved),
+            color: isLoved ? AlchemyColors.gold : null,
+            semanticLabel: isLoved ? 'Unlove'.i18n : 'Love'.i18n,
           ),
         ),
+        onPressed: () => musicLibrary.loveTrack(widget.track, !isLoved),
+      );
+}
+
+class PrevNextButton extends StatelessWidget {
+  final double size;
+  final bool prev;
+
+  const PrevNextButton(this.size, {super.key, this.prev = false});
+
+  @override
+  Widget build(BuildContext context) {
+    final AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
+    return StreamBuilder<QueueState>(
+      stream: audioHandler.queueStateStream,
+      builder: (context, snapshot) {
+        final QueueState? state = snapshot.data;
+        final bool isEnabled =
+            (prev ? state?.hasPrevious : state?.hasNext) ?? false;
+        return IconButton(
+          color: Colors.white,
+          disabledColor: Colors.white38,
+          iconSize: size,
+          icon: Icon(
+            prev ? LineIcons.skip_back : LineIcons.skip_next_fill,
+            semanticLabel: prev ? 'Play previous'.i18n : 'Play next'.i18n,
+          ),
+          onPressed: !isEnabled
+              ? null
+              : prev
+                  ? audioHandler.skipToPrevious
+                  : audioHandler.skipToNext,
+        );
+      },
+    );
+  }
+}
+
+class PlayPauseButton extends StatelessWidget {
+  final double size;
+
+  /// White disc behind the icon
+  final bool filled;
+
+  const PlayPauseButton(this.size, {this.filled = false, super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
+    final Color color =
+        filled ? PlayerColors.of(context).button : Colors.white;
+    final double extent = filled ? 78 : 48;
+    return StreamBuilder<PlaybackState>(
+      stream: audioHandler.playbackState,
+      builder: (context, _) {
+        final PlaybackState state = audioHandler.playbackState.value;
+        final bool isPlaying = state.playing;
+        final bool isLoading =
+            state.processingState == AudioProcessingState.loading ||
+                state.processingState == AudioProcessingState.buffering;
+
+        final Widget icon = AnimatedSwitcher(
+          duration: const Duration(milliseconds: 180),
+          transitionBuilder: (child, animation) => FadeTransition(
+            opacity: animation,
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.7, end: 1).animate(animation),
+              child: child,
+            ),
+          ),
+          child: isLoading && !isPlaying
+              ? SizedBox.square(
+                  key: const ValueKey('loading'),
+                  dimension: size * 0.8,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2.5,
+                    color: color,
+                  ),
+                )
+              : Icon(
+                  isPlaying
+                      ? LineIcons.pause
+                      : LineIcons.play,
+                  key: ValueKey(isPlaying),
+                  color: color,
+                  size: size,
+                  semanticLabel: isPlaying ? 'Pause'.i18n : 'Play'.i18n,
+                ),
+        );
+        return SizedBox.square(
+          dimension: extent,
+          child: Material(
+            color: filled ? Colors.white : Colors.transparent,
+            shape: const CircleBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: isPlaying ? audioHandler.pause : audioHandler.play,
+              child: Center(child: icon),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 10 seconds back or forward, for what is spoken.
+class JumpButton extends StatelessWidget {
+  final double size;
+  final bool isForward;
+  const JumpButton(this.size, {this.isForward = false, super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
+    return IconButton(
+      color: Colors.white,
+      iconSize: size,
+      icon: Icon(
+        isForward ? LineIcons.forward_10 : LineIcons.back_10,
+        semanticLabel:
+            isForward ? 'Forward 10 seconds'.i18n : 'Back 10 seconds'.i18n,
+      ),
+      onPressed: isForward ? audioHandler.fastForward : audioHandler.rewind,
+    );
+  }
+}
+
+class PlaybackControls extends StatelessWidget {
+  const PlaybackControls({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
+    return StreamBuilder<bool>(
+      stream: audioHandler.mediaItem
+          .map((item) => item != null && AudioPlayerHandler.isPodcast(item))
+          .distinct(),
+      builder: (context, isEpisode) => Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: isEpisode.data ?? false
+            // Neither shuffled nor repeated: these places are for the episodes
+            ? const [
+                PrevNextButton(26, prev: true),
+                JumpButton(36),
+                PlayPauseButton(34, filled: true),
+                JumpButton(36, isForward: true),
+                PrevNextButton(26),
+              ]
+            : [
+                StreamBuilder<QueueState>(
+                  stream: audioHandler.queueStateStream,
+                  builder: (context, snapshot) {
+                    final bool isShuffled = snapshot.data?.shuffleMode ==
+                        AudioServiceShuffleMode.all;
+                    return IconButton(
+                      iconSize: 24,
+                      color: PlayerColors.of(context).soft,
+                      icon: Icon(
+                        isShuffled
+                            ? LineIcons.shuffle_active
+                            : LineIcons.shuffle,
+                        semanticLabel: 'Shuffle'.i18n,
+                      ),
+                      onPressed: audioHandler.toggleShuffle,
+                    );
+                  },
+                ),
+                const PrevNextButton(30, prev: true),
+                const PlayPauseButton(34, filled: true),
+                const PrevNextButton(30),
+                const RepeatButton(24),
+              ],
+      ),
+    );
+  }
+}
+
+class RepeatButton extends StatefulWidget {
+  final double iconSize;
+  const RepeatButton(this.iconSize, {super.key});
+
+  @override
+  State<RepeatButton> createState() => _RepeatButtonState();
+}
+
+class _RepeatButtonState extends State<RepeatButton> {
+  @override
+  Widget build(BuildContext context) {
+    final (IconData icon, String label) =
+        switch (GetIt.I<AudioPlayerHandler>().getLoopMode()) {
+      LoopMode.off => (LineIcons.repeat, 'Repeat off'),
+      LoopMode.all => (LineIcons.repeat_active, 'Repeat'),
+      LoopMode.one => (LineIcons.repeat_one, 'Repeat one'),
+    };
+    return IconButton(
+      iconSize: widget.iconSize,
+      color: PlayerColors.of(context).soft,
+      icon: Icon(icon, semanticLabel: label.i18n),
+      onPressed: () async {
+        await GetIt.I<AudioPlayerHandler>().changeRepeat();
+        if (mounted) setState(() {});
+      },
+    );
+  }
+}
+
+class SeekBar extends StatefulWidget {
+  final PlaybackClock clock;
+  const SeekBar({required this.clock, super.key});
+
+  @override
+  State<SeekBar> createState() => _SeekBarState();
+}
+
+class _SeekBarState extends State<SeekBar> {
+  bool _isDragging = false;
+
+  void _scrubTo(Offset position, double width) {
+    const double knob = RipplePainter.knobRadius;
+    widget.clock.scrub((position.dx - knob) / (width - knob * 2));
+  }
+
+  void _drop() {
+    setState(() => _isDragging = false);
+    widget.clock.commitScrub();
+  }
+
+  void _seekBy(int seconds) {
+    final int target = widget.clock.seconds.value + seconds;
+    GetIt.I<AudioPlayerHandler>().seek(
+      Duration(seconds: target.clamp(0, widget.clock.duration.inSeconds)),
+    );
+  }
+
+  static String _format(int seconds) =>
+      '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext context) {
+    final TextStyle labelStyle = TextStyle(
+      fontSize: 13,
+      fontWeight: FontWeight.w500,
+      color: PlayerColors.of(context).soft,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        LayoutBuilder(builder: (context, constraints) {
+          final double width = constraints.maxWidth;
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (details) {
+              _scrubTo(details.localPosition, width);
+              widget.clock.commitScrub();
+            },
+            onHorizontalDragStart: (details) {
+              setState(() => _isDragging = true);
+              _scrubTo(details.localPosition, width);
+            },
+            onHorizontalDragUpdate: (details) =>
+                _scrubTo(details.localPosition, width),
+            onHorizontalDragEnd: (_) => _drop(),
+            onHorizontalDragCancel: () {
+              if (_isDragging) _drop();
+            },
+            child: RepaintBoundary(
+              child: CustomPaint(
+                painter: RipplePainter(
+                  clock: widget.clock,
+                  isDragging: _isDragging,
+                ),
+                size: Size(width, 40),
+              ),
+            ),
+          );
+        }),
+        ValueListenableBuilder<int>(
+          valueListenable: widget.clock.seconds,
+          builder: (context, seconds, quality) {
+            final int total = widget.clock.duration.inSeconds;
+            return Semantics(
+              slider: true,
+              label: 'Position'.i18n,
+              value: _format(seconds),
+              increasedValue: _format(min(seconds + 10, total)),
+              decreasedValue: _format(max(seconds - 10, 0)),
+              onIncrease: () => _seekBy(10),
+              onDecrease: () => _seekBy(-10),
+              child: SizedBox(
+                height: 26,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(_format(seconds), style: labelStyle),
+                    quality!,
+                    Text(_format(total), style: labelStyle),
+                  ],
+                ),
+              ),
+            );
+          },
+          child: const QualityInfoWidget(),
+        ),
+      ],
+    );
+  }
+}
+
+class LyricsButton extends StatefulWidget {
+  final MediaItem item;
+  const LyricsButton(this.item, {super.key});
+
+  @override
+  State<LyricsButton> createState() => _LyricsButtonState();
+}
+
+class _LyricsButtonState extends State<LyricsButton> {
+  late final Track _track = Track.fromMediaItem(widget.item);
+  LyricsFull? _lyrics;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    // Skipping quickly through tracks must not request lyrics for each
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    if (!mounted) return;
+    final LyricsFull? lyrics = await musicLibrary.lyrics(_track);
+    if (mounted && lyrics != null) setState(() => _lyrics = lyrics);
+  }
+
+  @override
+  Widget build(BuildContext context) => PlayerPillButton(
+        icon: LineIcons.microphone,
+        label: 'Lyrics'.i18n,
+        onPressed: _lyrics == null
+            ? null
+            : () => Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        LyricsScreen(track: _track, lyrics: _lyrics),
+                  ),
+                ),
+      );
+}
+
+/// Share, options and favorite, for the recognized track.
+class ActionControls extends StatelessWidget {
+  final Track track;
+  const ActionControls(this.track, {super.key});
+
+  static const double iconSize = 24;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        IconButton(
+          iconSize: iconSize,
+          icon: Icon(
+            LineIcons.share,
+            semanticLabel: 'Share'.i18n,
+          ),
+          onPressed: () => SharePlus.instance.share(
+            ShareParams(text: 'https://deezer.com/track/${track.id}'),
+          ),
+        ),
+        const SizedBox(width: 24),
+        IconButton(
+          iconSize: iconSize,
+          icon: Icon(LineIcons.more_vert, semanticLabel: 'Options'.i18n),
+          onPressed: () =>
+              MenuSheet(navigateCallback: () => Navigator.of(context).pop())
+                  .defaultTrackMenu(track, context: context),
+        ),
+        const SizedBox(width: 24),
+        FavoriteButton(track, size: iconSize),
       ],
     );
   }
@@ -596,19 +763,25 @@ class _QualityInfoWidgetState extends State<QualityInfoWidget> {
   StreamSubscription? streamSubscription;
 
   //Load data from native
-  void _load() async {
-    if (audioHandler.mediaItem.value == null) return;
+  void _load([int attempt = 0]) async {
+    final String? id = audioHandler.mediaItem.value?.id;
+    if (!mounted || id == null) return;
     Map? data = await DownloadManager.platform.invokeMethod('getStreamInfo', {
-      'id': audioHandler.mediaItem.value!.id,
+      'id': id,
     });
+    // The track changed in the meantime: its own request is on the way
+    if (!mounted || audioHandler.mediaItem.value?.id != id) return;
     //N/A
     if (data == null) {
-      if (mounted) setState(() => value = '');
-      //If not shown, try again later
-      if (audioHandler.mediaItem.value?.extras?['show'] == null) {
-        Future.delayed(const Duration(milliseconds: 200), _load);
+      if (value.isNotEmpty) setState(() => value = '');
+      //If not shown, try again later, less and less often
+      if (attempt < 10 &&
+          audioHandler.mediaItem.value?.extras?['show'] == null) {
+        Future.delayed(
+          Duration(milliseconds: 200 * (attempt + 1)),
+          () => _load(attempt + 1),
+        );
       }
-
       return;
     }
     //Update
@@ -640,6 +813,15 @@ class _QualityInfoWidgetState extends State<QualityInfoWidget> {
   Widget build(BuildContext context) {
     if (value != '') {
       return TextButton(
+        style: TextButton.styleFrom(
+          foregroundColor: Colors.white,
+          textStyle: Theme.of(context)
+              .textTheme
+              .labelLarge
+              ?.copyWith(fontSize: 12, fontWeight: FontWeight.w600),
+          minimumSize: const Size(48, 32),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
         child: Text(value),
         onPressed: () {
           Navigator.of(context).push(
@@ -648,420 +830,7 @@ class _QualityInfoWidgetState extends State<QualityInfoWidget> {
         },
       );
     }
-    return Container();
-    /*return Center(
-      child: Transform.scale(
-        scale: 0.75, // Adjust the scale to 75% of the original size
-        child: const CircularProgressIndicator(),
-      ),
-    );*/
-  }
-}
-
-class LyricsIconButton extends StatefulWidget {
-  final double width;
-  final Function? afterOnPressed;
-
-  const LyricsIconButton(this.width, {super.key, this.afterOnPressed});
-
-  @override
-  _LyricsIconButtonState createState() => _LyricsIconButtonState();
-}
-
-class _LyricsIconButtonState extends State<LyricsIconButton> {
-  Track track = Track.fromMediaItem(
-    GetIt.I<AudioPlayerHandler>().mediaItem.value!,
-  );
-  bool isEnabled = false;
-  LyricsFull? trackLyrics;
-  AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
-
-  void _loadLyrics() async {
-    if (!isEnabled) {
-      try {
-        LyricsFull newLyrics = await deezerAPI.lyrics(track);
-        if (mounted && newLyrics.id != null) {
-          Logger.root.info(
-            'LyricsIconButton: Found lyrics for ${track.id} : ${newLyrics.id}',
-          );
-          if (mounted) {
-            setState(() {
-              isEnabled = true;
-              trackLyrics = newLyrics;
-              audioHandler.mediaItem.value?.extras?.addAll({
-                'lyrics': jsonEncode(newLyrics.toJson()),
-              });
-            });
-          }
-        }
-      } catch (e) {
-        //No lyrics available.
-        Logger.root.info(
-          'LyricsIconButton: An error occured while loading lyrics for ${track.id} : $e',
-        );
-      }
-    } else {
-      try {
-        if (mounted) {
-          setState(() {
-            trackLyrics = LyricsFull.fromJson(
-              jsonDecode(audioHandler.mediaItem.value?.extras?['lyrics']),
-            );
-          });
-        }
-      } catch (e) {
-        //Lyrics bug
-        Logger.root.info(
-          'LyricsIconButton: An error occured while loading lyrics for ${track.id} : $e',
-        );
-      }
-    }
-  }
-
-  @override
-  void initState() {
-    super.initState();
-
-    setState(() {
-      isEnabled =
-          track.lyrics?.syncedLyrics != null ||
-          track.lyrics?.unsyncedLyrics != null;
-    });
-
-    _loadLyrics();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Opacity(
-      opacity: isEnabled
-          ? 1.0
-          : 0.7, // Full opacity for enabled, reduced for disabled
-      child: IconButton(
-        icon: Icon(
-          //Icons.lyrics,
-          AlchemyIcons.microphone_show,
-          size: ScreenUtil().setWidth(widget.width),
-          semanticLabel: 'Lyrics'.i18n,
-        ),
-        onPressed: isEnabled
-            ? () async {
-                //Fix bottom buttons
-                SystemChrome.setSystemUIOverlayStyle(
-                  const SystemUiOverlayStyle(
-                    statusBarColor: Colors.transparent,
-                  ),
-                );
-
-                await Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (context) =>
-                        LyricsScreen(track: track, parentLyrics: trackLyrics),
-                  ),
-                );
-
-                if (widget.afterOnPressed != null) {
-                  widget.afterOnPressed!();
-                }
-              }
-            : null, // No action when disabled
-      ),
-    );
-  }
-}
-
-class PlayerMenuButton extends StatelessWidget {
-  const PlayerMenuButton({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      icon: Icon(
-        //Icons.more_vert,
-        Icons.menu,
-        size: ScreenUtil().setWidth(12),
-        semanticLabel: 'Options'.i18n,
-      ),
-      onPressed: () {
-        Track t = Track.fromMediaItem(
-          GetIt.I<AudioPlayerHandler>().mediaItem.value!,
-        );
-        MenuSheet m = MenuSheet(
-          navigateCallback: () {
-            Navigator.of(context).pop();
-          },
-        );
-        if (GetIt.I<AudioPlayerHandler>().mediaItem.value!.extras?['show'] ==
-            null) {
-          m.defaultTrackMenu(
-            t,
-            context: context,
-            options: [m.sleepTimer(context), m.wakelock(context)],
-          );
-        } else {
-          m.defaultShowEpisodeMenu(
-            Show.fromJson(
-              jsonDecode(
-                GetIt.I<AudioPlayerHandler>().mediaItem.value!.extras?['show'],
-              ),
-            ),
-            ShowEpisode.fromMediaItem(
-              GetIt.I<AudioPlayerHandler>().mediaItem.value!,
-            ),
-            context: context,
-            options: [m.sleepTimer(context), m.wakelock(context)],
-          );
-        }
-      },
-    );
-  }
-}
-
-class RepeatButton extends StatefulWidget {
-  final double iconSize;
-  const RepeatButton(this.iconSize, {super.key});
-
-  @override
-  _RepeatButtonState createState() => _RepeatButtonState();
-}
-
-class _RepeatButtonState extends State<RepeatButton> {
-  Icon get repeatIcon {
-    switch (GetIt.I<AudioPlayerHandler>().getLoopMode()) {
-      case LoopMode.off:
-        return Icon(
-          AlchemyIcons.repeat,
-          size: widget.iconSize,
-          semanticLabel: 'Repeat off'.i18n,
-        );
-      case LoopMode.all:
-        return Icon(
-          AlchemyIcons.repeat_active_small,
-          size: widget.iconSize,
-          semanticLabel: 'Repeat'.i18n,
-        );
-      case LoopMode.one:
-        return Icon(
-          AlchemyIcons.repeat_one,
-          size: widget.iconSize,
-          semanticLabel: 'Repeat one'.i18n,
-        );
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      icon: repeatIcon,
-      onPressed: () async {
-        await GetIt.I<AudioPlayerHandler>().changeRepeat();
-        setState(() {});
-      },
-    );
-  }
-}
-
-class ActionControls extends StatefulWidget {
-  final double iconSize;
-  const ActionControls(this.iconSize, {super.key});
-
-  @override
-  _ActionControls createState() => _ActionControls();
-}
-
-class _ActionControls extends State<ActionControls> {
-  AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
-  late Track t;
-
-  Icon get libraryIcon {
-    if (audioHandler.mediaItem.value != null
-        ? cache.checkTrackFavorite(t)
-        : false) {
-      return Icon(
-        AlchemyIcons.heart_fill,
-        size: widget.iconSize,
-        semanticLabel: 'Unlove'.i18n,
-      );
-    }
-    return Icon(
-      AlchemyIcons.heart,
-      size: widget.iconSize,
-      semanticLabel: 'Love'.i18n,
-    );
-  }
-
-  @override
-  void initState() {
-    if (mounted) {
-      setState(() {
-        t = (audioHandler.mediaItem.value != null
-            ? Track.fromMediaItem(audioHandler.mediaItem.value!)
-            : Track());
-      });
-    }
-    super.initState();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    String? id = t.id;
-    return Container(
-      padding: EdgeInsets.only(top: 8),
-      child: Row(
-        mainAxisSize: MainAxisSize.max,
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          IconButton(
-            onPressed: () async {
-              SharePlus.instance.share(
-                ShareParams(text: 'https://deezer.com/track/$id'),
-              );
-            },
-            icon: Icon(
-              AlchemyIcons.share_android,
-              size: widget.iconSize,
-              semanticLabel: 'Share'.i18n,
-            ),
-          ),
-          Container(
-            margin: EdgeInsets.symmetric(horizontal: 24),
-            padding: EdgeInsets.all(2),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              border: Border.all(
-                color: Settings.secondaryText.withAlpha(230),
-                width: 0.5,
-              ),
-            ),
-            alignment: Alignment.center,
-            child: IconButton(
-              icon: Icon(
-                AlchemyIcons.more_vert,
-                size: widget.iconSize * 1.25,
-                semanticLabel: 'Options'.i18n,
-              ),
-              onPressed: () {
-                MenuSheet m = MenuSheet(
-                  navigateCallback: () {
-                    Navigator.of(context).pop();
-                  },
-                );
-                if (audioHandler.mediaItem.value?.extras?['show'] == null) {
-                  m.defaultTrackMenu(
-                    t,
-                    context: context,
-                    options: [m.sleepTimer(context), m.wakelock(context)],
-                  );
-                } else {
-                  m.defaultShowEpisodeMenu(
-                    Show.fromJson(
-                      jsonDecode(audioHandler.mediaItem.value?.extras?['show']),
-                    ),
-                    ShowEpisode.fromMediaItem(audioHandler.mediaItem.value!),
-                    context: context,
-                    options: [m.sleepTimer(context), m.wakelock(context)],
-                  );
-                }
-              },
-            ),
-          ),
-          IconButton(
-            icon: libraryIcon,
-            onPressed: () async {
-              cache.libraryTracks ??= [];
-
-              if (cache.checkTrackFavorite(t)) {
-                //Remove from library
-                setState(() => cache.libraryTracks?.remove(t.id));
-                await deezerAPI.removeFavorite(t.id ?? '');
-                await cache.save();
-              } else {
-                //Add
-                setState(() => cache.libraryTracks?.add(t.id ?? ''));
-                await deezerAPI.addFavoriteTrack(t.id ?? '');
-                await cache.save();
-              }
-            },
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class PlaybackControls extends StatefulWidget {
-  final double iconSize;
-  const PlaybackControls(this.iconSize, {super.key});
-
-  @override
-  _PlaybackControlsState createState() => _PlaybackControlsState();
-}
-
-class _PlaybackControlsState extends State<PlaybackControls> {
-  AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
-
-  @override
-  Widget build(BuildContext context) {
-    final queueState = audioHandler.queueState;
-    bool shuffleModeEnabled =
-        queueState.shuffleMode == AudioServiceShuffleMode.all;
-    return Padding(
-      padding: EdgeInsets.symmetric(horizontal: 16),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        mainAxisSize: MainAxisSize.max,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          RepeatButton(widget.iconSize * 0.6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.max,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              /*IconButton(
-              icon: Icon(
-                AlchemyIcons.angry_face,
-                size: widget.iconSize * 0.44,
-                semanticLabel: 'Dislike'.i18n,
-              ),
-              onPressed: () async {
-                await deezerAPI.dislikeTrack(audioHandler.mediaItem.value!.id);
-                if (audioHandler.queueState.hasNext) {
-                  audioHandler.skipToNext();
-                }
-              }),*/
-              Padding(
-                padding: EdgeInsets.only(right: 12),
-                child: PrevNextButton(widget.iconSize * 0.8, prev: true),
-              ),
-              PlayPauseButton(widget.iconSize),
-              Padding(
-                padding: EdgeInsets.only(left: 12),
-                child: PrevNextButton(widget.iconSize * 0.8),
-              ),
-            ],
-          ),
-          IconButton(
-            icon: Icon(
-              //cons.shuffle,
-              shuffleModeEnabled
-                  ? AlchemyIcons.shuffle_active_small
-                  : AlchemyIcons.shuffle,
-              semanticLabel: 'Shuffle'.i18n,
-              color: Colors.white,
-              size: widget.iconSize * 0.6,
-            ),
-            onPressed: () async {
-              await audioHandler.toggleShuffle();
-              setState(() {
-                shuffleModeEnabled = true;
-              });
-            },
-          ),
-        ],
-      ),
-    );
+    return const SizedBox.shrink();
   }
 }
 
@@ -1074,9 +843,10 @@ class BigAlbumArt extends StatefulWidget {
 
 class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
   final AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
-  List<ZoomableImage> _imageList = [];
+  List<MediaItem> _items = [];
   late PageController _pageController;
   StreamSubscription? _currentItemAndQueueSub;
+  // Not in setState: they change nothing on screen
   bool _isVisible = false;
   bool _isUserSwiping = false, _isSwipeSkipping = false;
 
@@ -1085,7 +855,7 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
     super.initState();
     _pageController = PageController(initialPage: audioHandler.currentIndex);
 
-    _imageList = _getImageList(audioHandler.queue.value);
+    _items = audioHandler.queue.value;
 
     _currentItemAndQueueSub =
         Rx.combineLatest2<MediaItem?, List<MediaItem>, void>(
@@ -1093,11 +863,14 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
           audioHandler.queue,
           (mediaItem, queue) {
             if (queue.isNotEmpty) {
-              _handleMediaItemChange(mediaItem);
-              if (_didQueueChange(queue)) {
-                setState(() {
-                  _imageList = _getImageList(queue);
+              if (mounted && !identical(queue, _items)) {
+                setState(() => _items = queue);
+                // The new pages must exist before going to one of them
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _handleMediaItemChange(mediaItem);
                 });
+              } else {
+                _handleMediaItemChange(mediaItem);
               }
             }
           },
@@ -1106,34 +879,13 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
   }
 
-  List<ZoomableImage> _getImageList(List<MediaItem> queue) {
-    return queue
-        .map((item) => ZoomableImage(url: item.artUri?.toString() ?? ''))
-        .toList();
-  }
-
-  bool _didQueueChange(List<MediaItem> newQueue) {
-    if (newQueue.length != _imageList.length) {
-      // Length changed = new queue
-      return true;
-    }
-    for (int i = 0; i < newQueue.length; i++) {
-      if (newQueue[i].artUri?.toString() != _imageList[i].url) {
-        // An item changed on this position = new queue
-        return true;
-      }
-    }
-    // No changes = same queue
-    return false;
-  }
-
   void _handleMediaItemChange(MediaItem? item) async {
     if (_isUserSwiping || _isSwipeSkipping) return;
     final targetItemId = item?.id ?? '';
     final targetPage = audioHandler.queue.value.indexWhere(
       (item) => item.id == targetItemId,
     );
-    if (targetPage == -1) return;
+    if (targetPage == -1 || !_pageController.hasClients) return;
 
     // No need to animating to the same page
     if (_pageController.page?.round() == targetPage) return;
@@ -1162,9 +914,7 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
-    setState(() {
-      _isVisible = state == AppLifecycleState.resumed;
-    });
+    _isVisible = state == AppLifecycleState.resumed;
   }
 
   @override
@@ -1172,35 +922,25 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
     return VisibilityDetector(
       key: const Key('big_album_art'),
       onVisibilityChanged: (VisibilityInfo info) {
-        if (mounted) {
-          setState(() {
-            _isVisible = info.visibleFraction > 0.0;
-          });
-        }
+        _isVisible = info.visibleFraction > 0.0;
       },
       child: NotificationListener<ScrollNotification>(
         onNotification: (notification) {
           if (notification is ScrollStartNotification &&
               notification.dragDetails != null) {
-            setState(() {
-              _isUserSwiping = true;
-            });
+            _isUserSwiping = true;
           } else if (notification is UserScrollNotification) {
             if (notification.direction == ScrollDirection.idle &&
                 _isUserSwiping) {
-              setState(() {
-                _isUserSwiping = false;
-              });
+              _isUserSwiping = false;
               final targetPage = _pageController.page!.round();
               if (audioHandler.currentIndex != targetPage) {
                 () async {
-                  setState(() => _isSwipeSkipping = true);
+                  _isSwipeSkipping = true;
                   try {
                     await audioHandler.skipToQueueItem(targetPage);
                   } finally {
-                    if (mounted) {
-                      setState(() => _isSwipeSkipping = false);
-                    }
+                    _isSwipeSkipping = false;
                   }
                 }();
               }
@@ -1208,174 +948,27 @@ class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
           }
           return false;
         },
-        child: GestureDetector(
-          onVerticalDragUpdate: (DragUpdateDetails details) {
-            if (details.delta.dy > 16) {
-              Navigator.of(context).pop();
-            }
+        child: PageView.builder(
+          controller: _pageController,
+          itemCount: _items.length,
+          itemBuilder: (context, index) {
+            final MediaItem item = _items[index];
+            return GestureDetector(
+              onTap: () => showImageViewer(
+                context,
+                item.artUri?.toString() ?? '',
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(PlayerCover.radius),
+                child: LayoutBuilder(
+                  builder: (context, constraints) =>
+                      PlayerCover(item, size: constraints.maxWidth),
+                ),
+              ),
+            );
           },
-          child: PageView(
-            controller: _pageController,
-            onPageChanged: (int index) {},
-            children: _imageList,
-          ),
         ),
       ),
-    );
-  }
-}
-
-//Top row containing QueueSource, queue...
-class PlayerScreenTopRow extends StatelessWidget {
-  final double? textSize;
-  final double? iconSize;
-  final double? textWidth;
-  final bool? short;
-  final GlobalKey iconButtonKey = GlobalKey();
-  PlayerScreenTopRow({
-    super.key,
-    this.textSize,
-    this.iconSize,
-    this.textWidth,
-    this.short,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.max,
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: <Widget>[
-        IconButton(
-          icon: const Icon(Icons.keyboard_arrow_down_sharp),
-          iconSize: iconSize ?? ScreenUtil().setSp(52),
-          splashRadius: iconSize ?? ScreenUtil().setWidth(52),
-          onPressed: () async {
-            // Navigate back
-            Navigator.pop(context);
-          },
-        ),
-        Expanded(
-          child: SizedBox(
-            width: textWidth ?? ScreenUtil().setWidth(800),
-            child: Text(
-              (short ?? false)
-                  ? (GetIt.I<AudioPlayerHandler>().queueSource?.text ?? '')
-                  : 'Playing from:'.i18n +
-                        ' ' +
-                        (GetIt.I<AudioPlayerHandler>().queueSource?.text ?? ''),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.left,
-              style: TextStyle(fontSize: textSize ?? ScreenUtil().setSp(16)),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class SeekBar extends StatefulWidget {
-  final double relativeTextSize;
-  const SeekBar(this.relativeTextSize, {super.key});
-
-  @override
-  _SeekBarState createState() => _SeekBarState();
-}
-
-class _SeekBarState extends State<SeekBar> {
-  AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
-  bool _seeking = false;
-  double _pos = 0;
-
-  double get position {
-    if (_seeking) return _pos;
-    double p = audioHandler.playbackState.value.position.inMilliseconds
-        .toDouble();
-    if (p > duration) return duration;
-    return p;
-  }
-
-  //Duration to mm:ss
-  String _timeString(double pos) {
-    Duration d = Duration(milliseconds: pos.toInt());
-    return "${d.inMinutes}:${d.inSeconds.remainder(60).toString().padLeft(2, '0')}";
-  }
-
-  double get duration {
-    if (audioHandler.mediaItem.value == null) return 1.0;
-    return audioHandler.mediaItem.value?.duration?.inMilliseconds.toDouble() ??
-        0;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return StreamBuilder(
-      stream: Stream.periodic(const Duration(milliseconds: 250)),
-      builder: (BuildContext context, AsyncSnapshot snapshot) {
-        return Padding(
-          padding: EdgeInsets.symmetric(vertical: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  vertical: 4.0,
-                  horizontal: 4.0,
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: <Widget>[
-                    Text(
-                      _timeString(position),
-                      style: TextStyle(
-                        fontSize: ScreenUtil().setSp(widget.relativeTextSize),
-                      ),
-                    ),
-                    Text(
-                      _timeString(duration),
-                      style: TextStyle(
-                        fontSize: ScreenUtil().setSp(widget.relativeTextSize),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              SizedBox(
-                height: 32.0,
-                child: Slider(
-                  focusNode: FocusNode(
-                    canRequestFocus: false,
-                    skipTraversal: true,
-                  ), // Don't focus on Slider - it doesn't work (and not needed)
-                  value: position,
-                  max: duration,
-                  onChangeStart: (double d) {
-                    setState(() {
-                      _seeking = true;
-                      _pos = d;
-                    });
-                  },
-                  onChanged: (double d) {
-                    setState(() {
-                      _pos = d;
-                    });
-                  },
-                  onChangeEnd: (double d) async {
-                    await audioHandler.seek(Duration(milliseconds: d.round()));
-                    setState(() {
-                      _pos = d;
-                      _seeking = false;
-                    });
-                  },
-                ),
-              ),
-            ],
-          ),
-        );
-      },
     );
   }
 }
@@ -1387,9 +980,8 @@ class QueueScreen extends StatefulWidget {
   _QueueScreenState createState() => _QueueScreenState();
 }
 
-class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
+class _QueueScreenState extends State<QueueScreen> {
   AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
-  StreamSubscription? _queueStateSub;
   ScrollController? _scrollController;
 
   @override
@@ -1399,10 +991,13 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
     final currentIndex = audioHandler.queueState.queueIndex ?? 0;
     if (currentIndex > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _scrollController?.animateTo(
-          currentIndex * 62.0, // Estimated TrackTile height
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeInOut,
+        if (!mounted || !_scrollController!.hasClients) return;
+        // Directly there: animating would build every track on the way
+        _scrollController!.jumpTo(
+          min(
+            currentIndex * 72.0, // Estimated TrackTile height
+            _scrollController!.position.maxScrollExtent,
+          ),
         );
       });
     }
@@ -1410,142 +1005,91 @@ class _QueueScreenState extends State<QueueScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    _queueStateSub?.cancel();
     _scrollController?.dispose();
     super.dispose();
   }
 
+  Widget _tile(QueueState queueState, int index) {
+    final MediaItem item = queueState.queue[index];
+    return TrackTile(
+      Track.fromMediaItem(item),
+      key: ValueKey('${item.id}_$index'),
+      onTap: () => audioHandler.skipToQueueItem(index),
+      trailing: IconButton(
+        icon: Icon(LineIcons.cross, semanticLabel: 'Remove'.i18n),
+        onPressed: () => audioHandler.removeQueueItem(item),
+      ),
+    );
+  }
+
+  Future<void> _createPlaylist(QueueState queueState) =>
+      MenuSheet().createPlaylist(
+        context,
+        tracks: queueState.queue.map(Track.fromMediaItem).toList(),
+      );
+
   @override
   Widget build(BuildContext context) {
-    final queueState = audioHandler.queueState;
-    final shuffleModeEnabled =
-        queueState.shuffleMode == AudioServiceShuffleMode.all;
+    // Follows the queue: a removed, moved or shuffled track shows immediately
+    return StreamBuilder<QueueState>(
+      stream: audioHandler.queueStateStream,
+      builder: (context, snapshot) {
+        final QueueState queueState = snapshot.data ?? QueueState.empty;
+        final bool isShuffled =
+            queueState.shuffleMode == AudioServiceShuffleMode.all;
 
-    return Scaffold(
-      appBar: FreezerAppBar(
-        'Queue'.i18n,
-        actions: <Widget>[
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, 4, 0, 0),
-            child: IconButton(
-              icon: Icon(
-                //cons.shuffle,
-                AlchemyIcons.plus,
-                semanticLabel: 'Create playlist'.i18n,
-              ),
-              onPressed: () async {
-                if (!(await isConnected())) {
-                  Fluttertoast.showToast(
-                    msg: 'Cannot create playlists in offline mode'.i18n,
-                    gravity: ToastGravity.BOTTOM,
-                  );
-                  return;
-                }
-                MenuSheet m = MenuSheet();
-                if (mounted) {
-                  await m.createPlaylist(
-                    context,
-                    tracks: List.generate(
-                      queueState.queue.length,
-                      (int index) =>
-                          Track.fromMediaItem(queueState.queue[index]),
-                    ),
-                  );
-                }
-              },
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, 4, 0, 0),
-            child: IconButton(
-              icon: Icon(
-                //cons.shuffle,
-                shuffleModeEnabled
-                    ? AlchemyIcons.shuffle_active_small
-                    : AlchemyIcons.shuffle,
-                semanticLabel: 'Shuffle'.i18n,
-              ),
-              onPressed: () async {
-                await audioHandler.toggleShuffle();
-              },
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(0, 4, 16, 0),
-            child: IconButton(
-              icon: Icon(AlchemyIcons.trash, semanticLabel: 'Clear all'.i18n),
-              onPressed: () {
-                audioHandler.clearQueue();
-                mainNavigatorKey.currentState!.popUntil(
-                  (route) => route.isFirst,
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-      body:
-          shuffleModeEnabled // No manual re-ordring in shuffle mode
-          ? ListView(
-              controller: _scrollController,
-              children: List.generate(
-                queueState.queue.length,
-                (int index) => TrackTile(
-                  Track.fromMediaItem(queueState.queue[index]),
-                  onTap: () async {
-                    await audioHandler.skipToQueueItem(index);
-                    if (context.mounted) Navigator.of(context).pop();
-                  },
-                  key: Key(queueState.queue[index].id + index.toString()),
-                  trailing: IconButton(
-                    icon: Icon(Icons.close, semanticLabel: 'Close'.i18n),
-                    onPressed: () async {
-                      await audioHandler.removeQueueItem(
-                        queueState.queue[index],
-                      );
-                      if (mounted) {
-                        setState(() {
-                          queueState.queue;
-                        });
-                      }
-                    },
-                  ),
+        return Scaffold(
+          appBar: FreezerAppBar(
+            'Queue'.i18n,
+            actions: <Widget>[
+              IconButton(
+                icon: Icon(
+                  LineIcons.plus,
+                  semanticLabel: 'Create playlist'.i18n,
                 ),
+                onPressed: () => _createPlaylist(queueState),
               ),
-            )
-          : ReorderableListView(
-              scrollController: _scrollController,
-              onReorder: (int oldIndex, int newIndex) {
-                if (oldIndex == newIndex) return;
-                setState(() {
-                  if (newIndex > oldIndex) newIndex -= 1;
-                });
-                audioHandler.moveQueueItem(oldIndex, newIndex);
-              },
-              children: List.generate(
-                queueState.queue.length,
-                (int index) => TrackTile(
-                  Track.fromMediaItem(queueState.queue[index]),
-                  onTap: () async {
-                    await audioHandler.skipToQueueItem(index);
-                  },
-                  key: Key(queueState.queue[index].id + index.toString()),
-                  trailing: IconButton(
-                    icon: Icon(Icons.close, semanticLabel: 'Close'.i18n),
-                    onPressed: () async {
-                      await audioHandler.removeQueueItem(
-                        queueState.queue[index],
-                      );
-                      if (mounted) {
-                        setState(() {
-                          queueState.queue;
-                        });
-                      }
-                    },
-                  ),
+              IconButton(
+                icon: Icon(
+                  isShuffled
+                      ? LineIcons.shuffle_active
+                      : LineIcons.shuffle,
+                  semanticLabel: 'Shuffle'.i18n,
                 ),
+                onPressed: audioHandler.toggleShuffle,
               ),
-            ),
+              IconButton(
+                icon: Icon(
+                  LineIcons.trash,
+                  semanticLabel: 'Clear all'.i18n,
+                ),
+                onPressed: () {
+                  audioHandler.clearQueue();
+                  playerSheet.close();
+                  Navigator.of(context).pop();
+                },
+              ),
+              const SizedBox(width: 8),
+            ],
+          ),
+          body: isShuffled // No manual re-ordring in shuffle mode
+              ? ListView.builder(
+                  controller: _scrollController,
+                  itemCount: queueState.queue.length,
+                  itemBuilder: (context, index) => _tile(queueState, index),
+                )
+              : ReorderableListView.builder(
+                  scrollController: _scrollController,
+                  itemCount: queueState.queue.length,
+                  itemBuilder: (context, index) => _tile(queueState, index),
+                  onReorder: (int oldIndex, int newIndex) {
+                    if (newIndex > oldIndex) newIndex -= 1;
+                    if (oldIndex == newIndex) return;
+                    audioHandler.moveQueueItem(oldIndex, newIndex);
+                  },
+                ),
+        );
+      },
     );
   }
 }

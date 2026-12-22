@@ -1,355 +1,388 @@
 import 'dart:async';
-import 'dart:math';
 
-import 'package:alchemy/fonts/alchemy_icons.dart';
 import 'package:flutter/material.dart';
-import 'package:fluttericon/octicons_icons.dart';
+import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
-import 'package:alchemy/settings.dart';
-import 'package:alchemy/ui/details_screens.dart';
-import 'package:alchemy/ui/library_screen.dart';
-import 'package:alchemy/ui/menu.dart';
-import 'package:lottie/lottie.dart';
-import 'package:figma_squircle/figma_squircle.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../api/cache.dart';
 import '../api/deezer.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
+import '../api/episode_progress.dart';
+import '../api/music_library.dart';
+import '../api/offline_library.dart';
+import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
+import '../utils/connectivity.dart';
 import 'cached_image.dart';
+import 'components.dart';
+import 'detail_page.dart';
+import 'details_screens.dart';
+import 'menu.dart';
+import 'theme.dart';
 
-class TrackTile extends StatefulWidget {
-  final Track track;
-  final VoidCallback? onTap;
-  final VoidCallback? onHold;
-  final Widget? trailing;
-  final EdgeInsetsGeometry? padding;
-
-  const TrackTile(this.track,
-      {this.onTap, this.onHold, this.trailing, this.padding, super.key});
-
-  @override
-  _TrackTileState createState() => _TrackTileState();
+/// Opens an album, a playlist, an artist or a podcast.
+void openItem(BuildContext context, Object? item) {
+  final Widget? page = switch (item) {
+    Album() => AlbumDetails(item),
+    Playlist() => PlaylistDetails(item),
+    Artist() => ArtistDetails(item),
+    Show() => ShowScreen(item),
+    _ => null,
+  };
+  if (page != null) push(context, page);
 }
+
+// ---- State of a track, live ----
 
 enum PlayingState { NONE, PLAYING, PAUSED }
 
-class _TrackTileState extends State<TrackTile> {
-  StreamSubscription? _mediaItemSub;
-  StreamSubscription? _stateSub;
-  StreamSubscription? _downloadItemSub;
-  bool _isOffline = false;
-  PlayingState nowPlaying = PlayingState.NONE;
-  bool nowDownloading = false;
-  double downloadProgress = 0;
+/// Follows a track: is it playing, downloading, playable now?
+///
+/// Every visible row listens to the same events. Only the ones for which the
+/// answer changes are rebuilt.
+mixin LiveTrack<T extends StatefulWidget> on State<T> {
+  String? get liveId;
+
+  PlayingState playing = PlayingState.NONE;
+
+  /// Between 0 and 1 while it downloads
+  double? progress;
+  bool isOnDevice = false;
+  bool isPlayable = true;
+  bool isLoved = false;
+
+  StreamSubscription<void>? _item;
+  StreamSubscription<void>? _state;
+  late final Listenable _others = Listenable.merge(
+      [offlineLibrary, network, downloadManager.progress, musicLibrary]);
 
   @override
   void initState() {
-    //Listen to media item changes, update text color if currently playing
-    _mediaItemSub = GetIt.I<AudioPlayerHandler>().mediaItem.listen((item) {
-      if (widget.track.id == item?.id) {
-        if (mounted) {
-          setState(() {
-            nowPlaying =
-                GetIt.I<AudioPlayerHandler>().playbackState.value.playing
-                    ? PlayingState.PLAYING
-                    : PlayingState.PAUSED;
-            _stateSub =
-                GetIt.I<AudioPlayerHandler>().playbackState.listen((state) {
-              if (mounted) {
-                setState(() {
-                  nowPlaying = state.playing
-                      ? PlayingState.PLAYING
-                      : PlayingState.PAUSED;
-                });
-              }
-            });
-          });
-        }
-      } else {
-        if (mounted) {
-          setState(() {
-            _stateSub?.cancel();
-            nowPlaying = PlayingState.NONE;
-          });
-        }
-      }
-    });
-    //Check if offline
-    downloadManager.checkOffline(track: widget.track).then((b) {
-      if (mounted) {
-        setState(() => _isOffline = b || (widget.track.offline ?? false));
-      }
-    });
-
-    //Listen to download change to drop progress indicator
-    _downloadItemSub = downloadManager.serviceEvents.stream.listen((e) async {
-      List<Download> downloads = await downloadManager.getDownloads();
-
-      if (e['action'] == 'onProgress' && mounted) {
-        setState(() {
-          for (Map su in e['data']) {
-            downloads
-                .firstWhere((d) => d.id == su['id'], orElse: () => Download())
-                .updateFromJson(su);
-          }
-        });
-      }
-
-      for (int i = 0; i < downloads.length; i++) {
-        if (downloads[i].trackId == widget.track.id) {
-          if (downloads[i].state != DownloadState.DONE) {
-            if (mounted) {
-              setState(() {
-                nowDownloading = true;
-                downloadProgress = downloads[i].progress;
-              });
-            }
-          } else {
-            if (mounted) {
-              setState(() {
-                nowDownloading = false;
-                _isOffline = true;
-              });
-            }
-          }
-        }
-      }
-    });
-
     super.initState();
+    _read();
+    final AudioPlayerHandler player = GetIt.I<AudioPlayerHandler>();
+    _item = player.mediaItem.listen((_) => _refresh());
+    _state = player.playbackState
+        .map((state) => state.playing)
+        .distinct()
+        .listen((_) => _refresh());
+    _others.addListener(_refresh);
+  }
+
+  @override
+  void didUpdateWidget(T oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _read(); // Rows are reused for other tracks
   }
 
   @override
   void dispose() {
-    _mediaItemSub?.cancel();
-    _downloadItemSub?.cancel();
-    _stateSub?.cancel();
+    _item?.cancel();
+    _state?.cancel();
+    _others.removeListener(_refresh);
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    return Column(children: [
-      ListTile(
-        contentPadding: widget.padding,
-        //dense: true,
-        title: Text(
-          widget.track.title ?? '',
-          maxLines: 1,
-          overflow: TextOverflow.clip,
-          style: TextStyle(
-              fontWeight:
-                  nowPlaying != PlayingState.NONE ? FontWeight.bold : null),
-        ),
-        subtitle: Text(
-          widget.track.artistString ?? '',
-          maxLines: 1,
-        ),
-        leading: Stack(
-          children: [
-            Container(
-              clipBehavior: Clip.hardEdge,
-              decoration: ShapeDecoration(
-                shape: SmoothRectangleBorder(
-                  borderRadius: SmoothBorderRadius(
-                    cornerRadius: 10,
-                    cornerSmoothing: 0.6,
-                  ),
-                ),
-              ),
-              child: CachedImage(
-                url: widget.track.image?.thumb ?? '',
-                width: 48,
-              ),
-            ),
-            if (nowPlaying == PlayingState.PLAYING)
-              Container(
-                width: 48,
-                height: 48,
-                color: Colors.black.withAlpha(30),
-                child: Center(
-                    child: Lottie.asset('assets/animations/playing_wave.json',
-                        repeat: true,
-                        frameRate: FrameRate(60),
-                        fit: BoxFit.cover,
-                        width: 40,
-                        height: 40)),
-              ),
-            if (nowPlaying == PlayingState.PAUSED)
-              Container(
-                width: 48,
-                height: 48,
-                color: Colors.black.withAlpha(30),
-                child: Center(
-                    child: Lottie.asset('assets/animations/pausing_wave.json',
-                        repeat: false,
-                        frameRate: FrameRate(60),
-                        fit: BoxFit.cover,
-                        width: 40,
-                        height: 40)),
-              ),
-          ],
-        ),
-        onTap: widget.onTap,
-        onLongPress: widget.onHold,
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_isOffline)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 2.0),
-                child: Icon(
-                  Octicons.primitive_dot,
-                  color: Colors.green,
-                  size: 12.0,
-                ),
-              ),
-            if (widget.track.explicit ?? false)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 2.0),
-                child: Text(
-                  'E',
-                  style: TextStyle(color: Colors.red),
-                ),
-              ),
-            SizedBox(
-              width: 42.0,
-              child: Text(
-                widget.track.durationString ?? '',
-                textAlign: TextAlign.center,
-              ),
-            ),
-            widget.trailing ?? const SizedBox(width: 0, height: 0)
-          ],
-        ),
-      ),
-      if (nowDownloading)
-        LinearProgressIndicator(
-          value: downloadProgress,
-          color: Colors.green.shade400,
-          backgroundColor: Theme.of(context).scaffoldBackgroundColor,
-          minHeight: 1,
-        )
-    ]);
+  (PlayingState, double?, bool, bool, bool) get _live =>
+      (playing, progress, isOnDevice, isPlayable, isLoved);
+
+  void _read() {
+    final AudioPlayerHandler player = GetIt.I<AudioPlayerHandler>();
+    playing = liveId == null || player.mediaItem.value?.id != liveId
+        ? PlayingState.NONE
+        : player.playbackState.value.playing
+            ? PlayingState.PLAYING
+            : PlayingState.PAUSED;
+    progress = downloadManager.progress.value[liveId];
+    isOnDevice = offlineLibrary.hasTrack(liveId);
+    isPlayable = musicLibrary.isPlayable(liveId);
+    isLoved = liveId != null && cache.checkTrackFavorite(Track(id: liveId));
+  }
+
+  void _refresh() {
+    if (!mounted) return;
+    final Object before = _live;
+    _read();
+    if (_live != before) setState(() {});
   }
 }
 
-class NotificationTile extends StatelessWidget {
-  final DeezerNotification notification;
-  final VoidCallback? onTap;
+/// Small sign that something is on the device.
+class DownloadedIcon extends StatelessWidget {
+  const DownloadedIcon({super.key});
 
-  const NotificationTile(this.notification, {this.onTap, super.key});
+  @override
+  Widget build(BuildContext context) => Icon(
+        LineIcons.download_fill,
+        size: 14,
+        color: Theme.of(context).primaryColor,
+        semanticLabel: 'Downloaded'.i18n,
+      );
+}
+
+void tellNotDownloaded() => Fluttertoast.showToast(
+      msg: 'Not downloaded: available again once online.'.i18n,
+      gravity: ToastGravity.BOTTOM,
+    );
+
+// ---- Rows ----
+
+/// Row of a list: cover, two lines, and what goes at the end.
+class MediaRow extends StatelessWidget {
+  final ImageDetails? image;
+
+  /// Takes the place of the image
+  final Widget? cover;
+  final bool isRound;
+  final Widget? overlay;
+  final String title;
+  final Color? titleColor;
+  final String? subtitle;
+
+  /// Before the subtitle: downloaded, explicit...
+  final List<Widget> badges;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final VoidCallback? onHold;
+  final EdgeInsetsGeometry? padding;
+
+  /// Of the cover, then of the row
+  final double size;
+  final double height;
+
+  const MediaRow({
+    required this.image,
+    required this.title,
+    this.cover,
+    this.isRound = false,
+    this.overlay,
+    this.titleColor,
+    this.subtitle,
+    this.badges = const [],
+    this.trailing,
+    this.onTap,
+    this.onHold,
+    this.padding,
+    this.size = 48,
+    this.height = 66,
+    super.key,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.start,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ListTile(
-          onTap: onTap,
-          leading: Container(
-            clipBehavior: Clip.hardEdge,
-            decoration: ShapeDecoration(
-              shape: SmoothRectangleBorder(
-                borderRadius: SmoothBorderRadius(
-                  cornerRadius: 10,
-                  cornerSmoothing: 0.6,
-                ),
+    final AlchemyPalette palette = AlchemyPalette.of(context);
+    final bool hasSubtitle =
+        badges.isNotEmpty || (subtitle?.isNotEmpty ?? false);
+    return InkWell(
+      onTap: onTap,
+      onLongPress: onHold,
+      child: Padding(
+        padding: padding ??
+            EdgeInsets.fromLTRB(pageMargin, (height - size) / 2,
+                trailing == null ? pageMargin : 9, (height - size) / 2),
+        child: Row(
+          children: [
+            cover ??
+                Cover(image, size: size, isRound: isRound, overlay: overlay),
+            SizedBox(width: size > 50 ? 14 : 13),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                      color: titleColor ?? palette.text,
+                    ),
+                  ),
+                  if (hasSubtitle)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Row(
+                        children: [
+                          for (final Widget badge in badges)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 5),
+                              child: badge,
+                            ),
+                          Expanded(
+                            child: Text(
+                              subtitle ?? '',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: palette.secondaryText,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
               ),
             ),
-            child: CachedImage(
-              url: notification.image?.thumb ?? '',
-              width: 48,
+            if (trailing != null) trailing!,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Button at the end of a row that opens its menu.
+class RowMenuButton extends StatelessWidget {
+  final VoidCallback onPressed;
+  const RowMenuButton(this.onPressed, {super.key});
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+        icon: Icon(
+          LineIcons.more_vert,
+          size: 20,
+          color: AlchemyPalette.of(context).secondaryText,
+          semanticLabel: 'Options'.i18n,
+        ),
+        onPressed: onPressed,
+      );
+}
+
+class TrackTile extends StatefulWidget {
+  final Track track;
+  final VoidCallback? onTap;
+
+  /// Opens the menu of the track by default
+  final VoidCallback? onHold;
+
+  /// Replaces the length and the heart
+  final Widget? trailing;
+  final EdgeInsetsGeometry? padding;
+
+  const TrackTile(
+    this.track, {
+    this.onTap,
+    this.onHold,
+    this.trailing,
+    this.padding,
+    super.key,
+  });
+
+  @override
+  State<TrackTile> createState() => _TrackTileState();
+}
+
+class _TrackTileState extends State<TrackTile> with LiveTrack {
+  @override
+  String? get liveId => widget.track.id;
+
+  void _openMenu() => widget.onHold != null
+      ? widget.onHold!()
+      : MenuSheet().defaultTrackMenu(widget.track, context: context);
+
+  /// Length and heart. The menu opens with a long press.
+  Widget _end(Track track) {
+    final AlchemyPalette palette = AlchemyPalette.of(context);
+    final bool isLoved = this.isLoved;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (track.duration > Duration.zero)
+          Padding(
+            padding: const EdgeInsets.only(left: 10),
+            child: Text(
+              track.durationString ?? '',
+              style: TextStyle(
+                fontSize: 14,
+                color: palette.secondaryText,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ),
-          title: Text(
-            notification.title ?? '',
-            maxLines: 1,
-            overflow: TextOverflow.clip,
-            style: TextStyle(fontWeight: FontWeight.bold),
+        const SizedBox(width: 2),
+        IconButton(
+          constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+          padding: EdgeInsets.zero,
+          icon: Icon(
+            isLoved ? LineIcons.heart_fill : LineIcons.heart,
+            size: 21,
+            color: isLoved ? AlchemyColors.gold : palette.secondaryText,
+            semanticLabel: isLoved ? 'Unlove'.i18n : 'Love'.i18n,
           ),
-          subtitle: Text(
-            notification.subtitle ?? '',
-            maxLines: 1,
-          ),
+          onPressed: () => musicLibrary.loveTrack(track, !isLoved),
         ),
-        Padding(
-          padding: EdgeInsets.symmetric(vertical: 4.0, horizontal: 16.0),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.start,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Text(notification.footer ?? ''),
-              if (!(notification.read ?? true))
-                Padding(
-                  padding: EdgeInsets.only(left: 8),
-                  child: CircleAvatar(
-                    radius: 4,
-                    backgroundColor: Theme.of(context).primaryColor,
-                  ),
-                )
-            ],
-          ),
-        ),
-        Divider()
       ],
     );
   }
-}
-
-class SimpleTrackTile extends StatelessWidget {
-  final Track track;
-  final Playlist? playlist;
-
-  const SimpleTrackTile(this.track, this.playlist, {super.key});
 
   @override
   Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      dense: true,
-      minVerticalPadding: 0,
-      visualDensity: VisualDensity.compact,
-      leading: Container(
-        clipBehavior: Clip.hardEdge,
-        decoration: ShapeDecoration(
-          shape: SmoothRectangleBorder(
-            borderRadius: SmoothBorderRadius(
-              cornerRadius: 10,
-              cornerSmoothing: 0.6,
-            ),
+    final Track track = widget.track;
+    return Opacity(
+      // Still readable: it shows what the album or the playlist is made of
+      opacity: isPlayable ? 1 : 0.42,
+      child: Stack(
+        children: [
+          MediaRow(
+            image: track.image,
+            title: track.title ?? '',
+            titleColor: playing == PlayingState.NONE
+                ? null
+                : Theme.of(context).primaryColor,
+            subtitle: track.artistString,
+            badges: [
+              if (isOnDevice) const DownloadedIcon(),
+              if (track.explicit ?? false)
+                Icon(
+                  LineIcons.explicit,
+                  size: 15,
+                  color: AlchemyPalette.of(context).secondaryText,
+                  semanticLabel: 'Explicit'.i18n,
+                ),
+            ],
+            padding: widget.padding,
+            onTap: isPlayable ? widget.onTap : tellNotDownloaded,
+            onHold: _openMenu,
+            trailing: widget.trailing ?? _end(track),
           ),
-        ),
-        child: CachedImage(
-          url: track.image?.full ?? '',
-        ),
+          if (progress != null)
+            Positioned(
+              left: pageMargin + 64,
+              right: pageMargin,
+              bottom: 0,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(1),
+                child: LinearProgressIndicator(
+                  value: progress == 0 ? null : progress,
+                  minHeight: 2,
+                  backgroundColor: AlchemyPalette.of(context).raised,
+                ),
+              ),
+            ),
+        ],
       ),
-      title: Text(track.title ?? '',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold)),
-      subtitle: Text(track.artistString ?? '',
-          style: TextStyle(color: Settings.secondaryText, fontSize: 12)),
-      trailing: PlayerMenuButton(track),
-      onTap: () {
-        GetIt.I<AudioPlayerHandler>().playFromTrackList(
-          playlist?.tracks ?? [track],
-          track.id ?? '',
-          QueueSource(
-              id: playlist?.id, text: 'Favorites'.i18n, source: 'playlist'),
-        );
-      },
-      onLongPress: () {
-        MenuSheet m = MenuSheet();
-        m.defaultTrackMenu(track, context: context);
-      },
     );
   }
+}
+
+/// Number of tracks of an album or a playlist, and how many can be played now.
+String describeTracks(int? total, List<Track>? tracks) {
+  final int count = total ?? tracks?.length ?? 0;
+  if (count == 0) return '';
+  final int here = offlineLibrary.countAvailable(tracks);
+  return network.isOffline && here > 0 && here < count
+      ? '%a of %b tracks'
+          .i18n
+          .replaceFirst('%a', '$here')
+          .replaceFirst('%b', '$count')
+      : '$count ${'Tracks'.i18n.toLowerCase()}';
 }
 
 class AlbumTile extends StatelessWidget {
@@ -357,97 +390,43 @@ class AlbumTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onHold;
   final Widget? trailing;
+
+  /// In the library, where it is the main content
+  final bool isLarge;
   final EdgeInsetsGeometry? padding;
 
   const AlbumTile(this.album,
-      {super.key, this.onTap, this.onHold, this.trailing, this.padding});
+      {super.key,
+      this.onTap,
+      this.onHold,
+      this.trailing,
+      this.padding,
+      this.isLarge = false});
 
   @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding: padding,
-      title: Text(
-        album.title ?? '',
-        maxLines: 1,
-      ),
-      subtitle: Text(
-        album.artistString ?? '',
-        maxLines: 1,
-      ),
-      leading: Container(
-        clipBehavior: Clip.hardEdge,
-        decoration: ShapeDecoration(
-          shape: SmoothRectangleBorder(
-            borderRadius: SmoothBorderRadius(
-              cornerRadius: 10,
-              cornerSmoothing: 0.6,
-            ),
-          ),
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: offlineLibrary,
+        builder: (context, _) => MediaRow(
+          size: isLarge ? 56 : 48,
+          height: isLarge ? 72 : 66,
+          image: album.image,
+          title: album.title ?? '',
+          subtitle: [
+            album.artistString,
+            if (isLarge && (album.releaseDate?.length ?? 0) >= 4)
+              album.releaseDate!.substring(0, 4),
+            if (network.isOffline) describeTracks(null, album.tracks),
+          ].where((s) => s?.isNotEmpty ?? false).join(', '),
+          badges: [
+            if (offlineLibrary.hasAlbum(album.id)) const DownloadedIcon(),
+          ],
+          padding: padding,
+          trailing: trailing,
+          onTap: onTap ?? () => openItem(context, album),
+          onHold: onHold ??
+              () => MenuSheet().defaultAlbumMenu(album, context: context),
         ),
-        child: CachedImage(
-          url: album.image?.thumb ?? '',
-          width: 48,
-        ),
-      ),
-      onTap: onTap,
-      onLongPress: onHold,
-      trailing: trailing,
-    );
-  }
-}
-
-class ArtistTile extends StatelessWidget {
-  final Artist artist;
-  final VoidCallback? onTap;
-  final VoidCallback? onHold;
-  final double? size;
-
-  const ArtistTile(this.artist,
-      {super.key, this.onTap, this.onHold, this.size});
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-        width: size ?? 140,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(25),
-          onTap: onTap,
-          onLongPress: onHold,
-          child: Column(
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.all(4),
-                child: Container(
-                  clipBehavior: Clip.hardEdge,
-                  decoration: ShapeDecoration(
-                    shape: SmoothRectangleBorder(
-                      borderRadius: SmoothBorderRadius(
-                        cornerRadius: 25,
-                        cornerSmoothing: 0.6,
-                      ),
-                    ),
-                  ),
-                  child: CachedImage(
-                    url: artist.image?.thumb ?? '',
-                    circular: true,
-                    width: size,
-                  ),
-                ),
-              ),
-              Container(height: 2.0),
-              SizedBox(
-                child: Text(
-                  artist.name ?? '',
-                  maxLines: 1,
-                  textAlign: TextAlign.center,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 14.0),
-                ),
-              ),
-            ],
-          ),
-        ));
-  }
+      );
 }
 
 class PlaylistTile extends StatelessWidget {
@@ -455,51 +434,49 @@ class PlaylistTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onHold;
   final Widget? trailing;
+
+  /// In the library, where it is the main content
+  final bool isLarge;
   final EdgeInsetsGeometry? padding;
 
   const PlaylistTile(this.playlist,
-      {super.key, this.onHold, this.onTap, this.trailing, this.padding});
+      {super.key,
+      this.onHold,
+      this.onTap,
+      this.trailing,
+      this.padding,
+      this.isLarge = false});
 
-  String get subtitle {
-    if (playlist.user?.name == '' || playlist.user?.id == deezerAPI.userId) {
-      if (playlist.trackCount == null) return '';
-      return '${playlist.trackCount} ' + 'Tracks'.i18n;
-    }
-    return playlist.user?.name ?? '';
+  String get _subtitle {
+    final String owner = playlist.user?.name ?? '';
+    final bool isMine =
+        owner.isEmpty || playlist.user?.id?.trim() == deezerAPI.userId;
+    return [
+      if (MusicLibrary.isLocalPlaylist(playlist.id)) 'Not sent yet'.i18n,
+      describeTracks(playlist.trackCount, playlist.tracks),
+      if (!isMine) owner,
+    ].where((s) => s.isNotEmpty).join(', ');
   }
 
   @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding: padding,
-      title: Text(
-        playlist.title ?? '',
-        maxLines: 1,
-      ),
-      subtitle: Text(
-        subtitle,
-        maxLines: 1,
-      ),
-      leading: Container(
-        clipBehavior: Clip.hardEdge,
-        decoration: ShapeDecoration(
-          shape: SmoothRectangleBorder(
-            borderRadius: SmoothBorderRadius(
-              cornerRadius: 10,
-              cornerSmoothing: 0.6,
-            ),
-          ),
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: offlineLibrary,
+        builder: (context, _) => MediaRow(
+          size: isLarge ? 56 : 48,
+          height: isLarge ? 72 : 66,
+          image: playlist.image,
+          title: playlist.title ?? '',
+          subtitle: _subtitle,
+          badges: [
+            if (offlineLibrary.hasPlaylist(playlist.id)) const DownloadedIcon(),
+          ],
+          padding: padding,
+          trailing: trailing,
+          onTap: onTap ?? () => openItem(context, playlist),
+          onHold: onHold ??
+              () => MenuSheet().defaultPlaylistMenu(playlist, context: context),
         ),
-        child: CachedImage(
-          url: playlist.image?.thumb ?? '',
-          width: 48,
-        ),
-      ),
-      onTap: onTap,
-      onLongPress: onHold,
-      trailing: trailing,
-    );
-  }
+      );
 }
 
 class ArtistHorizontalTile extends StatelessWidget {
@@ -507,404 +484,33 @@ class ArtistHorizontalTile extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onHold;
   final Widget? trailing;
+
+  /// In the library, where it is the main content
+  final bool isLarge;
   final EdgeInsetsGeometry? padding;
 
   const ArtistHorizontalTile(this.artist,
-      {super.key, this.onHold, this.onTap, this.trailing, this.padding});
+      {super.key,
+      this.onHold,
+      this.onTap,
+      this.trailing,
+      this.padding,
+      this.isLarge = false});
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2.0),
-      child: ListTile(
-        contentPadding: padding,
-        title: Text(
-          artist.name ?? '',
-          maxLines: 1,
-        ),
-        leading: CachedImage(
-          url: artist.image?.thumb ?? '',
-          circular: true,
-          width: 48,
-        ),
-        onTap: onTap,
-        onLongPress: onHold,
+  Widget build(BuildContext context) => MediaRow(
+        size: isLarge ? 56 : 48,
+        height: isLarge ? 72 : 66,
+        image: artist.image,
+        isRound: true,
+        title: artist.name ?? '',
+        subtitle: 'Artist'.i18n,
+        padding: padding,
         trailing: trailing,
-      ),
-    );
-  }
-}
-
-class PlaylistCardTile extends StatelessWidget {
-  final Playlist playlist;
-  final VoidCallback? onTap;
-  final VoidCallback? onHold;
-  const PlaylistCardTile(this.playlist, {super.key, this.onTap, this.onHold});
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-        width: 140,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(25),
-          onTap: onTap,
-          onLongPress: onHold,
-          child: Column(
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.all(4),
-                child: Container(
-                  clipBehavior: Clip.hardEdge,
-                  decoration: ShapeDecoration(
-                    shape: SmoothRectangleBorder(
-                      borderRadius: SmoothBorderRadius(
-                        cornerRadius: 25,
-                        cornerSmoothing: 0.6,
-                      ),
-                    ),
-                  ),
-                  child: CachedImage(
-                    url: playlist.image?.thumb ?? '',
-                    width: 130,
-                    height: 130,
-                    rounded: true,
-                  ),
-                ),
-              ),
-              Container(height: 2.0),
-              SizedBox(
-                child: Text(
-                  playlist.title ?? '',
-                  maxLines: 1,
-                  textAlign: TextAlign.center,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 14.0),
-                ),
-              ),
-            ],
-          ),
-        ));
-  }
-}
-
-class SmartTrackListTile extends StatelessWidget {
-  final SmartTrackList smartTrackList;
-  final VoidCallback? onTap;
-  final VoidCallback? onHold;
-  const SmartTrackListTile(this.smartTrackList,
-      {super.key, this.onHold, this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-        width: 140,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(25),
-          onTap: onTap,
-          onLongPress: onHold,
-          child: Column(
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.all(4),
-                child: Container(
-                    clipBehavior: Clip.hardEdge,
-                    decoration: ShapeDecoration(
-                      shape: SmoothRectangleBorder(
-                        borderRadius: SmoothBorderRadius(
-                          cornerRadius: 25,
-                          cornerSmoothing: 0.6,
-                        ),
-                      ),
-                    ),
-                    child: Stack(
-                      children: [
-                        CachedImage(
-                          url: smartTrackList.image?.full ?? '',
-                          width: 130,
-                          height: 130,
-                          rounded: true,
-                        ),
-                        Align(
-                          alignment: Alignment.topLeft,
-                          child: Padding(
-                            padding: EdgeInsets.only(left: 12, top: 8),
-                            child: Text(
-                              smartTrackList.title?.toUpperCase() ?? '',
-                              maxLines: 1,
-                              textAlign: TextAlign.center,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  color:
-                                      Theme.of(context).scaffoldBackgroundColor,
-                                  fontSize: 18.0,
-                                  fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                        )
-                      ],
-                    )),
-              ),
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12),
-                child: Text(smartTrackList.subtitle ?? '',
-                    maxLines: 2,
-                    textAlign: TextAlign.center,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 12.0,
-                        color:
-                            (Theme.of(context).brightness == Brightness.light)
-                                ? Colors.grey[800]
-                                : Colors.white70)),
-              )
-            ],
-          ),
-        ));
-  }
-}
-
-class FlowTrackListTile extends StatelessWidget {
-  final DeezerFlow deezerFlow;
-  final VoidCallback? onTap;
-  final VoidCallback? onHold;
-  const FlowTrackListTile(this.deezerFlow,
-      {super.key, this.onHold, this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-        width: 105,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(15),
-          onTap: onTap,
-          onLongPress: onHold,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              Container(
-                height: 4,
-              ),
-              CachedImage(
-                url: deezerFlow.image?.full ?? '',
-                circular: true,
-                width: 95,
-              ),
-              Container(
-                height: 8,
-              ),
-              Text(
-                deezerFlow.title ?? '',
-                maxLines: 1,
-                textAlign: TextAlign.center,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 14.0),
-              ),
-              Container(
-                height: 4,
-              ),
-            ],
-          ),
-        ));
-  }
-}
-
-class AlbumCard extends StatelessWidget {
-  final Album album;
-  final VoidCallback? onTap;
-  final VoidCallback? onHold;
-
-  const AlbumCard(this.album, {super.key, this.onTap, this.onHold});
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-        width: 140,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(25),
-          onTap: onTap,
-          onLongPress: onHold,
-          child: Column(
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.all(4),
-                child: Container(
-                  clipBehavior: Clip.hardEdge,
-                  decoration: ShapeDecoration(
-                    shape: SmoothRectangleBorder(
-                      borderRadius: SmoothBorderRadius(
-                        cornerRadius: 25,
-                        cornerSmoothing: 0.6,
-                      ),
-                    ),
-                  ),
-                  child: CachedImage(
-                    url: album.image?.thumb ?? '',
-                    width: 130,
-                    height: 130,
-                    rounded: true,
-                  ),
-                ),
-              ),
-              Container(height: 2.0),
-              SizedBox(
-                child: Text(
-                  album.title ?? '',
-                  maxLines: 1,
-                  textAlign: TextAlign.center,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 14.0),
-                ),
-              ),
-              Container(
-                height: 2.0,
-              ),
-              SizedBox(
-                child: Text(album.artistString ?? '',
-                    maxLines: 1,
-                    textAlign: TextAlign.center,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 12.0,
-                        color:
-                            (Theme.of(context).brightness == Brightness.light)
-                                ? Colors.grey[800]
-                                : Colors.white70)),
-              )
-            ],
-          ),
-        ));
-  }
-}
-
-class ChannelTile extends StatelessWidget {
-  final DeezerChannel channel;
-  final VoidCallback? onTap;
-  const ChannelTile(this.channel, {super.key, this.onTap});
-
-  Color _textColor() {
-    if (channel.backgroundImage == null) {
-      double luminance = channel.backgroundColor!.computeLuminance();
-      return (luminance > 0.5) ? Colors.black : Colors.white;
-    } else {
-      // Deezer website seems to always use white for title over logo image
-      return Colors.white;
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(25),
-      onTap: onTap,
-      child: Padding(
-        padding: EdgeInsets.all(4.0),
-        child: Container(
-          width: 180,
-          height: 80,
-          clipBehavior: Clip.hardEdge,
-          decoration: ShapeDecoration(
-            shape: SmoothRectangleBorder(
-              borderRadius: SmoothBorderRadius(
-                cornerRadius: 25,
-                cornerSmoothing: 0.6,
-              ),
-            ),
-            color: channel.backgroundColor,
-          ),
-          child: Stack(
-            children: [
-              Align(
-                alignment: Alignment.bottomRight,
-                child: Transform.translate(
-                  offset: Offset(15, 15),
-                  child: Transform.rotate(
-                    angle: pi / 10,
-                    child: CachedImage(
-                      url: channel.backgroundImage
-                              ?.customUrl('80', '80', quality: '100') ??
-                          '',
-                      width: 80,
-                      height: 80,
-                      rounded: true,
-                    ),
-                  ),
-                ),
-              ),
-              Padding(
-                padding: EdgeInsets.all(12.0),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    channel.title ?? '',
-                    maxLines: 1,
-                    textAlign: TextAlign.center,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: 18.0,
-                        fontWeight: FontWeight.bold,
-                        color: _textColor()),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class ShowCard extends StatelessWidget {
-  final Show show;
-  final VoidCallback? onTap;
-  final VoidCallback? onHold;
-
-  const ShowCard(this.show, {super.key, this.onTap, this.onHold});
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-        width: 140,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(25),
-          onTap: onTap,
-          onLongPress: onHold,
-          child: Column(
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.all(4),
-                child: Container(
-                  clipBehavior: Clip.hardEdge,
-                  decoration: ShapeDecoration(
-                    shape: SmoothRectangleBorder(
-                      borderRadius: SmoothBorderRadius(
-                        cornerRadius: 25,
-                        cornerSmoothing: 0.6,
-                      ),
-                    ),
-                  ),
-                  child: CachedImage(
-                    url: show.image?.thumb ?? '',
-                    width: 130,
-                    height: 130,
-                    rounded: true,
-                  ),
-                ),
-              ),
-              Container(height: 2.0),
-              SizedBox(
-                child: Text(
-                  show.name ?? '',
-                  maxLines: 1,
-                  textAlign: TextAlign.center,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 14.0),
-                ),
-              ),
-            ],
-          ),
-        ));
-  }
+        onTap: onTap ?? () => openItem(context, artist),
+        onHold: onHold ??
+            () => MenuSheet().defaultArtistMenu(artist, context: context),
+      );
 }
 
 class ShowTile extends StatelessWidget {
@@ -914,43 +520,55 @@ class ShowTile extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
   final Widget? trailing;
 
+  /// In the library, where it is the main content
+  final bool isLarge;
+
   const ShowTile(this.show,
-      {super.key, this.onTap, this.onHold, this.padding, this.trailing});
+      {super.key,
+      this.onTap,
+      this.onHold,
+      this.padding,
+      this.trailing,
+      this.isLarge = false});
 
   @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      contentPadding: padding,
-      title: Text(
-        show.name ?? '',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      subtitle: Text(
-        show.description ?? '',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-      ),
-      onTap: onTap,
-      onLongPress: onHold,
-      leading: Container(
-        clipBehavior: Clip.hardEdge,
-        decoration: ShapeDecoration(
-          shape: SmoothRectangleBorder(
-            borderRadius: SmoothBorderRadius(
-              cornerRadius: 10,
-              cornerSmoothing: 0.6,
-            ),
-          ),
-        ),
-        child: CachedImage(
-          url: show.image?.thumb ?? '',
-          width: 48,
-        ),
-      ),
-      trailing: trailing,
-    );
-  }
+  Widget build(BuildContext context) => MediaRow(
+        size: isLarge ? 56 : 48,
+        height: isLarge ? 72 : 66,
+        image: show.image,
+        title: show.name ?? '',
+        subtitle: show.description,
+        padding: padding,
+        trailing: trailing,
+        onTap: onTap ?? () => openItem(context, show),
+        onHold: onHold ?? () => MenuSheet().showMenu(show, context: context),
+      );
+}
+
+class NotificationTile extends StatelessWidget {
+  final DeezerNotification notification;
+  final VoidCallback? onTap;
+
+  const NotificationTile(this.notification, {this.onTap, super.key});
+
+  @override
+  Widget build(BuildContext context) => MediaRow(
+        image: notification.image,
+        title: notification.title ?? '',
+        subtitle: [notification.subtitle, notification.footer]
+            .where((s) => s?.isNotEmpty ?? false)
+            .join(', '),
+        trailing: notification.read ?? true
+            ? null
+            : const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12),
+                child: CircleAvatar(
+                  radius: 5,
+                  backgroundColor: AlchemyColors.gold,
+                ),
+              ),
+        onTap: onTap,
+      );
 }
 
 class ShowEpisodeTile extends StatefulWidget {
@@ -961,489 +579,485 @@ class ShowEpisodeTile extends StatefulWidget {
   final Show? show;
   final EdgeInsetsGeometry? padding;
 
-  const ShowEpisodeTile(this.episode,
-      {super.key,
-      this.onTap,
-      this.onHold,
-      this.trailing,
-      this.show,
-      this.padding});
+  const ShowEpisodeTile(
+    this.episode, {
+    super.key,
+    this.onTap,
+    this.onHold,
+    this.trailing,
+    this.show,
+    this.padding,
+  });
 
   @override
-  _ShowEpisodeTileState createState() => _ShowEpisodeTileState();
+  State<ShowEpisodeTile> createState() => _ShowEpisodeTileState();
 }
 
-class _ShowEpisodeTileState extends State<ShowEpisodeTile> {
-  StreamSubscription? _mediaItemSub;
-  StreamSubscription? _stateSub;
-  StreamSubscription? _downloadItemSub;
-  bool _isOffline = false;
-  PlayingState nowPlaying = PlayingState.NONE;
-  bool nowDownloading = false;
-  double downloadProgress = 0;
-
+class _ShowEpisodeTileState extends State<ShowEpisodeTile> with LiveTrack {
   @override
-  void initState() {
-    //Listen to media item changes, update text color if currently playing
-    _mediaItemSub = GetIt.I<AudioPlayerHandler>().mediaItem.listen((item) {
-      if (widget.episode.id == item?.id) {
-        if (mounted) {
-          setState(() {
-            nowPlaying =
-                GetIt.I<AudioPlayerHandler>().playbackState.value.playing
-                    ? PlayingState.PLAYING
-                    : PlayingState.PAUSED;
-            _stateSub =
-                GetIt.I<AudioPlayerHandler>().playbackState.listen((state) {
-              if (mounted) {
-                setState(() {
-                  nowPlaying = state.playing
-                      ? PlayingState.PLAYING
-                      : PlayingState.PAUSED;
-                });
+  String? get liveId => widget.episode.id;
+
+  void _openDetails() {
+    final ShowEpisode episode = widget.episode;
+    showAlchemySheet<void>(
+      context,
+      header: SheetHeader(
+        image: episode.image,
+        title: episode.title ?? '',
+        subtitle: _details,
+      ),
+      children: (context) => [
+        if (episode.description?.isNotEmpty ?? false)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
+            child: Text(
+              episode.description!,
+              style: const TextStyle(height: 1.45),
+            ),
+          ),
+        if (episodeProgress.startOf(episode.id) > Duration.zero &&
+            isPlayable &&
+            widget.onTap != null)
+          GroupRow(
+            icon: LineIcons.replay,
+            title: 'Start from the beginning'.i18n,
+            onTap: () {
+              Navigator.of(context).pop();
+              if (playing != PlayingState.NONE) {
+                final AudioPlayerHandler player = GetIt.I<AudioPlayerHandler>();
+                player.seek(Duration.zero);
+                player.play();
+              } else {
+                episodeProgress.restart(episode.id!);
+                widget.onTap!();
               }
-            });
-          });
-        }
-      } else {
-        if (mounted) {
-          setState(() {
-            _stateSub?.cancel();
-            nowPlaying = PlayingState.NONE;
-          });
-        }
-      }
-    });
-    /*//Check if offline
-    downloadManager.checkOffline(track: widget.episode).then((b) {
-      if (mounted) {
-        setState(() => _isOffline = b || (widget.track.offline ?? false));
-      }
-    });
-*/
-    //Listen to download change to drop progress indicator
-    _downloadItemSub = downloadManager.serviceEvents.stream.listen((e) async {
-      List<Download> downloads = await downloadManager.getDownloads();
-
-      if (e['action'] == 'onProgress' && mounted) {
-        setState(() {
-          for (Map su in e['data']) {
-            downloads
-                .firstWhere((d) => d.id == su['id'], orElse: () => Download())
-                .updateFromJson(su);
-          }
-        });
-      }
-
-      for (int i = 0; i < downloads.length; i++) {
-        if (downloads[i].trackId == widget.episode.id) {
-          if (downloads[i].state != DownloadState.DONE) {
-            if (mounted) {
-              setState(() {
-                nowDownloading = true;
-                downloadProgress = downloads[i].progress;
-              });
-            }
-          } else {
-            if (mounted) {
-              setState(() {
-                nowDownloading = false;
-                _isOffline = true;
-              });
-            }
-          }
-        }
-      }
-    });
-
-    super.initState();
-
-    _checkOffline();
+            },
+          ),
+        GroupRow(
+          icon: isOnDevice ? LineIcons.trash : LineIcons.download,
+          title:
+              isOnDevice ? 'Remove from the device'.i18n : 'Download'.i18n,
+          onTap: () {
+            Navigator.of(context).pop();
+            _toggleDownload();
+          },
+        ),
+        GroupRow(
+          icon: LineIcons.share,
+          title: 'Share'.i18n,
+          onTap: () => SharePlus.instance.share(ShareParams(
+              text: 'https://deezer.com/episode/${episode.id}')),
+        ),
+      ],
+    );
   }
 
-  void _checkOffline() async {
-    if (widget.episode.isIn(await downloadManager.getAllOfflineEpisodes()) &&
-        mounted) {
-      setState(() {
-        _isOffline = true;
-      });
+  String get _details => [
+        _length,
+        widget.episode.publishedDate,
+      ].where((s) => s?.isNotEmpty ?? false).join(', ');
+
+  /// What is left to listen to matters more than the length once it is started
+  String get _length {
+    final Listened? listened = episodeProgress.of(widget.episode.id);
+    if (listened == null) return formatLength(widget.episode.duration);
+    if (listened.isDone) return 'Listened to'.i18n;
+    if (listened.left <= Duration.zero) return formatLength(widget.episode.duration);
+    final Duration left =
+        Duration(minutes: (listened.left.inSeconds / 60).ceil());
+    return '%s left'.i18n.replaceFirst('%s', formatLength(left));
+  }
+
+  Future<void> _toggleDownload() async {
+    if (isOnDevice) {
+      await offlineLibrary.removeEpisodes([widget.episode.id!]);
+    } else {
+      MenuSheet().showDownloadStartedToast();
+      await downloadManager.addOfflineEpisode(widget.episode,
+          show: widget.show);
     }
   }
 
   @override
-  void dispose() {
-    _mediaItemSub?.cancel();
-    _downloadItemSub?.cancel();
-    _stateSub?.cancel();
-    super.dispose();
-  }
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: episodeProgress,
+        builder: (context, _) => Stack(
+          children: [
+            _row(),
+            if (episodeProgress.of(widget.episode.id)
+                case Listened(isDone: false, :final double fraction))
+              PositionedDirectional(
+                start: pageMargin + 61,
+                end: pageMargin + 38,
+                bottom: 3,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(1.5),
+                  child: LinearProgressIndicator(
+                    value: fraction,
+                    minHeight: 3,
+                    backgroundColor: AlchemyPalette.of(context).raised,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+
+  Widget _row() => Opacity(
+        opacity: isPlayable ? 1 : 0.42,
+        child: MediaRow(
+          image: widget.episode.image ?? widget.show?.image,
+          title: widget.episode.title ?? '',
+          titleColor: playing == PlayingState.NONE
+              ? null
+              : Theme.of(context).primaryColor,
+          subtitle: _details,
+          badges: [if (isOnDevice) const DownloadedIcon()],
+          padding: widget.padding,
+          onTap: isPlayable ? widget.onTap : tellNotDownloaded,
+          onHold: widget.onHold ?? _openDetails,
+          trailing: widget.trailing ??
+              (progress != null
+                  ? Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: SizedBox.square(
+                        dimension: 20,
+                        child: CircularProgressIndicator(
+                          value: progress == 0 ? null : progress,
+                          strokeWidth: 2.5,
+                        ),
+                      ),
+                    )
+                  : RowMenuButton(_openDetails)),
+        ),
+      );
+}
+
+/// Top of a bottom sheet: what it is about.
+class SheetHeader extends StatelessWidget {
+  final ImageDetails? image;
+  final String title;
+  final String? subtitle;
+  final bool isRound;
+  final Widget? trailing;
+  const SheetHeader({
+    required this.image,
+    required this.title,
+    this.subtitle,
+    this.isRound = false,
+    this.trailing,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 10, 12, 12),
+        child: Row(
+          children: [
+            Cover(image, size: 60, isRound: isRound),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 17,
+                      height: 1.2,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (subtitle?.isNotEmpty ?? false)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Text(
+                        subtitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: AlchemyPalette.of(context).secondaryText,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (trailing != null) trailing!,
+          ],
+        ),
+      );
+}
+
+// ---- Cards, for horizontal lists and grids ----
+
+class MediaCard extends StatelessWidget {
+  final ImageDetails? image;
+  final String title;
+  final String? subtitle;
+  final bool isRound;
+  final double size;
+  final VoidCallback? onTap;
+  final VoidCallback? onHold;
+
+  const MediaCard({
+    required this.image,
+    required this.title,
+    this.subtitle,
+    this.isRound = false,
+    this.size = 136,
+    this.onTap,
+    this.onHold,
+    super.key,
+  });
+
+  /// Height of a row of cards of this [size]
+  static double heightFor(double size, {bool hasSubtitle = true}) =>
+      size + (hasSubtitle ? 60 : 40);
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        borderRadius: BorderRadius.circular(Cover.radiusFor(size)),
+        onTap: onTap,
+        onLongPress: onHold,
+        child: Padding(
+          padding: const EdgeInsets.all(5),
+          child: SizedBox(
+            width: size,
+            child: Column(
+              crossAxisAlignment: isRound
+                  ? CrossAxisAlignment.center
+                  : CrossAxisAlignment.start,
+              children: [
+                Cover(image, size: size, isRound: isRound),
+                const SizedBox(height: 9),
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: size >= 180 ? 16 : 14.5,
+                    height: 1.2,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (subtitle?.isNotEmpty ?? false)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.2,
+                        color: AlchemyPalette.of(context).secondaryText,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+}
+
+/// Cards side by side. Only builds the visible ones.
+class CardList extends StatelessWidget {
+  final int count;
+  final double size;
+  final bool hasSubtitle;
+  final Widget Function(BuildContext context, int index) builder;
+  const CardList({
+    required this.count,
+    required this.builder,
+    this.size = 136,
+    this.hasSubtitle = true,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: MediaQuery.textScalerOf(context)
+                .scale(MediaCard.heightFor(size, hasSubtitle: hasSubtitle) -
+                    size) +
+            size,
+        child: ListView.builder(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: pageMargin - 5),
+          itemCount: count,
+          itemBuilder: builder,
+        ),
+      );
+}
+
+class AlbumCard extends StatelessWidget {
+  final Album album;
+  final double size;
+  const AlbumCard(this.album, {this.size = 136, super.key});
+
+  @override
+  Widget build(BuildContext context) => MediaCard(
+        image: album.image,
+        title: album.title ?? '',
+        subtitle: album.artistString,
+        size: size,
+        onTap: () => openItem(context, album),
+        onHold: () => MenuSheet().defaultAlbumMenu(album, context: context),
+      );
+}
+
+class PlaylistCard extends StatelessWidget {
+  final Playlist playlist;
+  final double size;
+  final VoidCallback? onTap;
+  const PlaylistCard(this.playlist, {this.size = 136, this.onTap, super.key});
+
+  @override
+  Widget build(BuildContext context) => MediaCard(
+        image: playlist.image,
+        title: playlist.title ?? '',
+        subtitle: [
+          describeTracks(playlist.trackCount, playlist.tracks),
+          if (size >= 180) formatLength(playlist.duration),
+        ].where((s) => s.isNotEmpty).join(', '),
+        size: size,
+        onTap: onTap ?? () => openItem(context, playlist),
+        onHold: () =>
+            MenuSheet().defaultPlaylistMenu(playlist, context: context),
+      );
+}
+
+class ArtistCard extends StatelessWidget {
+  final Artist artist;
+  final double size;
+  const ArtistCard(this.artist, {this.size = 136, super.key});
+
+  @override
+  Widget build(BuildContext context) => MediaCard(
+        image: artist.image,
+        title: artist.name ?? '',
+        isRound: true,
+        size: size,
+        onTap: () => openItem(context, artist),
+        onHold: () => MenuSheet().defaultArtistMenu(artist, context: context),
+      );
+}
+
+class ShowCard extends StatelessWidget {
+  final Show show;
+  final double size;
+  const ShowCard(this.show, {this.size = 136, super.key});
+
+  @override
+  Widget build(BuildContext context) => MediaCard(
+        image: show.image,
+        title: show.name ?? '',
+        subtitle: show.authors,
+        size: size,
+        onTap: () => openItem(context, show),
+        onHold: () => MenuSheet().showMenu(show, context: context),
+      );
+}
+
+class SmartTrackListTile extends StatelessWidget {
+  final SmartTrackList smartTrackList;
+  final VoidCallback? onTap;
+  final double size;
+  const SmartTrackListTile(this.smartTrackList,
+      {super.key, this.onTap, this.size = 136});
+
+  @override
+  Widget build(BuildContext context) => MediaCard(
+        image: smartTrackList.image,
+        title: smartTrackList.title ?? '',
+        subtitle: smartTrackList.subtitle,
+        size: size,
+        onTap: onTap,
+      );
+}
+
+class FlowTrackListTile extends StatelessWidget {
+  final DeezerFlow deezerFlow;
+  final VoidCallback? onTap;
+  const FlowTrackListTile(this.deezerFlow, {super.key, this.onTap});
+
+  @override
+  Widget build(BuildContext context) => MediaCard(
+        image: deezerFlow.image,
+        title: deezerFlow.title ?? '',
+        isRound: true,
+        size: 96,
+        onTap: onTap,
+      );
+}
+
+/// Colored tile of a genre or a mood.
+class ChannelTile extends StatelessWidget {
+  final DeezerChannel channel;
+  final VoidCallback? onTap;
+
+  /// Fills its cell of a grid when null
+  final double? width;
+  const ChannelTile(this.channel, {super.key, this.onTap, this.width = 172});
+
+  static const double height = 96;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        InkWell(
-          onLongPress: widget.onHold,
-          onTap: widget.onTap,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+    final Color color =
+        channel.backgroundColor ?? AlchemyPalette.of(context).surface;
+    final Color text = color.computeLuminance() > 0.32
+        ? Color.lerp(color, AlchemyColors.night, 0.82)!
+        : Colors.white;
+    return Material(
+      color: color,
+      clipBehavior: Clip.antiAlias,
+      borderRadius: BorderRadius.circular(22),
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          width: width,
+          height: height,
+          child: Stack(
+            clipBehavior: Clip.hardEdge,
             children: [
-              ListTile(
-                contentPadding: widget.padding,
-                dense: true,
-                title: Text(
-                  widget.episode.title ?? '',
-                  maxLines: 2,
-                  overflow: TextOverflow.clip,
-                  style: TextStyle(
-                      fontWeight: nowPlaying != PlayingState.NONE
-                          ? FontWeight.bold
-                          : null),
-                ),
-                leading: Stack(
-                  children: [
-                    CachedImage(
-                      url: widget.episode.image?.full ?? '',
-                      width: 48,
-                      rounded: true,
+              if (channel.backgroundImage != null)
+                PositionedDirectional(
+                  end: -12,
+                  bottom: -14,
+                  child: ClipOval(
+                    child: CachedImage(
+                      url: channel.backgroundImage!
+                          .customUrl('240', '240', quality: '80'),
+                      width: 74,
+                      height: 74,
                     ),
-                    if (nowPlaying == PlayingState.PLAYING)
-                      Container(
-                        width: 48,
-                        height: 48,
-                        color: Colors.black.withAlpha(30),
-                        child: Center(
-                            child: Lottie.asset(
-                                'assets/animations/playing_wave.json',
-                                repeat: true,
-                                frameRate: FrameRate(60),
-                                fit: BoxFit.cover,
-                                width: 40,
-                                height: 40)),
-                      ),
-                    if (nowPlaying == PlayingState.PAUSED)
-                      Container(
-                        width: 48,
-                        height: 48,
-                        color: Colors.black.withAlpha(30),
-                        child: Center(
-                            child: Lottie.asset(
-                                'assets/animations/pausing_wave.json',
-                                repeat: false,
-                                frameRate: FrameRate(60),
-                                fit: BoxFit.cover,
-                                width: 40,
-                                height: 40)),
-                      ),
-                  ],
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_isOffline)
-                      IconButton(
-                          onPressed: () {
-                            if (mounted) {
-                              setState(() {
-                                _isOffline = false;
-                              });
-                            }
-                            downloadManager
-                                .removeOfflineEpisodes([widget.episode]);
-                          },
-                          icon: Icon(AlchemyIcons.download_fill)),
-                    if (!_isOffline)
-                      IconButton(
-                          onPressed: () async {
-                            if (mounted) {
-                              setState(() {
-                                _isOffline = true;
-                              });
-                            }
-                            bool off = await downloadManager
-                                .addOfflineEpisode(widget.episode);
-                            if (mounted) {
-                              setState(() {
-                                _isOffline = off;
-                              });
-                            }
-                          },
-                          icon: Icon(AlchemyIcons.download)),
-                    if (widget.episode.isExplicit ?? false)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 2.0),
-                        child: Icon(AlchemyIcons.explicit),
-                      ),
-                    widget.trailing ??
-                        IconButton(
-                            onPressed: () => showModalBottomSheet(
-                                  backgroundColor: Colors.transparent,
-                                  useRootNavigator: true,
-                                  isScrollControlled: true,
-                                  context: context,
-                                  builder: (BuildContext context) {
-                                    return DraggableScrollableSheet(
-                                      initialChildSize: 0.3,
-                                      minChildSize: 0.3,
-                                      maxChildSize: 0.9,
-                                      expand: false,
-                                      builder: (context,
-                                          ScrollController scrollController) {
-                                        return Container(
-                                          padding: EdgeInsets.symmetric(
-                                              vertical: 12.0),
-                                          clipBehavior: Clip.hardEdge,
-                                          decoration: BoxDecoration(
-                                            color: Theme.of(context)
-                                                .scaffoldBackgroundColor,
-                                            border: Border.all(
-                                                color: Colors.transparent),
-                                            borderRadius: BorderRadius.only(
-                                              topLeft: Radius.circular(18),
-                                              topRight: Radius.circular(18),
-                                            ),
-                                          ),
-                                          // Use ListView instead of SingleChildScrollView for scrollable content
-                                          child: ListView(
-                                            controller:
-                                                scrollController, // Important: Connect ScrollController
-                                            children: [
-                                              ListTile(
-                                                leading: Container(
-                                                  clipBehavior: Clip.hardEdge,
-                                                  decoration: ShapeDecoration(
-                                                    shape:
-                                                        SmoothRectangleBorder(
-                                                      borderRadius:
-                                                          SmoothBorderRadius(
-                                                        cornerRadius: 10,
-                                                        cornerSmoothing: 0.6,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  child: CachedImage(
-                                                    url: widget.episode.image
-                                                            ?.full ??
-                                                        '',
-                                                  ),
-                                                ),
-                                                title: Text(
-                                                    widget.episode.title ?? ''),
-                                                subtitle: Text(widget.episode
-                                                        .durationString +
-                                                    ' | ' +
-                                                    (widget.episode
-                                                            .publishedDate ??
-                                                        '')),
-                                              ),
-                                              Padding(
-                                                padding: EdgeInsets.all(16.0),
-                                                child: Text(widget
-                                                        .episode.description ??
-                                                    ''),
-                                              ),
-                                              ListTile(
-                                                title: Text('Share'.i18n),
-                                                leading:
-                                                    const Icon(Icons.share),
-                                                onTap: () async {
-                                                  SharePlus.instance.share(
-                                                    ShareParams(
-                                                      text:
-                                                          'https://deezer.com/episode/${widget.episode.id}',
-                                                    ),
-                                                  );
-                                                },
-                                              ),
-                                            ],
-                                          ),
-                                        );
-                                      },
-                                    );
-                                  },
-                                ),
-                            icon: Icon(AlchemyIcons.more_vert)),
-                  ],
-                ),
-              ),
-              if (widget.episode.description != null)
-                Padding(
-                  padding: widget.padding ??
-                      EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
-                  child: Text(
-                    widget.episode.description ?? '',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.justify,
-                    style: TextStyle(
-                        color: Theme.of(context)
-                            .textTheme
-                            .titleMedium
-                            ?.color
-                            ?.withAlpha(230)),
                   ),
                 ),
-              Padding(
-                padding:
-                    widget.padding ?? const EdgeInsets.fromLTRB(16, 4, 0, 0),
-                child: Row(
-                  mainAxisSize: MainAxisSize.max,
-                  children: [
-                    Text(
-                      '${widget.episode.publishedDate} ● ${widget.episode.durationString}',
-                      textAlign: TextAlign.left,
-                      style: TextStyle(
-                          fontSize: 12.0,
-                          fontWeight: FontWeight.bold,
-                          color: Theme.of(context)
-                              .textTheme
-                              .titleMedium
-                              ?.color
-                              ?.withAlpha(150)),
-                    ),
-                  ],
+              PositionedDirectional(
+                start: 15,
+                end: 15,
+                top: 13,
+                child: Text(
+                  channel.title ?? '',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 16,
+                    height: 1.2,
+                    fontWeight: FontWeight.w700,
+                    color: text,
+                  ),
                 ),
               ),
             ],
           ),
         ),
-        const Divider(),
-      ],
+      ),
     );
-  }
-}
-
-class LargePlaylistTile extends StatelessWidget {
-  final Playlist playlist;
-  final VoidCallback? onTap;
-
-  const LargePlaylistTile(this.playlist, {this.onTap, super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-        padding: EdgeInsets.symmetric(
-            horizontal: MediaQuery.of(context).size.width * 0.02),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.start,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            InkWell(
-              borderRadius: BorderRadius.circular(30),
-              onTap: onTap ??
-                  () => Navigator.of(context).push(MaterialPageRoute(
-                      builder: (context) => PlaylistDetails(playlist))),
-              onLongPress: () {
-                MenuSheet m = MenuSheet();
-                m.defaultPlaylistMenu(playlist, context: context);
-              },
-              child: Container(
-                clipBehavior: Clip.hardEdge,
-                decoration: ShapeDecoration(
-                  shape: SmoothRectangleBorder(
-                    borderRadius: SmoothBorderRadius(
-                      cornerRadius: 30,
-                      cornerSmoothing: 0.8,
-                    ),
-                  ),
-                ),
-                child: CachedImage(
-                  url: playlist.image?.fullUrl ?? '',
-                  height: 160,
-                  width: 160,
-                ),
-              ),
-            ),
-            SizedBox(
-              width: 160,
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 2.0, vertical: 6.0),
-                child: Text(playlist.title ?? '',
-                    overflow: TextOverflow.ellipsis,
-                    maxLines: 1,
-                    textAlign: TextAlign.center,
-                    style:
-                        TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-              ),
-            ),
-          ],
-        ));
-  }
-}
-
-class LargeAlbumTile extends StatelessWidget {
-  final Album album;
-
-  const LargeAlbumTile(this.album, {super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-        padding: EdgeInsets.symmetric(
-            horizontal: MediaQuery.of(context).size.width * 0.02),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.start,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            InkWell(
-              borderRadius: BorderRadius.circular(30),
-              onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (context) => AlbumDetails(album))),
-              onLongPress: () {
-                MenuSheet m = MenuSheet();
-                m.defaultAlbumMenu(album, context: context);
-              },
-              child: Container(
-                clipBehavior: Clip.hardEdge,
-                decoration: ShapeDecoration(
-                  shape: SmoothRectangleBorder(
-                    borderRadius: SmoothBorderRadius(
-                      cornerRadius: 30,
-                      cornerSmoothing: 0.8,
-                    ),
-                  ),
-                ),
-                child: CachedImage(
-                  url: album.image?.fullUrl ?? '',
-                  height: 160,
-                  width: 160,
-                ),
-              ),
-            ),
-            SizedBox(
-                width: 160,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 2.0, vertical: 6.0),
-                  child: Text(album.title ?? '',
-                      overflow: TextOverflow.ellipsis,
-                      maxLines: 1,
-                      textAlign: TextAlign.center,
-                      style:
-                          TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                )),
-            SizedBox(
-                width: 160,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 4.0),
-                  child: Text('By '.i18n + (album.artistString ?? ''),
-                      maxLines: 1,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: Settings.secondaryText, fontSize: 8)),
-                )),
-            if (album.releaseDate != null)
-              SizedBox(
-                  width: 160,
-                  child: Padding(
-                    padding:
-                        EdgeInsets.symmetric(horizontal: 4.0, vertical: 2.0),
-                    child: Text('Out on '.i18n + (album.releaseDate ?? ''),
-                        maxLines: 1,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                            color: Settings.secondaryText, fontSize: 8)),
-                  )),
-          ],
-        ));
   }
 }

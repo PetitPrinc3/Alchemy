@@ -5,10 +5,10 @@
 [![Latest commit](https://img.shields.io/github/last-commit/PetitPrinc3/Alchemy)](../../commit/master)
 [![License](https://img.shields.io/github/license/PetitPrinc3/Deezer?flat)](./LICENSE)
 
-[![Flutter](https://img.shields.io/badge/Flutter-v3.35.1-blue?logo=flutter)](https://flutter.dev/)
-[![Dart](https://img.shields.io/badge/Dart-v3.9.0-blue?logo=dart)](https://dart.dev/)
+[![Flutter](https://img.shields.io/badge/Flutter-v3.50.4-blue?logo=flutter)](https://flutter.dev/)
+[![Dart](https://img.shields.io/badge/Dart-v3.14.4-blue?logo=dart)](https://dart.dev/)
 [![Android API](https://img.shields.io/badge/Android%20API-35-green?logo=android)](https://developer.android.com/about/versions/14)
-[![Java JDK](https://img.shields.io/badge/Java%20JDK-17-blue?logo=openjdk)](https://openjdk.java.net/projects/jdk/17/)
+[![Java JDK](https://img.shields.io/badge/Java%20JDK-25-blue?logo=openjdk)](https://openjdk.java.net/projects/jdk/25/)
 
 ---
 
@@ -28,6 +28,9 @@
 *   Like, save, and add your favorite tracks to your own playlists;
 *   Sing along to the songs you love with synchronized lyrics;
 *   Download tracks, playlists, and albums for offline listening;
+*   Keep going without a network: library, search, lyrics, mixes, blind tests, favorites and playlists all work offline, and your changes are sent once online;
+*   Play from the home screen with two widgets, from your car with Android Auto, and from the notification;
+*   Set the liquid of the player as an animated wallpaper: it rises with the song on your lock screen;
 *   Challenge yourself with playlist-based blind tests;
 *   Identify the music around you with ACR Cloud song recognition;
 *   Export downloaded tracks to local storage;
@@ -54,8 +57,7 @@ Get Alchemy running: Follow [these instructions](./HOWTO.md) to compile it yours
 
 ## :lady_beetle: Bugs
 
-*   The transition between the player bar and player screen is awkward and should be replaced with a Deezer-like transition;
-*   There is an awkward display bug in the details screen and with the player bar in landscape mode due to the use of SafeAreas and ListTiles;
+*   There is an awkward display bug in the details screen in landscape mode due to the use of SafeAreas and ListTiles;
 *   Some home tiles are not and will not be implemented (Concerts, Did you know, Original videos, ...);
 *   [Tell me!](https://github.com/PetitPrinc3/Deezer/issues)
 

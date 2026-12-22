@@ -1,0 +1,19 @@
+name: alchemy_surfaces
+description: Alchemy outside of its screens - widgets, live wallpaper, Android Auto covers.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: definitely.not.deezer.surfaces
+        pluginClass: SurfacesPlugin

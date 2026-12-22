@@ -1,157 +1,105 @@
-import 'package:alchemy/api/deezer.dart';
-import 'package:alchemy/api/definitions.dart';
-import 'package:alchemy/fonts/alchemy_icons.dart';
-import 'package:alchemy/main.dart';
-import 'package:alchemy/translations.i18n.dart';
-import 'package:alchemy/ui/elements.dart';
-import 'package:alchemy/ui/tiles.dart';
-import 'package:alchemy/utils/connectivity.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:logging/logging.dart';
+
+import '../api/deezer.dart';
+import '../api/definitions.dart';
+import '../fonts/line_icons.dart';
+import '../translations.i18n.dart';
+import '../utils/connectivity.dart';
+import 'components.dart';
+import 'elements.dart';
+import 'tiles.dart';
 
 class NotificationScreen extends StatefulWidget {
   final List<DeezerNotification> notifications;
   const NotificationScreen(this.notifications, {super.key});
 
   @override
-  _NotificationScreen createState() => _NotificationScreen();
+  State<NotificationScreen> createState() => _NotificationScreenState();
 }
 
-class _NotificationScreen extends State<NotificationScreen> {
-  List<DeezerNotification> notifications = [];
+class _NotificationScreenState extends State<NotificationScreen> {
+  late final List<DeezerNotification> _items = List.of(widget.notifications);
   bool _isLoading = false;
-  bool _online = true;
-  final ScrollController _scrollController = ScrollController();
-
-  void _load() async {
-    if (mounted) {
-      setState(() {
-        _isLoading = true;
-      });
-    }
-
-    bool online = await isConnected();
-
-    if (mounted) {
-      setState(() {
-        _online = online;
-      });
-    }
-
-    List<DeezerNotification> noti = await deezerAPI.getNotifications();
-
-    if (mounted) {
-      setState(() {
-        notifications = noti;
-        _isLoading = false;
-      });
-    }
-
-    _readAll();
-  }
-
-  void _readAll() async {
-    await deezerAPI.callGwApi(
-      'appnotif_markAllAsRead',
-    );
-  }
-
-  void _loadMore() async {
-    List<DeezerNotification> nextNotifications =
-        await deezerAPI.getNotifications(lastId: notifications.last.id);
-    if (mounted) {
-      setState(() {
-        notifications.addAll(nextNotifications);
-      });
-    }
-  }
+  bool _isComplete = false;
+  bool _hasFailed = false;
 
   @override
   void initState() {
-    if (widget.notifications.isNotEmpty && mounted) {
-      setState(() {
-        notifications = widget.notifications;
-      });
-      _readAll();
-    } else {
-      _load();
-    }
-
-    _scrollController.addListener(() {
-      double off = _scrollController.position.maxScrollExtent * 0.90;
-      if (_scrollController.position.pixels > off) {
-        _loadMore();
-      }
-    });
-
     super.initState();
+    if (_items.isEmpty) {
+      _loadMore();
+    } else {
+      _markAllAsRead();
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_isLoading || _isComplete) return;
+    setState(() {
+      _isLoading = true;
+      _hasFailed = false;
+    });
+    List<DeezerNotification> items = const [];
+    bool hasFailed = false;
+    try {
+      if (await isConnected()) {
+        items = await deezerAPI.getNotifications(lastId: _items.lastOrNull?.id);
+      } else {
+        hasFailed = true;
+      }
+    } catch (e) {
+      Logger.root.info('Notifications not loaded: $e');
+      hasFailed = true;
+    }
+    if (!mounted) return;
+    setState(() {
+      _isLoading = false;
+      _hasFailed = hasFailed;
+      _isComplete = !hasFailed && items.isEmpty;
+      _items.addAll(items);
+    });
+    if (!hasFailed) await _markAllAsRead();
+  }
+
+  Future<void> _markAllAsRead() async {
+    try {
+      await deezerAPI.callGwApi('appnotif_markAllAsRead');
+    } catch (_) {
+      // Next time
+    }
   }
 
   @override
-  Widget build(BuildContext context) {
-    SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-    ));
-    return Scaffold(
-      appBar: FreezerAppBar('Notifications'),
-      body: _online
-          ? _isLoading
-              ? SplashScreen()
-              : ListView.builder(
-                  controller: _scrollController,
-                  itemCount: notifications.length,
-                  itemBuilder: (context, int i) => NotificationTile(
-                        notifications[i],
-                        onTap: () {
-                          openScreenByURL(notifications[i].url ?? '');
-                        },
-                      ))
-          : Center(
-              child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: 16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.max,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Icon(
-                      AlchemyIcons.warning,
-                      size: 30,
-                      color: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.color
-                          ?.withAlpha(150),
-                    ),
-                    Text(
-                      'Oops, we are offline'.i18n,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                          color: Theme.of(context)
-                              .textTheme
-                              .titleMedium
-                              ?.color
-                              ?.withAlpha(150),
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold),
-                    ),
-                    Text(
-                      'Notifications are only available if you are connected to the internet.'
-                          .i18n,
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: Theme.of(context)
-                            .textTheme
-                            .titleMedium
-                            ?.color
-                            ?.withAlpha(150),
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
+  Widget build(BuildContext context) => Scaffold(
+        appBar: FreezerAppBar('Notifications'.i18n),
+        body: _items.isEmpty && !_isLoading
+            ? _hasFailed
+                ? StatusView.unavailable(onRetry: _loadMore)
+                : StatusView(
+                    icon: LineIcons.bell,
+                    title: 'No notifications'.i18n,
+                    message:
+                        'New releases of the artists you love show up here.'
+                            .i18n,
+                  )
+            : NotificationListener<ScrollNotification>(
+                onNotification: (scroll) {
+                  if (scroll.metrics.extentAfter < 500) _loadMore();
+                  return false;
+                },
+                child: ListView.builder(
+                  itemCount: _items.length + 1,
+                  itemBuilder: (context, i) => i < _items.length
+                      ? NotificationTile(
+                          _items[i],
+                          onTap: () => openScreenByURL(_items[i].url ?? ''),
+                        )
+                      : Column(children: [
+                          if (_isLoading) const LoadingRows(count: 4),
+                          const MiniBarSpace(),
+                        ]),
                 ),
               ),
-            ),
-    );
-  }
+      );
 }
