@@ -6,6 +6,7 @@ import '../api/deezer.dart';
 import '../api/deezer_login.dart';
 import '../fonts/line_icons.dart';
 import '../settings.dart';
+import '../startup.dart';
 import '../translations.i18n.dart';
 import '../utils/network.dart';
 import 'components.dart';
@@ -14,9 +15,25 @@ import 'logo.dart';
 import 'theme.dart';
 import 'wave.dart';
 
+/// Logs in from inside the app, used without an account until then.
+Future<void> openLogin(BuildContext context) =>
+    Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
+      builder: (context) => LoginWidget(
+        canSkip: false,
+        callback: () {
+          Navigator.of(context).pop();
+          inBackground('session', startSession);
+        },
+      ),
+    ));
+
 class LoginWidget extends StatefulWidget {
   final VoidCallback? callback;
-  const LoginWidget({required this.callback, super.key});
+
+  /// Whether the app can be used without an account from here: not when it
+  /// already is
+  final bool canSkip;
+  const LoginWidget({required this.callback, this.canSkip = true, super.key});
 
   @override
   State<LoginWidget> createState() => _LoginWidgetState();
@@ -53,7 +70,9 @@ class _LoginWidgetState extends State<LoginWidget> {
       deezerAPI.keyBag.arl = token;
       switch (await deezerAPI.signIn()) {
         case SignInResult.success:
-          settings.arl = token;
+          settings
+            ..arl = token
+            ..withoutAccount = false;
           await settings.save();
         case SignInResult.refused:
           error = 'Deezer refused this session. Please log in again.'.i18n;
@@ -80,6 +99,12 @@ class _LoginWidgetState extends State<LoginWidget> {
     message: error,
     action: 'OK'.i18n,
   );
+
+  Future<void> _withoutAccount() async {
+    settings.withoutAccount = true;
+    await settings.save();
+    widget.callback?.call();
+  }
 
   Future<void> _withEmail() async {
     final String? arl = await Navigator.of(
@@ -160,9 +185,10 @@ class _LoginWidgetState extends State<LoginWidget> {
                           ),
                         const SizedBox(height: 26),
                         if (_isBusy)
-                          const SizedBox(
-                            height: 172,
-                            child: Center(child: CircularProgressIndicator()),
+                          SizedBox(
+                            height: widget.canSkip ? 232 : 172,
+                            child: const Center(
+                                child: CircularProgressIndicator()),
                           )
                         else ...[
                           SizedBox(
@@ -188,6 +214,17 @@ class _LoginWidgetState extends State<LoginWidget> {
                               child: Text('Use a session token'.i18n),
                             ),
                           ),
+                          if (widget.canSkip) ...[
+                            const SizedBox(height: 8),
+                            SizedBox(
+                              height: 52,
+                              child: TextButton(
+                                onPressed: _withoutAccount,
+                                child:
+                                    Text('Only play the files of this phone'.i18n),
+                              ),
+                            ),
+                          ],
                         ],
                         const SizedBox(height: 14),
                         Text(

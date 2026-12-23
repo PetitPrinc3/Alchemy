@@ -98,6 +98,19 @@ void main() {
     expect(network.isOnline, true);
   });
 
+  test('without an account, nothing is tried until logging in', () async {
+    network.startWithoutAccount();
+    expect(network.isKnown, true);
+    expect(network.reason, OfflineReason.noAccount);
+    changes.add(null);
+    network.reportFailure();
+    await wait(80);
+    expect(signIns, 0);
+    expect(network.reason, OfflineReason.noAccount);
+    await network.start();
+    expect(network.isOnline, true);
+  });
+
   test('a refused session is not a network problem', () async {
     session = SignInResult.refused;
     await network.start();

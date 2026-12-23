@@ -16,7 +16,7 @@ NAMES = dict(
     ic_download='download', ic_heart='heart', ic_heart_fill='heart_fill',
     ic_heart_gold='heart_fill', ic_heart_on_gold='heart_fill',
     ic_history='arrow_time', ic_home='house', ic_library='library',
-    ic_next='skip_next_fill', ic_offline='offline', ic_pause='pause',
+    ic_next='skip_next_fill', ic_offline='offline', ic_pause='pause', ic_phone='phone',
     ic_play='play', ic_playlist='note_list', ic_podcast='podcast',
     ic_previous='skip_back', ic_search='search', ic_shuffle='shuffle',
     ic_shuffle_on='shuffle_active', ic_wave='flow', ic_wave_on_liquid='flow')

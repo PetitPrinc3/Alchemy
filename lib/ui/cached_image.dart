@@ -4,6 +4,8 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:alchemy_surfaces/phone_music.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:photo_view/photo_view.dart';
@@ -57,6 +59,36 @@ class ImagesDatabase {
     return p.join(_offlineDirectory!, '$hash.jpg');
   }
 
+  // ---- Covers inside the files of the phone: phone://cover/ID-DATE ----
+
+  static final RegExp _phoneCover = RegExp(r'^phone://\w+/(\d+)-(\d+)$');
+  static bool isPhoneCover(String url) => url.startsWith('phone:');
+
+  /// Null for the files that have none
+  final Map<String, String?> _phoneCovers = {};
+  final Map<String, Future<String?>> _phoneRequests = {};
+
+  bool isWithoutCover(String url) =>
+      _phoneCovers.containsKey(url) && _phoneCovers[url] == null;
+
+  /// Path of a picture taken out of a file, null if there is none.
+  Future<String?> phoneCover(String url) async {
+    if (_phoneCovers.containsKey(url)) return _phoneCovers[url];
+    return _phoneRequests[url] ??= _readPhoneCover(url).whenComplete(() {
+      _phoneRequests.remove(url);
+    });
+  }
+
+  Future<String?> _readPhoneCover(String url) async {
+    final RegExpMatch? address = _phoneCover.firstMatch(url);
+    if (address == null) return null;
+    return _phoneCovers[url] = await PhoneMusic()
+        .cover(int.parse(address[1]!), int.parse(address[2]!));
+  }
+
+  /// The same, if it was already read
+  String? knownPhoneCover(String url) => _phoneCovers[url];
+
   // https://e-cdns-images.dzcdn.net/images/cover/HASH/1000x1000-000000-80-0-0.jpg
   static String? _imageHash(String url) {
     final Uri? uri = Uri.tryParse(url);
@@ -75,6 +107,7 @@ class ImagesDatabase {
 
   ImageProvider getProvider(String url) {
     if (url.isEmpty) return const AssetImage('assets/cover.jpg');
+    if (isPhoneCover(url)) return PhoneCover(url);
     if (!url.startsWith('http')) return AssetImage(url);
     final String? offline = offlinePath(url);
     if (offline != null) return FileImage(File(offline));
@@ -141,6 +174,39 @@ class ImagesDatabase {
       Color((await colorsOf(url)).accent);
 }
 
+/// Picture inside a music file of the phone, read when it is first shown.
+@immutable
+class PhoneCover extends ImageProvider<PhoneCover> {
+  final String url;
+  const PhoneCover(this.url);
+
+  @override
+  Future<PhoneCover> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(
+          PhoneCover key, ImageDecoderCallback decode) =>
+      MultiFrameImageStreamCompleter(
+        codec: _read(decode),
+        scale: 1,
+        debugLabel: url,
+      );
+
+  Future<ui.Codec> _read(ImageDecoderCallback decode) async {
+    final String? path = await imagesDatabase.phoneCover(url);
+    if (path == null) throw StateError('No cover in this file: $url');
+    return decode(await ui.ImmutableBuffer.fromUint8List(
+        await File(path).readAsBytes()));
+  }
+
+  @override
+  bool operator ==(Object other) => other is PhoneCover && other.url == url;
+
+  @override
+  int get hashCode => url.hashCode;
+}
+
 class CachedImage extends StatelessWidget {
   final String url;
   final double? width;
@@ -201,6 +267,20 @@ class CachedImage extends StatelessWidget {
         gaplessPlayback: true,
         errorBuilder: (context, error, stackTrace) => _fallback(decodeWidth),
       );
+    } else if (ImagesDatabase.isPhoneCover(url)) {
+      image = imagesDatabase.isWithoutCover(url)
+          ? _fallback(decodeWidth)
+          : Image(
+              image: ResizeImage(PhoneCover(url), width: decodeWidth),
+              width: width,
+              height: height,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              frameBuilder: (context, child, frame, _) =>
+                  frame == null ? _fallback(decodeWidth, full: fullThumb) : child,
+              errorBuilder: (context, error, stackTrace) =>
+                  _fallback(decodeWidth),
+            );
     } else if (!url.startsWith('http')) {
       image = Image.asset(
         url.isNotEmpty ? url : 'assets/cover.jpg',

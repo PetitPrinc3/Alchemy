@@ -2,6 +2,48 @@
 /// on the key, in English.
 const additions = {
   'fr-fr': {
+    '"%s" will be deleted. The files stay on the phone.':
+        '« %s » sera supprimée. Les fichiers restent sur le téléphone.',
+    'Keep it on this phone': 'La garder sur ce téléphone',
+    'Can mix your files and tracks from Deezer. Not sent to your account.':
+        'Peut mélanger vos fichiers et des titres de Deezer. N’est pas envoyée à votre compte.',
+    'Search in my files': 'Rechercher dans mes fichiers',
+    'On this phone': 'Sur ce téléphone',
+    'Play your own files': 'Écoutez vos propres fichiers',
+    'This file is no longer on the phone.':
+        'Ce fichier n’est plus sur le téléphone.',
+    'Your own music': 'Votre propre musique',
+    'Alchemy can play the music files of this phone. The files never leave it.':
+        'Alchemy peut lire les fichiers musicaux de ce téléphone. Ils n’en sortent jamais.',
+    'A mix of your files, led by what you love.':
+        'Un mix de vos fichiers, guidé par vos favoris.',
+    'Only play the files of this phone':
+        'Écouter seulement les fichiers du téléphone',
+    'Show short files': 'Afficher les fichiers courts',
+    'Under 30 seconds: sounds, voice messages...':
+        'Moins de 30 secondes : sons, messages vocaux…',
+    'Hidden folder': 'Dossier masqué',
+    'Show': 'Afficher',
+    'Look for new files': 'Chercher de nouveaux fichiers',
+    'Alchemy can also play the music files of this phone, next to Deezer. The files never leave it.':
+        'Alchemy peut aussi lire les fichiers musicaux de ce téléphone, à côté de Deezer. Ils n’en sortent jamais.',
+    'Android no longer asks for this permission. Allow access to music in the settings of the app.':
+        'Android ne propose plus cette autorisation. Autorisez l’accès à la musique dans les réglages de l’application.',
+    'Allow access': 'Autoriser l’accès',
+    'Open the settings': 'Ouvrir les réglages',
+    'No music on this phone': 'Pas de musique sur ce téléphone',
+    'Copy files to the Music folder: they will show up here on their own.':
+        'Copiez des fichiers dans le dossier Music : ils apparaîtront ici tout seuls.',
+    'Those made here stay on this phone. They can mix your files and tracks from Deezer.':
+        'Celles créées ici restent sur ce téléphone. Elles peuvent mélanger vos fichiers et des titres de Deezer.',
+    '%a albums, %b artists': '%a albums, %b artistes',
+    'Folders': 'Dossiers',
+    'Hide this folder': 'Masquer ce dossier',
+    'It can be shown again from the settings of this page.':
+        'Il peut être réaffiché depuis les réglages de cette page.',
+    'To play music from Deezer too': 'Pour écouter aussi la musique de Deezer',
+    'Various artists': 'Artistes divers',
+    'Favorites on this phone': 'Favoris sur ce téléphone',
     'Resume': 'Reprendre',
     'Start from the beginning': 'Reprendre depuis le début',
     'Listened to': 'Écouté',
@@ -345,10 +387,12 @@ const additions = {
     'Turn off': 'Désactiver',
     'Use a session token': 'Utiliser un jeton de session',
     'Uses more data and space': 'Consomme plus de données et d’espace',
+    'No APK for this version: build it from the source code.':
+        'Pas d’APK pour cette version : compilez-la depuis le code source.',
     'Waiting for a connection.': 'En attente de connexion.',
     'Wave on the lock screen': 'La vague sur l’écran verrouillé',
     'Welcome to Alchemy': 'Bienvenue dans Alchemy',
-    'What is playing ?': 'Quel est ce titre ?',
+    'What is playing?': 'Quel est ce titre ?',
     'What you download shows up here while it arrives.':
         'Vos téléchargements apparaissent ici pendant leur arrivée.',
     'What you listen to offline is sent later':

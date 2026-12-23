@@ -12,6 +12,7 @@ import '../api/download.dart';
 import '../api/episode_progress.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
+import '../api/phone_library.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
@@ -21,6 +22,7 @@ import 'components.dart';
 import 'detail_page.dart';
 import 'details_screens.dart';
 import 'menu.dart';
+import 'phone_screen.dart';
 import 'theme.dart';
 
 /// Opens an album, a playlist, an artist or a podcast.
@@ -97,7 +99,7 @@ mixin LiveTrack<T extends StatefulWidget> on State<T> {
             ? PlayingState.PLAYING
             : PlayingState.PAUSED;
     progress = downloadManager.progress.value[liveId];
-    isOnDevice = offlineLibrary.hasTrack(liveId);
+    isOnDevice = musicLibrary.isOnDevice(liveId);
     isPlayable = musicLibrary.isPlayable(liveId);
     isLoved = liveId != null && cache.checkTrackFavorite(Track(id: liveId));
   }
@@ -127,6 +129,14 @@ void tellNotDownloaded() => Fluttertoast.showToast(
       msg: 'Not downloaded: available again once online.'.i18n,
       gravity: ToastGravity.BOTTOM,
     );
+
+/// Says why a track does nothing.
+void tellNotPlayable(String? id) => PhoneLibrary.owns(id)
+    ? Fluttertoast.showToast(
+        msg: 'This file is no longer on the phone.'.i18n,
+        gravity: ToastGravity.BOTTOM,
+      )
+    : tellNotDownloaded();
 
 // ---- Rows ----
 
@@ -266,8 +276,12 @@ class TrackTile extends StatefulWidget {
   final Widget? trailing;
   final EdgeInsetsGeometry? padding;
 
+  /// Whether to tell what is a file of the phone. Not where everything is one.
+  final bool showOrigin;
+
   const TrackTile(
     this.track, {
+    this.showOrigin = true,
     this.onTap,
     this.onHold,
     this.trailing,
@@ -338,7 +352,10 @@ class _TrackTileState extends State<TrackTile> with LiveTrack {
                 : Theme.of(context).primaryColor,
             subtitle: track.artistString,
             badges: [
-              if (isOnDevice) const DownloadedIcon(),
+              if (PhoneLibrary.owns(track.id)) ...[
+                if (widget.showOrigin) const PhoneIcon(),
+              ] else if (isOnDevice)
+                const DownloadedIcon(),
               if (track.explicit ?? false)
                 Icon(
                   LineIcons.explicit,
@@ -348,7 +365,9 @@ class _TrackTileState extends State<TrackTile> with LiveTrack {
                 ),
             ],
             padding: widget.padding,
-            onTap: isPlayable ? widget.onTap : tellNotDownloaded,
+            onTap: isPlayable
+                ? widget.onTap
+                : () => tellNotPlayable(track.id),
             onHold: _openMenu,
             trailing: widget.trailing ?? _end(track),
           ),
@@ -376,7 +395,7 @@ class _TrackTileState extends State<TrackTile> with LiveTrack {
 String describeTracks(int? total, List<Track>? tracks) {
   final int count = total ?? tracks?.length ?? 0;
   if (count == 0) return '';
-  final int here = offlineLibrary.countAvailable(tracks);
+  final int here = musicLibrary.countOnDevice(tracks);
   return network.isOffline && here > 0 && here < count
       ? '%a of %b tracks'
           .i18n
@@ -468,7 +487,10 @@ class PlaylistTile extends StatelessWidget {
           title: playlist.title ?? '',
           subtitle: _subtitle,
           badges: [
-            if (offlineLibrary.hasPlaylist(playlist.id)) const DownloadedIcon(),
+            if (PhoneLibrary.owns(playlist.id))
+              const PhoneIcon()
+            else if (offlineLibrary.hasPlaylist(playlist.id))
+              const DownloadedIcon(),
           ],
           padding: padding,
           trailing: trailing,

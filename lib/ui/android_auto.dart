@@ -7,10 +7,14 @@ import '../api/deezer.dart';
 import '../api/definitions.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
+import '../api/phone_library.dart';
 import '../service/audio_service.dart';
 import '../startup.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
+import '../utils/network.dart';
+import 'cached_image.dart';
+import 'phone_screen.dart';
 import '../utils/text_search.dart';
 
 /// What the car shows. Works without a network, and without the app being open.
@@ -45,7 +49,10 @@ class AndroidAuto {
           _folder('albums', 'Albums'.i18n, 'ic_album'),
           _folder('artists', 'Artists'.i18n, 'ic_artist'),
           _folder('shows', 'Podcasts'.i18n, 'ic_podcast'),
+          if (!phoneLibrary.isEmpty)
+            _folder('phone', 'On this phone'.i18n, 'ic_phone'),
         ],
+      'phone' => _phone(),
       'playlists' => (await _latest(musicLibrary.playlists()))
           .where(_isUsefulPlaylist)
           .map(_playlist)
@@ -62,7 +69,9 @@ class AndroidAuto {
 
   /// Without a network, a playlist with nothing on the device is a dead end.
   bool _isUsefulPlaylist(Playlist list) =>
-      network.isOnline || offlineLibrary.hasPlaylist(list.id);
+      network.isOnline ||
+      PhoneLibrary.owns(list.id) ||
+      offlineLibrary.hasPlaylist(list.id);
 
   /// Last version of a page. What is known if it takes too long: a driver does
   /// not wait.
@@ -82,6 +91,9 @@ class AndroidAuto {
   // ---- Screens ----
 
   Future<List<MediaItem>> _home() async {
+    final int loved = network.reason == OfflineReason.noAccount
+        ? phoneLibrary.favorites.trackCount ?? 0
+        : cache.libraryTracks?.length ?? 0;
     final List<MediaItem> out = [
       _item(
         'flow',
@@ -93,7 +105,7 @@ class AndroidAuto {
       _item(
         'tracks',
         'Favorites'.i18n,
-        subtitle: '${cache.libraryTracks?.length ?? 0} ${'Songs'.i18n}',
+        subtitle: '$loved ${'Songs'.i18n}',
         icon: 'ic_loved_auto',
         group: 'Your music'.i18n,
       ),
@@ -107,7 +119,12 @@ class AndroidAuto {
       // The rest is enough
     }
     if (network.isOffline) {
-      return [...out, ...await _downloads(withShuffle: false)];
+      return [
+        ...out,
+        ...await _downloads(withShuffle: false),
+        for (final Album album in phoneLibrary.recentAlbums())
+          _album(album, group: 'On this phone'.i18n),
+      ];
     }
     for (final HomePageSection section in [
       if (page?.mainSection != null) page!.mainSection!,
@@ -149,6 +166,30 @@ class AndroidAuto {
           _show(show, group: 'Podcasts'.i18n),
       ];
 
+  /// Files of the phone. Albums rather than tracks: a driver does not scroll
+  /// through thousands of titles.
+  List<MediaItem> _phone() => [
+        _item(
+          'phoneshuffle',
+          'Shuffle'.i18n,
+          subtitle: '${phoneLibrary.trackCount} ${'Songs'.i18n}',
+          icon: 'ic_offline_auto',
+          group: 'On this phone'.i18n,
+        ),
+        if ((phoneLibrary.favorites.trackCount ?? 0) > 0)
+          _item(
+            'playlist${PhoneLibrary.favoritesId}',
+            'Favorites'.i18n,
+            subtitle: '${phoneLibrary.favorites.trackCount} ${'Songs'.i18n}',
+            icon: 'ic_loved_auto',
+            group: 'On this phone'.i18n,
+          ),
+        for (final Playlist list in phoneLibrary.playlists)
+          _playlist(list, group: 'Playlists'.i18n),
+        for (final Album album in phoneLibrary.recentAlbums(count: 100))
+          _album(album, group: 'Albums'.i18n),
+      ];
+
   List<MediaItem> _recent() => [
         for (final Track track in cache.history.reversed)
           if (musicLibrary.isPlayable(track.id)) _track(track),
@@ -181,6 +222,10 @@ class AndroidAuto {
 
   /// Address of a cover that the car can read. Web ones are not allowed there.
   Uri? _cover(ImageDetails? image) {
+    final String url = image?.full ?? '';
+    if (ImagesDatabase.isPhoneCover(url)) {
+      return Uri.parse('content://$_package.covers/phone/${url.split('/').last}');
+    }
     final ImageDetails known = image?.imageHash == null
         ? ImageDetails.fromSQL(image?.full)
         : image!;
@@ -226,7 +271,7 @@ class AndroidAuto {
           if (group != null && group.isNotEmpty)
             'android.media.browse.CONTENT_STYLE_GROUP_TITLE_HINT': group,
           if (isExplicit) 'android.media.IS_EXPLICIT': 1,
-          if (offlineLibrary.hasTrack(trackId))
+          if (trackId != null && musicLibrary.isOnDevice(trackId))
             'android.media.extra.DOWNLOAD_STATUS': 2,
         },
       );
@@ -304,6 +349,7 @@ class AndroidAuto {
           SmartTrackList(id: 'flow', title: 'Flow'.i18n));
     }
     if (item == 'offline') return _playDownloads();
+    if (item == 'phoneshuffle') return shufflePhone();
     if (item == 'tracks') return _playLoved();
     if (after('playlist') case final String listId) {
       final Playlist list = await _first(
@@ -332,7 +378,8 @@ class AndroidAuto {
         return _player.playFromTrackList(recent, trackId,
             QueueSource(text: 'History'.i18n, source: 'history'));
       }
-      final Track track = await offlineLibrary.track(trackId) ??
+      final Track track = phoneLibrary.track(trackId) ??
+          await offlineLibrary.track(trackId) ??
           await deezerAPI.track(trackId);
       return _player.playFromTrackList([track], trackId,
           QueueSource(id: trackId, text: 'Search'.i18n, source: 'track'));
@@ -361,7 +408,7 @@ class AndroidAuto {
   }
 
   Future<void> _playArtist(Artist artist) async {
-    final List<Track> tracks = network.isOnline
+    final List<Track> tracks = network.isOnline && !PhoneLibrary.owns(artist.id)
         ? await deezerAPI.smartRadio(artist.id ?? '')
         : await musicLibrary.offlineMixAround(artist);
     if (tracks.isEmpty) throw const PageUnavailable();
@@ -404,6 +451,8 @@ class AndroidAuto {
         _album(a, group: 'Albums'.i18n),
       for (final Playlist p in (results.playlists ?? const <Playlist>[]).take(6))
         _playlist(p, group: 'Playlists'.i18n),
+      for (final Track t in phoneLibrary.search(query, limit: 8).tracks!)
+        _track(t, group: 'On this phone'.i18n),
     ];
   }
 
@@ -411,6 +460,7 @@ class AndroidAuto {
     // "Play some music"
     if (text.trim().isEmpty) return playItem('${prefix}flow');
     final InstantSearchResults results = await _find(text);
+    final InstantSearchResults files = phoneLibrary.search(text, limit: 1);
     final String query = normalizeText(text);
     int score(String? name, [String? context]) =>
         matchScore(query, normalizeText(name ?? ''), normalizeText(context ?? ''));
@@ -436,6 +486,19 @@ class AndroidAuto {
         (
           score(playlist.title),
           () => playItem('${prefix}playlist${playlist.id}'),
+        ),
+      // Files of the phone: when nothing else fits as well
+      if (files.artists?.firstOrNull case final Artist artist)
+        (score(artist.name), () => _playArtist(artist)),
+      if (files.albums?.firstOrNull case final Album album)
+        (
+          score(album.title, album.artistString) - 1,
+          () => playItem('${prefix}album${album.id}'),
+        ),
+      if (files.tracks?.firstOrNull case final Track track)
+        (
+          score(track.title, track.artistString),
+          () => playItem('${prefix}track${track.id}'),
         ),
     ]..sort((a, b) => b.$1.compareTo(a.$1));
     if (choices.isEmpty) throw const PageUnavailable();

@@ -23,6 +23,7 @@ import '../api/definitions.dart';
 import '../api/lastfm.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
+import '../api/phone_library.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../ui/android_auto.dart';
@@ -171,6 +172,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     }).whereType<MediaItem>().distinct().listen((item) {
       // Change track
       mediaItem.add(_withLocalCover(item));
+      unawaited(_findPhoneCover(item));
 
       final int queueIndex = queue.value.indexOf(item);
       final int queueLength = queue.value.length;
@@ -240,7 +242,7 @@ class AudioPlayerHandler extends BaseAudioHandler
         cache.save();
 
         //Log to Deezer
-        if (settings.logListen) {
+        if (settings.logListen && !PhoneLibrary.owns(mediaItem.value!.id)) {
           musicLibrary.logListen(mediaItem.value!.id);
         }
       }
@@ -402,12 +404,34 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   /// The downloaded cover, so that the notification has one without a network.
   MediaItem _withLocalCover(MediaItem item) {
-    final String? local = imagesDatabase.offlinePath('${item.artUri}');
-    if (local == null) return item;
+    final String url = '${item.artUri}';
+    final bool isInFile = ImagesDatabase.isPhoneCover(url);
+    final String? local = isInFile
+        ? imagesDatabase.knownPhoneCover(url)
+        : imagesDatabase.offlinePath(url);
+    if (local == null && !isInFile) return item;
     return item.copyWith(
-      artUri: Uri.file(local),
-      extras: {...?item.extras, 'cover': '${item.artUri}'},
+      // Only the app knows how to read the address of a picture in a file
+      artUri: local == null ? null : Uri.file(local),
+      extras: {...?item.extras, 'cover': url},
     );
+  }
+
+  /// The cover of a file is taken out of it when it is first needed: the
+  /// notification and the widgets get it a moment later.
+  Future<void> _findPhoneCover(MediaItem item) async {
+    final String url = '${item.artUri}';
+    if (!ImagesDatabase.isPhoneCover(url) ||
+        imagesDatabase.knownPhoneCover(url) != null) {
+      return;
+    }
+    try {
+      if (await imagesDatabase.phoneCover(url) == null) return;
+    } catch (e) {
+      Logger.root.info('Cover of ${item.id} not read: $e');
+      return;
+    }
+    if (mediaItem.value?.id == item.id) mediaItem.add(_withLocalCover(item));
   }
 
   /// Plays the extract of a question of a blind test, without its name.
@@ -429,13 +453,13 @@ class AudioPlayerHandler extends BaseAudioHandler
     );
 
     final AudioSource source;
-    if (mediaToken == null && offlineLibrary.hasTrack(track?.id)) {
+    if (mediaToken == null && musicLibrary.isOnDevice(track?.id)) {
       final int room = track!.duration.inSeconds - length.inSeconds;
       final Duration start = Duration(
           seconds: room <= 20 ? 0 : 10 + Random().nextInt(room - 19));
       source = ClippingAudioSource(
-        child: ProgressiveAudioSource(
-            Uri.parse('http://localhost:36958/?id=${track.id}')),
+        child: ProgressiveAudioSource(Uri.parse(phoneLibrary.uriOf(track.id) ??
+            'http://localhost:36958/?id=${track.id}')),
         start: start,
         end: start + length,
         tag: item,
@@ -812,6 +836,15 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   Future<String?> _getTrackUrl(
       MediaItem mediaItem, String offlineDirectory, int quality) async {
+    // A file of the phone, played as it is. Its address was saved with the queue
+    // for when the files are not listed yet.
+    if (PhoneLibrary.owns(mediaItem.id)) {
+      final Object? saved =
+          jsonDecode(mediaItem.extras?['playbackDetails'] ?? 'null');
+      return phoneLibrary.uriOf(mediaItem.id) ??
+          (saved is List ? saved.firstOrNull as String? : null);
+    }
+
     //Check if offline
     File f = File(p.join(offlineDirectory, mediaItem.id));
     if (await f.exists()) {
@@ -898,7 +931,7 @@ class AudioPlayerHandler extends BaseAudioHandler
   /// Attempt to load more tracks when queue ends
   Future _onQueueEnd() async {
     //Flow
-    if (queueSource == null) return;
+    if (queueSource == null || PhoneLibrary.owns(queueSource?.id)) return;
 
     List<Track> tracks = [];
     if (network.isOffline) {
@@ -974,26 +1007,31 @@ class AudioPlayerHandler extends BaseAudioHandler
     final int failed = playbackState.value.queueIndex ?? currentIndex;
     if (items.isEmpty || failed >= items.length) return;
 
-    // Is it this track, or the network?
-    network.reportFailure();
-    await network.check();
+    // Is it this track, or the network? A file does not need any
+    final bool isFile = PhoneLibrary.owns(items[failed].id);
+    if (!isFile) {
+      network.reportFailure();
+      await network.check();
+    }
 
     int? next;
-    if (network.isOnline) {
+    if (isFile || network.isOnline) {
       // Several in a row: something else is wrong, do not run through the queue
       if (++_failures > 3) {
         _failures = 0;
         await pause();
         return;
       }
-      if (failed + 1 < items.length) next = failed + 1;
+      for (int i = failed + 1; i < items.length && next == null; i++) {
+        if (musicLibrary.isPlayable(items[i].id)) next = i;
+      }
       Fluttertoast.showToast(
           msg: "'%s' can't be played".i18n.replaceFirst('%s', items[failed].title),
           gravity: ToastGravity.BOTTOM);
     } else {
       // The failed one included: it may have been downloaded since
       for (int i = failed; i < items.length; i++) {
-        if (offlineLibrary.hasTrack(items[i].id)) {
+        if (musicLibrary.isOnDevice(items[i].id)) {
           next = i;
           break;
         }
@@ -1001,7 +1039,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
     if (next == null) {
       await pause();
-      if (network.isOffline) {
+      if (network.isOffline && !isFile) {
         _showError('Offline: the rest of the queue is not downloaded.'.i18n);
       }
       return;
@@ -1282,9 +1320,9 @@ class AudioPlayerHandler extends BaseAudioHandler
     // Without a network, only what is on the device
     if (network.isOffline) {
       final List<Track> available =
-          tracks.where((t) => offlineLibrary.hasTrack(t.id)).toList();
+          tracks.where((t) => musicLibrary.isOnDevice(t.id)).toList();
       if (available.isEmpty) return _tellNothingOffline();
-      if (!offlineLibrary.hasTrack(trackId)) {
+      if (!musicLibrary.isOnDevice(trackId)) {
         Fluttertoast.showToast(
             msg: 'This track is not downloaded.'.i18n,
             gravity: ToastGravity.BOTTOM);

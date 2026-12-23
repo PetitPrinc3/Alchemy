@@ -40,6 +40,10 @@ class Settings {
   @JsonKey(defaultValue: false)
   bool forceOffline = false;
 
+  /// Used for the music of the phone only
+  @JsonKey(defaultValue: false)
+  bool withoutAccount = false;
+
   /// The wave of the wallpaper follows the sound
   @JsonKey(defaultValue: false)
   bool reactiveWave = false;

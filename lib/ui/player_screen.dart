@@ -16,6 +16,7 @@ import '../api/cache.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
 import '../api/music_library.dart';
+import '../api/phone_library.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
 import 'cached_image.dart';
@@ -766,6 +767,10 @@ class _QualityInfoWidgetState extends State<QualityInfoWidget> {
   void _load([int attempt = 0]) async {
     final String? id = audioHandler.mediaItem.value?.id;
     if (!mounted || id == null) return;
+    if (PhoneLibrary.owns(id)) {
+      setState(() => value = phoneLibrary.qualityOf(id) ?? '');
+      return;
+    }
     Map? data = await DownloadManager.platform.invokeMethod('getStreamInfo', {
       'id': id,
     });
@@ -789,7 +794,7 @@ class _QualityInfoWidgetState extends State<QualityInfoWidget> {
     if (mounted) {
       setState(() {
         value =
-            '${info.format} ${info.bitrate(audioHandler.mediaItem.value!.duration ?? const Duration(seconds: 0))}kbps';
+            '${info.format} ${info.bitrate(audioHandler.mediaItem.value!.duration ?? const Duration(seconds: 0))} kbps';
       });
     }
   }
@@ -819,11 +824,15 @@ class _QualityInfoWidgetState extends State<QualityInfoWidget> {
               .textTheme
               .labelLarge
               ?.copyWith(fontSize: 12, fontWeight: FontWeight.w600),
-          minimumSize: const Size(48, 32),
+          // Fits in the line of the times: it used to be cut
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          minimumSize: const Size(48, 26),
           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
         child: Text(value),
         onPressed: () {
+          // What is chosen there only applies to Deezer
+          if (PhoneLibrary.owns(audioHandler.mediaItem.value?.id)) return;
           Navigator.of(context).push(
             MaterialPageRoute(builder: (context) => const QualitySettings()),
           );

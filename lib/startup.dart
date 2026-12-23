@@ -1,16 +1,21 @@
 import 'dart:async';
 import 'dart:ui' show PlatformDispatcher;
 
+import 'package:alchemy_surfaces/phone_music.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:get_it/get_it.dart';
 import 'package:i18n_extension/i18n_extension.dart';
 import 'package:logging/logging.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 import 'api/cache.dart';
 import 'api/deezer.dart';
 import 'api/download.dart';
 import 'api/episode_progress.dart';
 import 'api/music_library.dart';
+import 'api/phone_library.dart';
 import 'main.dart';
 import 'service/audio_service.dart';
 import 'service/service_locator.dart';
@@ -18,6 +23,7 @@ import 'service/surfaces.dart';
 import 'settings.dart';
 import 'ui/cached_image.dart';
 import 'utils/connectivity.dart';
+import 'utils/json_file.dart';
 import 'utils/logging.dart';
 
 /// Reads what the first frame needs.
@@ -71,6 +77,7 @@ Future<void> _openLocalLibrary() async {
   for (final Future<void> Function() step in [
     downloadManager.openLibrary,
     musicLibrary.init,
+    _openPhoneLibrary,
   ]) {
     try {
       await step();
@@ -79,11 +86,48 @@ Future<void> _openLocalLibrary() async {
     }
   }
   _localLibrary.complete();
+  // The files themselves can take a moment: nothing waits for them
+  inBackground('music of the phone', refreshPhoneMusic);
+}
+
+final PhoneMusic _phoneMusic = PhoneMusic();
+
+Future<void> _openPhoneLibrary() async {
+  final String folder = (await getApplicationDocumentsDirectory()).path;
+  await phoneLibrary.open(
+    JsonFile(p.join(folder, 'phone_library.json')),
+    scan: _phoneMusic.scan,
+  );
+  _phoneMusic.listen(() => inBackground('music of the phone', refreshPhoneMusic));
+}
+
+/// Reads the music files again. Does not ask for the permission.
+Future<void> refreshPhoneMusic() async {
+  final PhoneMusicAccess access = await _phoneMusic.access();
+  await phoneLibrary.refresh(isAllowed: access.isGranted);
+}
+
+/// Asks for the permission, then reads the files. False if the system no longer
+/// asks: it can only be changed in its settings.
+Future<bool> askForPhoneMusic() async {
+  final PhoneMusicAccess access = await _phoneMusic.access();
+  bool canAsk = true;
+  if (!access.isGranted) {
+    final PermissionStatus answer =
+        await (access.sdk >= 33 ? Permission.audio : Permission.storage)
+            .request();
+    canAsk = !answer.isPermanentlyDenied;
+  }
+  await refreshPhoneMusic();
+  return canAsk;
 }
 
 /// Connects to the account. Called again after logging in.
 Future<void> startSession() async {
-  if (settings.arl == null) return;
+  if (settings.arl == null) {
+    if (settings.withoutAccount) network.startWithoutAccount();
+    return;
+  }
   deezerAPI.keyBag.arl = settings.arl;
   // Reads downloaded files too: needed even without a network
   await surfaces.startServer(settings.arl);

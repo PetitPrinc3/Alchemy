@@ -93,6 +93,7 @@ class TrackListScreen extends StatelessWidget {
         builder: (context, tracks, i) => TrackTile(
           tracks[i],
           key: ValueKey('${tracks[i].id}_$i'),
+          showOrigin: queueSource.source != 'phone',
           onTap: () => GetIt.I<AudioPlayerHandler>()
               .playFromTrackList(tracks, tracks[i].id ?? '', queueSource),
         ),

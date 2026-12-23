@@ -5,7 +5,9 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Binder;
 import android.os.ParcelFileDescriptor;
+import android.os.Process;
 
 import java.io.File;
 import java.io.FileNotFoundException;
@@ -16,16 +18,28 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Arrays;
 import java.util.List;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
  * Covers for Android Auto, which only reads local addresses: {@code content://…covers/cover/HASH}.
- * The downloaded one if there is one, then the cache, then the network. Read only.
+ * The downloaded one if there is one, then the cache, then the network. Those of the files of the
+ * phone are at {@code content://…covers/phone/ID-VERSION}. Read only.
  */
 public final class CoverProvider extends ContentProvider {
     private static final Pattern TYPE = Pattern.compile("[a-z]{3,12}");
     private static final Pattern HASH = Pattern.compile("[0-9a-f-]{8,140}");
+    private static final Pattern FILE = Pattern.compile("([0-9]{1,18})-([0-9]{1,18})");
     private static final int MAX_FILES = 300;
+
+    /** What shows the player outside of the app. Others have no business with your files. */
+    private static final List<String> SCREENS = Arrays.asList(
+            "com.google.android.projection.gearhead",
+            "com.google.android.googlequicksearchbox",
+            "com.google.android.carassistant",
+            "com.google.android.apps.automotive.templates.host",
+            "com.android.car.media",
+            "com.android.systemui");
 
     @Override
     public boolean onCreate() {
@@ -35,6 +49,9 @@ public final class CoverProvider extends ContentProvider {
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         List<String> path = uri.getPathSegments();
+        if ("r".equals(mode) && path.size() == 2 && "phone".equals(path.get(0))) {
+            return openPhoneCover(path.get(1));
+        }
         // Nothing else than these two forms may become a path or an address
         if (!"r".equals(mode) || path.size() != 2
                 || !TYPE.matcher(path.get(0)).matches()
@@ -43,6 +60,20 @@ public final class CoverProvider extends ContentProvider {
         }
         return ParcelFileDescriptor.open(
                 find(path.get(0), path.get(1)), ParcelFileDescriptor.MODE_READ_ONLY);
+    }
+
+    private ParcelFileDescriptor openPhoneCover(String name) throws FileNotFoundException {
+        Context context = getContext();
+        Matcher file = FILE.matcher(name);
+        boolean isAllowed = Binder.getCallingUid() == Process.myUid()
+                || SCREENS.contains(getCallingPackage());
+        if (context == null || !isAllowed || !file.matches()) {
+            throw new FileNotFoundException(name);
+        }
+        File cover = PhoneMusic.cover(context, Long.parseLong(file.group(1)),
+                Long.parseLong(file.group(2)));
+        if (cover == null) throw new FileNotFoundException(name);
+        return ParcelFileDescriptor.open(cover, ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
     private File find(String type, String hash) throws FileNotFoundException {

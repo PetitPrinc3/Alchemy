@@ -282,7 +282,7 @@ class _CatcherScreenState extends State<CatcherScreen>
             ),
             Expanded(
               child: Text(
-                'What is playing ?'.i18n,
+                'What is playing?'.i18n,
                 textAlign: TextAlign.center,
                 style: displayStyle(16),
               ),

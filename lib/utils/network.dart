@@ -20,6 +20,9 @@ enum OfflineReason {
 
   /// The network works, but the session was refused
   signedOut,
+
+  /// Used without an account, for the music of the phone
+  noAccount,
 }
 
 enum SignInResult { success, refused, failed }
@@ -88,6 +91,12 @@ class NetworkMonitor extends ChangeNotifier {
     _isForced = forced;
     _changes ??= interfaceChanges.listen((_) => check());
     return check();
+  }
+
+  /// Nobody to connect to: only what is on the device, until [start].
+  void startWithoutAccount() {
+    _isStarted = false;
+    _set(OfflineReason.noAccount);
   }
 
   /// Turns the offline mode on or off by hand.
@@ -169,7 +178,7 @@ class NetworkMonitor extends ChangeNotifier {
     _retry?.cancel();
     if (isOnline) {
       _attempts = 0;
-    } else if (!_isForced) {
+    } else if (!_isForced && _isStarted) {
       _scheduleRetry();
     }
 

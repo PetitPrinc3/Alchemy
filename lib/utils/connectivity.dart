@@ -41,8 +41,11 @@ NetworkMonitor _createMonitor() {
     interfaceChanges: connectivity.onConnectivityChanged,
   );
   onRequestFailed = monitor.reportFailure;
-  isRequestBlocked =
-      () => monitor.isOffline && Zone.current[_checkZone] != true;
+  // Without an account, lyrics can still be looked for
+  isRequestBlocked = () =>
+      monitor.isOffline &&
+      monitor.reason != OfflineReason.noAccount &&
+      Zone.current[_checkZone] != true;
   return monitor;
 }
 

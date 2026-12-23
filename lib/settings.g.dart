@@ -14,6 +14,7 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..language = json['language'] as String?
       ..ignoreInterruptions = json['ignoreInterruptions'] as bool? ?? false
       ..forceOffline = json['forceOffline'] as bool? ?? false
+      ..withoutAccount = json['withoutAccount'] as bool? ?? false
       ..reactiveWave = json['reactiveWave'] as bool? ?? false
       ..wifiQuality =
           $enumDecodeNullable(_$AudioQualityEnumMap, json['wifiQuality']) ??
@@ -107,6 +108,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'ignoreInterruptions': instance.ignoreInterruptions,
   'arl': instance.arl,
   'forceOffline': instance.forceOffline,
+  'withoutAccount': instance.withoutAccount,
   'reactiveWave': instance.reactiveWave,
   'wifiQuality': _$AudioQualityEnumMap[instance.wifiQuality]!,
   'mobileQuality': _$AudioQualityEnumMap[instance.mobileQuality]!,

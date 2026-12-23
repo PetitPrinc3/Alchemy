@@ -1104,7 +1104,9 @@ class ChipRow<T> extends StatelessWidget {
 class OfflineStrip extends StatelessWidget {
   const OfflineStrip({super.key});
 
-  static bool get isVisible => network.isOffline;
+  /// Nothing to say to someone who chose to do without an account
+  static bool get isVisible =>
+      network.isOffline && network.reason != OfflineReason.noAccount;
 
   static int get _pending => musicLibrary.pending.visibleLength;
 

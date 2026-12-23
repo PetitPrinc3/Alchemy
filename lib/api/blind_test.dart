@@ -8,6 +8,7 @@ import 'cache.dart';
 import 'deezer.dart';
 import 'definitions.dart';
 import 'music_library.dart';
+import 'phone_library.dart';
 
 class BlindTestRanking {
   final int best;
@@ -34,7 +35,9 @@ abstract class BlindTestGame {
   /// The official game needs the network. The other one is played on the device,
   /// with the downloads when there is no network.
   factory BlindTestGame.of(Playlist playlist, BlindTestSubType type) =>
-      settings.blindTestType == BlindTestType.DEEZER && !network.isOffline
+      settings.blindTestType == BlindTestType.DEEZER &&
+              !network.isOffline &&
+              !PhoneLibrary.owns(playlist.id)
           ? _OfficialGame(playlist, type)
           : LocalGame(playlist, type);
 

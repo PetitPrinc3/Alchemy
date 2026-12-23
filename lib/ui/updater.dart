@@ -214,7 +214,11 @@ class _UpdaterScreenState extends State<UpdaterScreen> {
             ),
           if (isOutdated && _versionDownload == null)
             Text(
-              '${'Unsupported platform!'.i18n} $_arch',
+              // Releases usually come as source code only
+              latest.downloads.isEmpty
+                  ? 'No APK for this version: build it from the source code.'
+                      .i18n
+                  : '${'Unsupported platform!'.i18n} $_arch',
               textAlign: TextAlign.center,
             ),
           if (latest.changelog.isNotEmpty) ...[

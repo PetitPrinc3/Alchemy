@@ -14,6 +14,7 @@ import '../api/download.dart';
 import '../api/episode_progress.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
+import '../api/phone_library.dart';
 import '../api/pending_actions.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
@@ -104,6 +105,8 @@ class _AlbumDetailsState extends State<AlbumDetails>
 
   void _playFrom(String id) => _player.playFromAlbum(_album, id);
 
+  bool get _isFile => PhoneLibrary.owns(widget.album.id);
+
   @override
   Widget build(BuildContext context) {
     final Album album = _album;
@@ -124,19 +127,21 @@ class _AlbumDetailsState extends State<AlbumDetails>
       onMore: () => MenuSheet().defaultAlbumMenu(album, context: context),
       onRefresh: load,
       actions: [
-        LoveButton(
-          isLoved: () =>
-              musicLibrary.isLoved(PendingKind.favoriteAlbum, album.id),
-          onChanged: (value) => musicLibrary.loveAlbum(album, value),
-        ),
-        DownloadButton(
-          isRequested: () => offlineLibrary.hasAlbum(album.id),
-          tracks: _tracks,
-          name: album.title ?? '',
-          onAdd: () => downloadManager.addOfflineAlbum(album, private: true),
-          onRemove: () => offlineLibrary.removeAlbum(album.id!),
-        ),
-        _shareButton('album', album.id),
+        if (!_isFile) ...[
+          LoveButton(
+            isLoved: () =>
+                musicLibrary.isLoved(PendingKind.favoriteAlbum, album.id),
+            onChanged: (value) => musicLibrary.loveAlbum(album, value),
+          ),
+          DownloadButton(
+            isRequested: () => offlineLibrary.hasAlbum(album.id),
+            tracks: _tracks,
+            name: album.title ?? '',
+            onAdd: () => downloadManager.addOfflineAlbum(album, private: true),
+            onRemove: () => offlineLibrary.removeAlbum(album.id!),
+          ),
+          _shareButton('album', album.id),
+        ],
       ],
       onShuffle: _tracks.length < 2
           ? null
@@ -159,6 +164,7 @@ class _AlbumDetailsState extends State<AlbumDetails>
               final Widget tile = TrackTile(
                 track,
                 key: ValueKey('${track.id}_$i'),
+                showOrigin: !_isFile,
                 onTap: () => _playFrom(track.id ?? ''),
               );
               final int disc = track.diskNumber ?? 1;
@@ -194,10 +200,12 @@ class _ArtistDetailsState extends State<ArtistDetails>
   @override
   Stream<Artist> open() => musicLibrary.artist(widget.artist.id ?? '');
 
+  bool get _isFile => PhoneLibrary.owns(widget.artist.id);
+
   Future<void> _playRadio() async {
     final Artist artist = _artist;
     try {
-      final List<Track> tracks = network.isOffline
+      final List<Track> tracks = network.isOffline || _isFile
           ? await musicLibrary.offlineMixAround(artist)
           : await deezerAPI.smartRadio(artist.id ?? '');
       if (tracks.isEmpty) return tellNotDownloaded();
@@ -220,13 +228,15 @@ class _ArtistDetailsState extends State<ArtistDetails>
         context,
         TrackListScreen(
           _artist.topTracks,
-          title: 'Top Tracks'.i18n,
+          title: _isFile ? 'Tracks'.i18n : 'Top Tracks'.i18n,
           queueSource: QueueSource(
             id: _artist.id,
             text: '${'Top'.i18n} ${_artist.name}',
             source: 'topTracks',
           ),
-          load: () => deezerAPI.artistTopTracks(_artist.id ?? ''),
+          load: _isFile
+              ? null
+              : () => deezerAPI.artistTopTracks(_artist.id ?? ''),
         ),
       );
 
@@ -257,12 +267,14 @@ class _ArtistDetailsState extends State<ArtistDetails>
       onMore: () => MenuSheet().defaultArtistMenu(artist, context: context),
       onRefresh: load,
       actions: [
-        LoveButton(
-          isLoved: () =>
-              musicLibrary.isLoved(PendingKind.favoriteArtist, artist.id),
-          onChanged: (value) => musicLibrary.loveArtist(artist, value),
-        ),
-        _shareButton('artist', artist.id),
+        if (!_isFile) ...[
+          LoveButton(
+            isLoved: () =>
+                musicLibrary.isLoved(PendingKind.favoriteArtist, artist.id),
+            onChanged: (value) => musicLibrary.loveArtist(artist, value),
+          ),
+          _shareButton('artist', artist.id),
+        ],
       ],
       onShuffle: page == null ? null : _playRadio,
       onPlay: top.isEmpty
@@ -276,11 +288,12 @@ class _ArtistDetailsState extends State<ArtistDetails>
           SliverList.list(
             children: [
               if (top.isNotEmpty) ...[
-                SectionTitle('Top Tracks'.i18n,
+                SectionTitle(_isFile ? 'Tracks'.i18n : 'Top Tracks'.i18n,
                     onTap: top.length > 3 ? _openTopTracks : null),
                 for (final Track track in top.take(4))
                   TrackTile(
                     track,
+                    showOrigin: !_isFile,
                     onTap: () =>
                         _player.playFromTopTracks(top, track.id ?? '', artist),
                   ),
@@ -291,7 +304,7 @@ class _ArtistDetailsState extends State<ArtistDetails>
               ],
               if (artist.albums.isNotEmpty) ...[
                 SectionTitle(
-                  'Discography'.i18n,
+                  _isFile ? 'Albums'.i18n : 'Discography'.i18n,
                   onTap: () =>
                       push(context, DiscographyScreen(artist: artist)),
                 ),
@@ -465,7 +478,7 @@ class _DiscographyScreenState extends State<DiscographyScreen> {
     setState(() => _isLoading = true);
     List<Album> albums = const [];
     try {
-      if (await isConnected()) {
+      if (!PhoneLibrary.owns(widget.artist.id) && await isConnected()) {
         albums = await deezerAPI.discographyPage(widget.artist.id ?? '',
             start: _loaded, nb: _pageSize);
       }
@@ -563,7 +576,10 @@ class _PlaylistDetailsState extends State<PlaylistDetails>
   bool _onlyDownloaded = false;
 
   Playlist get _playlist => page ?? widget.playlist;
-  bool get _isLoved => widget.playlist.id == cache.favoritesPlaylistId;
+  bool get _isOwn => PhoneLibrary.owns(widget.playlist.id);
+  bool get _isLoved =>
+      widget.playlist.id == cache.favoritesPlaylistId ||
+      widget.playlist.id == PhoneLibrary.favoritesId;
 
   @override
   Stream<Playlist> open() {
@@ -594,7 +610,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails>
     final String filter = normalizeText(_filter.text);
     if (filter.isEmpty && !_onlyDownloaded) return _tracks;
     return _tracks
-        .where((t) => !_onlyDownloaded || offlineLibrary.hasTrack(t.id))
+        .where((t) => !_onlyDownloaded || musicLibrary.isOnDevice(t.id))
         .where((t) =>
             filter.isEmpty ||
             matchScore(filter, normalizeText(t.title ?? ''),
@@ -615,6 +631,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails>
       });
 
   bool get _isMine =>
+      _isOwn ||
       MusicLibrary.isLocalPlaylist(_playlist.id) ||
       (deezerAPI.userId != null &&
           _playlist.user?.id?.trim() == deezerAPI.userId);
@@ -629,9 +646,11 @@ class _PlaylistDetailsState extends State<PlaylistDetails>
       title: _isLoved
           ? 'Favorites'.i18n
           : playlist.title ?? widget.playlist.title ?? '',
-      subtitle: _isLoved || (playlist.user?.name?.isEmpty ?? true)
-          ? null
-          : 'By %s'.i18nOr('%s').replaceFirst('%s', playlist.user!.name!),
+      subtitle: _isOwn
+          ? 'On this phone'.i18n
+          : _isLoved || (playlist.user?.name?.isEmpty ?? true)
+              ? null
+              : 'By %s'.i18nOr('%s').replaceFirst('%s', playlist.user!.name!),
       facts: _facts([
         describeTracks(playlist.trackCount, page?.tracks),
         formatLength(playlist.duration),
@@ -652,7 +671,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails>
                 musicLibrary.isLoved(PendingKind.favoritePlaylist, playlist.id),
             onChanged: (value) => musicLibrary.lovePlaylist(playlist, value),
           ),
-        if (!MusicLibrary.isLocalPlaylist(playlist.id))
+        if (!_isOwn && !MusicLibrary.isLocalPlaylist(playlist.id))
           DownloadButton(
             isRequested: () => offlineLibrary.hasPlaylist(playlist.id),
             tracks: _tracks,
@@ -697,7 +716,8 @@ class _PlaylistDetailsState extends State<PlaylistDetails>
               ),
             ),
           ),
-        if (network.isOffline && _tracks.isNotEmpty)
+        if (network.isOffline &&
+            _tracks.any((t) => !PhoneLibrary.owns(t.id)))
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.only(bottom: 6),
@@ -724,6 +744,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails>
               return TrackTile(
                 track,
                 key: ValueKey('${track.id}_$i'),
+                showOrigin: playlist.id != PhoneLibrary.favoritesId,
                 onTap: () => _play(shown, track.id ?? ''),
                 onHold: () {
                   final MenuSheet menu = MenuSheet();

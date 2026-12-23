@@ -34,6 +34,7 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
     /** Screen asked for by the shortcut that opened the app. */
     private String screen;
     private boolean isReady;
+    private PhoneMusic phoneMusic;
 
     // ---- Opening the app on a screen ----
 
@@ -79,6 +80,7 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
         context = binding.getApplicationContext();
         channel = new MethodChannel(binding.getBinaryMessenger(), "alchemy/surfaces");
         channel.setMethodCallHandler(this);
+        phoneMusic = new PhoneMusic(context, binding.getBinaryMessenger());
         // Replaced by "alchemy.playback": a channel cannot be renamed
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.getSystemService(NotificationManager.class)
@@ -89,6 +91,7 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
     @Override
     public void onDetachedFromEngine(FlutterPluginBinding binding) {
         channel.setMethodCallHandler(null);
+        phoneMusic.dispose();
         if (!isReady) return;
         isReady = false;
         PlayerCommands.setPlayer(null);

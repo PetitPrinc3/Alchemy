@@ -8,11 +8,13 @@ import '../api/deezer.dart';
 import '../api/definitions.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
+import '../api/phone_library.dart';
 import '../fonts/line_icons.dart';
 import '../startup.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
 import '../utils/cover_colors.dart';
+import '../utils/network.dart';
 import 'cached_image.dart';
 import 'components.dart';
 import 'details_screens.dart';
@@ -20,7 +22,9 @@ import 'downloaded_screen.dart';
 import 'downloads_screen.dart';
 import 'elements.dart';
 import 'library.dart';
+import 'login_screen.dart';
 import 'menu.dart';
+import 'phone_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
 
@@ -49,7 +53,13 @@ class _UserScreenState extends State<UserScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: network,
+        builder: (context, _) =>
+            _build(context, network.reason != OfflineReason.noAccount),
+      );
+
+  Widget _build(BuildContext context, bool hasAccount) => Scaffold(
         body: Refreshable(
           _load,
           child: ListView(
@@ -63,55 +73,64 @@ class _UserScreenState extends State<UserScreen> {
                     title: 'Settings'.i18n,
                     onTap: () => push(context, const SettingsScreen()),
                   ),
-                  GroupRow(
-                    icon: LineIcons.pen,
-                    title: 'Edit your profile'.i18n,
-                    subtitle:
-                        network.isOffline ? 'Needs a connection'.i18n : null,
-                    isEnabled: !network.isOffline,
-                    onTap: () async {
-                      await push(context, const UpdateUserScreen());
-                      if (mounted) setState(() {});
-                    },
-                  ),
+                  if (!hasAccount)
+                    GroupRow(
+                      icon: LineIcons.human_circle,
+                      title: 'Log in'.i18n,
+                      subtitle: 'To play music from Deezer too'.i18n,
+                      onTap: () => openLogin(context),
+                    )
+                  else
+                    GroupRow(
+                      icon: LineIcons.pen,
+                      title: 'Edit your profile'.i18n,
+                      subtitle:
+                          network.isOffline ? 'Needs a connection'.i18n : null,
+                      isEnabled: !network.isOffline,
+                      onTap: () async {
+                        await push(context, const UpdateUserScreen());
+                        if (mounted) setState(() {});
+                      },
+                    ),
                 ],
               ),
-              ListenableBuilder(
-                listenable: Listenable.merge(
-                    [offlineLibrary, network, musicLibrary]),
-                builder: (context, _) {
-                  final int waiting = musicLibrary.pending.visibleLength;
-                  return Group(
-                    title: 'Offline'.i18n,
-                    note: waiting == 0
-                        ? null
-                        : '%s changes will be sent to Deezer once online.'
-                            .i18n
-                            .replaceFirst('%s', '$waiting'),
-                    children: [
-                      GroupRow(
-                        icon: LineIcons.download,
-                        iconColor: Theme.of(context).primaryColor,
-                        title: 'Downloads'.i18n,
-                        value: '${offlineLibrary.trackCount}',
-                        onTap: () => push(context, const DownloadedScreen()),
-                      ),
-                      GroupRow(
-                        icon: LineIcons.arrows_top_down,
-                        title: 'Downloads in progress'.i18n,
-                        onTap: () => push(context, const DownloadsScreen()),
-                      ),
-                      SwitchRow(
-                        icon: LineIcons.offline,
-                        title: 'Offline mode'.i18n,
-                        subtitle: 'Only plays what is on this device'.i18n,
-                        value: network.isForced,
-                        onChanged: setOfflineMode,
-                      ),
-                    ],
-                  );
-                },
-              ),
+              if (hasAccount)
+                ListenableBuilder(
+                  listenable: Listenable.merge(
+                      [offlineLibrary, network, musicLibrary]),
+                  builder: (context, _) {
+                    final int waiting = musicLibrary.pending.visibleLength;
+                    return Group(
+                      title: 'Offline'.i18n,
+                      note: waiting == 0
+                          ? null
+                          : '%s changes will be sent to Deezer once online.'
+                              .i18n
+                              .replaceFirst('%s', '$waiting'),
+                      children: [
+                        GroupRow(
+                          icon: LineIcons.download,
+                          iconColor: Theme.of(context).primaryColor,
+                          title: 'Downloads'.i18n,
+                          value: '${offlineLibrary.trackCount}',
+                          onTap: () => push(context, const DownloadedScreen()),
+                        ),
+                        GroupRow(
+                          icon: LineIcons.arrows_top_down,
+                          title: 'Downloads in progress'.i18n,
+                          onTap: () => push(context, const DownloadsScreen()),
+                        ),
+                        SwitchRow(
+                          icon: LineIcons.offline,
+                          title: 'Offline mode'.i18n,
+                          subtitle: 'Only plays what is on this device'.i18n,
+                          value: network.isForced,
+                          onChanged: setOfflineMode,
+                        ),
+                      ],
+                    );
+                  },
+                ),
               Group(
                 title: 'Library'.i18n,
                 children: [
@@ -119,10 +138,25 @@ class _UserScreenState extends State<UserScreen> {
                     icon: LineIcons.heart_fill,
                     iconColor: AlchemyColors.gold,
                     title: 'Favorites'.i18n,
-                    value: '${cache.libraryTracks?.length ?? 0}',
+                    value: hasAccount
+                        ? '${cache.libraryTracks?.length ?? 0}'
+                        : '${phoneLibrary.favorites.trackCount}',
                     onTap: () => push(
                       context,
-                      PlaylistDetails(Playlist(id: cache.favoritesPlaylistId)),
+                      PlaylistDetails(hasAccount
+                          ? Playlist(id: cache.favoritesPlaylistId)
+                          : phoneLibrary.favorites),
+                    ),
+                  ),
+                  ListenableBuilder(
+                    listenable: phoneLibrary,
+                    builder: (context, _) => GroupRow(
+                      icon: LineIcons.phone,
+                      title: 'On this phone'.i18n,
+                      value: phoneLibrary.isEmpty
+                          ? null
+                          : '${phoneLibrary.trackCount}',
+                      onTap: () => push(context, const PhoneScreen()),
                     ),
                   ),
                   GroupRow(
@@ -190,7 +224,7 @@ class _Header extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  cache.userName,
+                  cache.userName.isEmpty ? 'Alchemy' : cache.userName,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: displayStyle(21),

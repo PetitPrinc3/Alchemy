@@ -9,11 +9,13 @@ import '../api/deezer.dart';
 import '../api/definitions.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
+import '../api/phone_library.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
 import '../main.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
+import '../utils/network.dart';
 import 'blind_test.dart';
 import 'cached_image.dart';
 import 'components.dart';
@@ -24,6 +26,7 @@ import 'flow_row.dart';
 import 'library.dart';
 import 'menu.dart';
 import 'notification_screen.dart';
+import 'phone_screen.dart';
 import 'theme.dart';
 import 'tiles.dart';
 
@@ -265,18 +268,27 @@ class _QuickAccess extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([offlineLibrary, network]),
+        listenable:
+            Listenable.merge([offlineLibrary, phoneLibrary, network]),
         builder: (context, _) => _build(context),
       );
 
   /// Albums, playlists and artists, the most useful first.
   List<Object> _items() {
     final bool isOffline = network.isOffline;
+    if (network.reason == OfflineReason.noAccount) {
+      return phoneLibrary.playlists.take(4).toList();
+    }
     final List<Playlist> playlists = cache.favoritePlaylists
         .where((p) => p.id != null && p.id != cache.favoritesPlaylistId)
-        .where((p) => !isOffline || offlineLibrary.hasPlaylist(p.id))
+        .where((p) =>
+            !isOffline ||
+            PhoneLibrary.owns(p.id) ||
+            offlineLibrary.hasPlaylist(p.id))
         .toList();
-    if (isOffline) return playlists.take(4).toList();
+    if (isOffline) {
+      return playlists.take(phoneLibrary.isEmpty ? 4 : 3).toList();
+    }
 
     final List<Album> albums = [];
     final List<Artist> artists = [];
@@ -329,7 +341,10 @@ class _QuickAccess extends StatelessWidget {
       '';
 
   Widget _build(BuildContext context) {
-    if (cache.favoritesPlaylistId.isEmpty) return const SizedBox.shrink();
+    final bool hasAccount = network.reason != OfflineReason.noAccount;
+    if (hasAccount && cache.favoritesPlaylistId.isEmpty) {
+      return const SizedBox.shrink();
+    }
     final List<Widget> tiles = [
       _tile(
         context,
@@ -344,10 +359,12 @@ class _QuickAccess extends StatelessWidget {
         ),
         onTap: () => push(
           context,
-          PlaylistDetails(Playlist(id: cache.favoritesPlaylistId)),
+          PlaylistDetails(hasAccount
+              ? Playlist(id: cache.favoritesPlaylistId)
+              : phoneLibrary.favorites),
         ),
       ),
-      if (network.isOffline)
+      if (network.isOffline && hasAccount)
         _tile(
           context,
           title: 'Downloads'.i18n,
@@ -360,6 +377,16 @@ class _QuickAccess extends StatelessWidget {
             ),
           ),
           onTap: () => push(context, const DownloadedScreen()),
+        ),
+      if (!hasAccount || (network.isOffline && !phoneLibrary.isEmpty))
+        _tile(
+          context,
+          title: 'On this phone'.i18n,
+          cover: const ColoredBox(
+            color: PhoneColors.mint,
+            child: Icon(LineIcons.phone, color: PhoneColors.onMint, size: 26),
+          ),
+          onTap: () => push(context, const PhoneScreen()),
         ),
       for (final Object item in _items())
         _tile(
@@ -470,11 +497,13 @@ class _OfflineHomeState extends State<_OfflineHome> {
     super.initState();
     _load();
     offlineLibrary.addListener(_load);
+    phoneLibrary.addListener(_load);
   }
 
   @override
   void dispose() {
     offlineLibrary.removeListener(_load);
+    phoneLibrary.removeListener(_load);
     super.dispose();
   }
 
@@ -498,7 +527,7 @@ class _OfflineHomeState extends State<_OfflineHome> {
   List<Track> get _recents {
     final Set<String> seen = {};
     return cache.history.reversed
-        .where((t) => offlineLibrary.hasTrack(t.id) && seen.add(t.id!))
+        .where((t) => musicLibrary.isOnDevice(t.id) && seen.add(t.id!))
         .take(5)
         .toList();
   }
@@ -506,7 +535,18 @@ class _OfflineHomeState extends State<_OfflineHome> {
   @override
   Widget build(BuildContext context) {
     if (!_isReady) return const LoadingRows(count: 4);
-    if (offlineLibrary.isEmpty) {
+    if (offlineLibrary.isEmpty && phoneLibrary.isEmpty) {
+      if (network.reason == OfflineReason.noAccount) {
+        return StatusView(
+          icon: LineIcons.phone,
+          title: 'Your own music'.i18n,
+          message:
+              'Alchemy can play the music files of this phone. The files never leave it.'
+                  .i18n,
+          action: 'On this phone'.i18n,
+          onAction: () => push(context, const PhoneScreen()),
+        );
+      }
       return StatusView(
         icon: LineIcons.download,
         title: 'Nothing downloaded yet'.i18n,
@@ -516,6 +556,7 @@ class _OfflineHomeState extends State<_OfflineHome> {
       );
     }
     final List<Track> recents = _recents;
+    final List<Album> files = phoneLibrary.recentAlbums();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -548,6 +589,16 @@ class _OfflineHomeState extends State<_OfflineHome> {
                 QueueSource(text: 'History'.i18n, source: 'history'),
               ),
             ),
+        ],
+        if (files.isNotEmpty) ...[
+          SectionTitle(
+            'On this phone'.i18n,
+            onTap: () => push(context, const PhoneScreen()),
+          ),
+          CardList(
+            count: files.length,
+            builder: (context, i) => AlbumCard(files[i]),
+          ),
         ],
         if (_albums.isNotEmpty) ...[
           SectionTitle('Albums'.i18n),
@@ -606,7 +657,10 @@ class _OfflineFlowCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'A mix of your downloads, led by what you love.'.i18n,
+                      offlineLibrary.isEmpty
+                          ? 'A mix of your files, led by what you love.'.i18n
+                          : 'A mix of your downloads, led by what you love.'
+                              .i18n,
                       style: TextStyle(
                         fontSize: 14.5,
                         height: 1.3,

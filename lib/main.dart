@@ -191,7 +191,9 @@ class _LoginMainWrapperState extends State<LoginMainWrapper> {
   Future _logOut() async {
     await _logOutInBackground(null);
     setState(() {
-      settings.arl = null;
+      settings
+        ..arl = null
+        ..withoutAccount = false;
       deezerAPI = DeezerAPI();
     });
     network.reset();
@@ -229,7 +231,7 @@ class _LoginMainWrapperState extends State<LoginMainWrapper> {
 
   @override
   Widget build(BuildContext context) {
-    if (settings.arl == null) {
+    if (settings.arl == null && !settings.withoutAccount) {
       return LoginWidget(callback: () {
         inBackground('session', startSession);
         setState(() {});

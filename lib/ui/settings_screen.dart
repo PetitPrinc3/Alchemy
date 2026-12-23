@@ -20,6 +20,7 @@ import 'components.dart';
 import 'downloaded_screen.dart';
 import 'importer_screen.dart';
 import 'log_screen.dart';
+import 'login_screen.dart';
 import 'menu.dart';
 import 'settings/about_screen.dart';
 import 'settings/appearance_settings.dart';
@@ -457,12 +458,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           Group(
             children: [
-              GroupRow(
-                icon: LineIcons.logout,
-                title: 'Log out'.i18n,
-                isDestructive: true,
-                onTap: _logOut,
-              ),
+              if (settings.arl == null)
+                GroupRow(
+                  icon: LineIcons.human_circle,
+                  title: 'Log in'.i18n,
+                  onTap: () => openLogin(context),
+                )
+              else
+                GroupRow(
+                  icon: LineIcons.logout,
+                  title: 'Log out'.i18n,
+                  isDestructive: true,
+                  onTap: _logOut,
+                ),
             ],
           ),
           Padding(

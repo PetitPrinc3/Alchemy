@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../api/definitions.dart';
+import '../api/phone_library.dart';
 import '../utils/json_file.dart';
 
 part 'cache.g.dart';
@@ -98,7 +99,9 @@ class Cache {
 
   //Wrapper to test if track is favorite against cache
   bool checkTrackFavorite(Track t) =>
-      (t.favorite ?? false) || _libraryIds.contains(t.id);
+      PhoneLibrary.owns(t.id)
+          ? phoneLibrary.isLoved(t.id)
+          : (t.favorite ?? false) || _libraryIds.contains(t.id);
 
   void setTrackFavorite(String id, bool isFavorite) {
     final List<String> ids = libraryTracks ??= [];

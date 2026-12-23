@@ -10,6 +10,7 @@ import '../api/blind_test.dart';
 import '../api/cache.dart';
 import '../api/deezer.dart';
 import '../api/definitions.dart';
+import '../api/phone_library.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
 import '../settings.dart';
@@ -126,7 +127,9 @@ class _BlindTestChoiceScreenState extends State<BlindTestChoiceScreen> {
   }
 
   bool get _isOfficial =>
-      settings.blindTestType == BlindTestType.DEEZER && !network.isOffline;
+      settings.blindTestType == BlindTestType.DEEZER &&
+      !network.isOffline &&
+      !PhoneLibrary.owns(widget.playlist.id);
 
   Future<void> _loadRanking() async {
     if (!_isOfficial) return;

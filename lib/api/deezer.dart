@@ -16,6 +16,7 @@ import 'package:alchemy/api/download.dart';
 import '../api/definitions.dart';
 import '../api/http_client.dart';
 import '../api/offline_library.dart';
+import '../api/phone_library.dart';
 import '../api/spotify.dart';
 import '../settings.dart';
 import '../ui/cached_image.dart';
@@ -1170,8 +1171,11 @@ class DeezerAPI {
 
   //Get lyrics by track id
   Future<LyricsFull> lyrics(Track track) async {
+    // Deezer knows nothing about the files of the phone
+    final bool isFile = PhoneLibrary.owns(track.id);
     for (String provider in settings.lyricsProviders) {
       if (provider == 'DEEZER') {
+        if (isFile) continue;
         // First try to get lyrics from pipe API
         Lyrics lyricsFromPipeApi = await lyricsFull(track.id ?? '');
 
@@ -1192,7 +1196,13 @@ class DeezerAPI {
       } else if (provider == 'LRCLIB') {
         http.Response res = http.Response('', 404);
 
-        if (settings.advancedLRCLib) {
+        if (isFile) {
+          res = await httpClient.get(Uri.https('lrclib.net', '/api/get', {
+            'artist_name': track.artists?.firstOrNull?.name ?? '',
+            'track_name': track.title ?? '',
+            'duration': '${track.duration.inSeconds}',
+          }));
+        } else if (settings.advancedLRCLib) {
           res = await httpClient.get(Uri.parse(
               'https://lrclib.net/api/get?artist_name=${(track.artists?[0].name ?? '')}&track_name=${(track.title ?? '')}&duration=${track.duration.inSeconds.toString()}'));
           if (res.statusCode == 404) {

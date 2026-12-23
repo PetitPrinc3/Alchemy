@@ -103,6 +103,7 @@ class Surfaces {
         DateTime.now().difference(DateTime(2020)).inSeconds - position.inSeconds;
     final Object signature = (
       item.id,
+      item.artUri,
       state.playing,
       isLoved,
       state.playing ? origin ~/ 3 : position.inSeconds,
@@ -137,7 +138,8 @@ class Surfaces {
 
   Future<(String, String?, LiquidColors)> _readLook(MediaItem item) async {
     final (String, String?, LiquidColors)? known = _look;
-    if (known?.$1 == item.id) return known!;
+    final String key = '${item.id} ${item.artUri}';
+    if (known?.$1 == key) return known!;
     String? path;
     LiquidColors colors = LiquidColors.plain;
     try {
@@ -155,7 +157,7 @@ class Surfaces {
     } catch (_) {
       // No cover: the colors of the app
     }
-    return _look = (item.id, path, colors);
+    return _look = (key, path, colors);
   }
 
   Future<void> startServer(String? account) => _native.startServer(account);

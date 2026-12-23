@@ -9,16 +9,19 @@ import '../api/deezer.dart';
 import '../api/definitions.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
+import '../api/phone_library.dart';
 import '../api/page_cache.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
+import '../utils/network.dart';
 import 'catcher_screen.dart';
 import 'components.dart';
 import 'elements.dart';
 import 'home_screen.dart';
 import 'item_lists.dart';
+import 'phone_screen.dart';
 import 'theme.dart';
 import 'tiles.dart';
 
@@ -37,6 +40,9 @@ class _SearchScreenState extends State<SearchScreen> {
   bool _isSearching = false;
   bool _hasFailed = false;
   InstantSearchResults? _results;
+
+  /// Found among the files of the phone, whatever the network
+  InstantSearchResults _phone = InstantSearchResults();
 
   /// Results found on the device only
   bool _isLocal = false;
@@ -89,7 +95,11 @@ class _SearchScreenState extends State<SearchScreen> {
       final List<SearchHistoryItem> history = await deezerAPI.getUserHistory();
       if (history.isEmpty) return;
       // The last one comes first there, and last here
-      cache.searchHistory = history.reversed.toList();
+      cache.searchHistory = [
+        ...history.reversed,
+        // Deezer does not know about these
+        ...?cache.searchHistory?.where((i) => PhoneLibrary.owns(i.data?.id)),
+      ];
       await cache.save();
       if (mounted) setState(() {});
     } catch (e) {
@@ -131,6 +141,7 @@ class _SearchScreenState extends State<SearchScreen> {
     });
 
     bool isCurrent() => mounted && id == _searchId;
+    _phone = phoneLibrary.search(query, limit: 50);
     // What is on the device first, then replaced by the answer of the server
     final InstantSearchResults local = await offlineLibrary.search(query);
     if (!isCurrent()) return;
@@ -184,10 +195,18 @@ class _SearchScreenState extends State<SearchScreen> {
     if (added != null && _forgotten.remove(_idOf(added))) {
       pageCache.write(_forgottenKey, _forgotten.toList());
     }
-    if (network.isOnline) {
+    if (network.isOnline && !_isFile(item)) {
       deezerAPI.logSuccessfullSearchResult(item).catchError((Object _) {});
     }
   }
+
+  static bool _isFile(Object item) => PhoneLibrary.owns(switch (item) {
+        Track(:final id) => id,
+        Album(:final id) => id,
+        Artist(:final id) => id,
+        Playlist(:final id) => id,
+        _ => null,
+      });
 
   void _open(Object item) {
     _remember(item);
@@ -198,7 +217,7 @@ class _SearchScreenState extends State<SearchScreen> {
     _remember(track);
     Track complete = track;
     // Search results do not have what is needed to play them
-    if (network.isOnline && !offlineLibrary.hasTrack(track.id)) {
+    if (network.isOnline && !musicLibrary.isOnDevice(track.id)) {
       complete = await deezerAPI.track(track.id ?? '');
     }
     await GetIt.I<AudioPlayerHandler>().playFromTrackList(
@@ -231,9 +250,11 @@ class _SearchScreenState extends State<SearchScreen> {
               SearchField(
                 controller: _controller,
                 focusNode: _focus,
-                hint: network.isOffline
-                    ? 'Search in my downloads'.i18n
-                    : 'Title, artist, album'.i18nOr('Search'),
+                hint: network.reason == OfflineReason.noAccount
+                    ? 'Search in my files'.i18n
+                    : network.isOffline
+                        ? 'Search in my downloads'.i18n
+                        : 'Title, artist, album'.i18nOr('Search'),
                 onChanged: _onTyped,
                 onSubmitted: (text) {
                   if (text.trim().isNotEmpty) _search(text.trim());
@@ -243,7 +264,7 @@ class _SearchScreenState extends State<SearchScreen> {
                     ? null
                     : CircleButton(
                         icon: LineIcons.song_catcher,
-                        label: 'What is playing ?'.i18n,
+                        label: 'What is playing?'.i18n,
                         color: Theme.of(context).primaryColor,
                         iconColor: Theme.of(context).colorScheme.onPrimary,
                         onPressed: () =>
@@ -290,7 +311,9 @@ class _SearchScreenState extends State<SearchScreen> {
       else if (network.isOffline)
         StatusView(
           icon: LineIcons.offline,
-          title: 'Search your downloads'.i18n,
+          title: network.reason == OfflineReason.noAccount
+              ? 'Search in my files'.i18n
+              : 'Search your downloads'.i18n,
           message:
               'Offline, the search looks through what is on this device.'.i18n,
         ),
@@ -401,10 +424,44 @@ class _SearchScreenState extends State<SearchScreen> {
         _ => const SizedBox.shrink(),
       };
 
+  /// The best of what the phone holds. The rest is one tap away.
+  List<Widget> _phoneRows() {
+    if (_phone.empty) return const [];
+    final List<Track> tracks = _phone.tracks!;
+    return [
+      SectionTitle(
+        'On this phone'.i18n,
+        onTap: tracks.length > 4
+            ? () => push(
+                  context,
+                  TrackListScreen(
+                    tracks,
+                    title: 'On this phone'.i18n,
+                    queueSource:
+                        QueueSource(text: 'Search'.i18n, source: 'phone'),
+                  ),
+                )
+            : null,
+      ),
+      for (final Artist artist in _phone.artists!.take(1)) _itemRow(artist),
+      for (final Album album in _phone.albums!.take(2)) _itemRow(album),
+      for (final Track track in tracks.take(4))
+        TrackTile(
+          track,
+          showOrigin: false,
+          onTap: () {
+            _remember(track);
+            playPhoneTracks(tracks, track, title: 'Search'.i18n);
+          },
+        ),
+    ];
+  }
+
   List<Widget> _resultRows() {
     final InstantSearchResults? results = _results;
     if (results == null) {
       return [
+        ..._phoneRows(),
         if (_hasFailed)
           StatusView.unavailable(onRetry: () => _search(_query))
         else
@@ -413,9 +470,10 @@ class _SearchScreenState extends State<SearchScreen> {
     }
     if (results.empty) {
       return [
+        ..._phoneRows(),
         if (_isSearching)
           const LoadingRows(count: 6)
-        else
+        else if (_phone.empty)
           StatusView(
             icon: LineIcons.search,
             title: 'Nothing found'.i18n,
@@ -459,6 +517,7 @@ class _SearchScreenState extends State<SearchScreen> {
               const []),
         ),
       ),
+      ..._phoneRows(),
       ..._section<Artist>(
         'Artists'.i18n,
         results.artists,

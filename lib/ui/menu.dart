@@ -17,12 +17,14 @@ import '../api/definitions.dart';
 import '../api/download.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
+import '../api/phone_library.dart';
 import '../api/pending_actions.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
 import '../utils/navigator_keys.dart';
+import '../utils/network.dart';
 import 'blind_test.dart';
 import 'cached_image.dart';
 import 'components.dart';
@@ -116,6 +118,7 @@ class MenuSheet {
     Function? onRemove,
   }) {
     final Album? album = track.album;
+    final bool isFile = PhoneLibrary.owns(track.id);
     show(
       context,
       [
@@ -126,12 +129,14 @@ class MenuSheet {
             : addTrackFavorite(track, context),
         addToPlaylist(track, context),
         ...options,
-        downloadTrack(track, context),
-        playMix(track, context),
+        if (!isFile) ...[
+          downloadTrack(track, context),
+          playMix(track, context),
+        ],
         if (album?.id != null) showAlbum(album!, context),
         for (final Artist artist in track.artists ?? const [])
           if (artist.id != null) showArtist(artist, context),
-        shareTile('track', track.id ?? ''),
+        if (!isFile) shareTile('track', track.id ?? ''),
       ],
       header: SheetHeader(
         image: track.image,
@@ -222,7 +227,10 @@ class MenuSheet {
           onTap: () => Navigator.of(context).pop(true),
         ),
         StreamBuilder<List<Playlist>>(
-          stream: musicLibrary.playlists(),
+          // A file of the phone cannot go to Deezer
+          stream: PhoneLibrary.owns(track.id)
+              ? Stream.value(phoneLibrary.playlists)
+              : musicLibrary.playlists(),
           builder: (context, snapshot) => Column(
             children: [
               if (!snapshot.hasData && !snapshot.hasError)
@@ -248,6 +256,7 @@ class MenuSheet {
   }
 
   static bool _isMine(Playlist playlist) =>
+      PhoneLibrary.owns(playlist.id) ||
       MusicLibrary.isLocalPlaylist(playlist.id) ||
       playlist.user?.id == null ||
       deezerAPI.userId == null || // Offline since the start
@@ -304,6 +313,7 @@ class MenuSheet {
     List<Widget> options = const [],
     Function? onRemove,
   }) {
+    if (PhoneLibrary.owns(album.id)) return _phoneAlbumMenu(album, context);
     show(
       context,
       [
@@ -320,6 +330,31 @@ class MenuSheet {
           if (artist.id != null) showArtist(artist, context),
         shareTile('album', album.id ?? ''),
         ...options,
+      ],
+      header: SheetHeader(
+        image: album.image,
+        title: album.title ?? '',
+        subtitle: album.artistString,
+      ),
+    );
+  }
+
+  void _phoneAlbumMenu(Album album, BuildContext context) {
+    final List<Track> tracks =
+        phoneLibrary.album(album.id!)?.tracks ?? const [];
+    show(
+      context,
+      [
+        _option(
+          context,
+          icon: LineIcons.add_to_queue,
+          title: 'Add to queue'.i18n,
+          isEnabled: tracks.isNotEmpty,
+          onTap: () => _player.addQueueItems(
+              [for (final Track t in tracks) t.toMediaItem()]),
+        ),
+        for (final Artist artist in album.artists ?? const [])
+          if (artist.id != null) showArtist(artist, context),
       ],
       header: SheetHeader(
         image: album.image,
@@ -394,6 +429,28 @@ class MenuSheet {
     List<Widget> options = const [],
     Function? onRemove,
   }) {
+    if (PhoneLibrary.owns(artist.id)) {
+      final List<Track> tracks =
+          phoneLibrary.artist(artist.id!)?.topTracks ?? const [];
+      return show(
+        context,
+        [
+          _option(
+            context,
+            icon: LineIcons.add_to_queue,
+            title: 'Add to queue'.i18n,
+            isEnabled: tracks.isNotEmpty,
+            onTap: () => _player.addQueueItems(
+                [for (final Track t in tracks) t.toMediaItem()]),
+          ),
+        ],
+        header: SheetHeader(
+          image: artist.image,
+          isRound: true,
+          title: artist.name ?? '',
+        ),
+      );
+    }
     show(
       context,
       [
@@ -422,17 +479,20 @@ class MenuSheet {
     Function? onUpdate,
   }) {
     final String id = playlist.id ?? '';
-    final bool isMine =
-        playlist.user?.id != null && _isMine(playlist) && deezerAPI.userId != null ||
-            MusicLibrary.isLocalPlaylist(id);
-    final bool isFavorites = id == cache.favoritesPlaylistId;
+    // Kept by Alchemy, unlike those that will be sent to Deezer
+    final bool isOwn = PhoneLibrary.owns(id);
+    final bool isLocal = isOwn || MusicLibrary.isLocalPlaylist(id);
+    final bool isMine = isLocal ||
+        playlist.user?.id != null && _isMine(playlist) && deezerAPI.userId != null;
+    final bool isFavorites =
+        id == cache.favoritesPlaylistId || id == PhoneLibrary.favoritesId;
     show(
       context,
       [
         if (!isMine && !isFavorites)
           _love(context, PendingKind.favoritePlaylist, id,
               (value) => musicLibrary.lovePlaylist(playlist, value), onRemove),
-        if (!MusicLibrary.isLocalPlaylist(id))
+        if (!isLocal)
           _device(
             context,
             isThere: offlineLibrary.hasPlaylist(id),
@@ -440,7 +500,7 @@ class MenuSheet {
                 downloadManager.addOfflinePlaylist(playlist, private: true),
             remove: () => offlineLibrary.removePlaylist(id),
           ),
-        if (!MusicLibrary.isLocalPlaylist(id))
+        if (!isLocal)
           _option(
             context,
             icon: LineIcons.import_,
@@ -457,19 +517,21 @@ class MenuSheet {
           context,
           icon: LineIcons.music_quiz,
           title: 'Play blind test'.i18n,
-          subtitle: offlineLibrary.hasPlaylist(id) ? null : _offlineNote,
-          isEnabled: !network.isOffline || offlineLibrary.hasPlaylist(id),
+          subtitle:
+              isOwn || offlineLibrary.hasPlaylist(id) ? null : _offlineNote,
+          isEnabled:
+              isOwn || !network.isOffline || offlineLibrary.hasPlaylist(id),
           onTap: () => mainNavigatorKey.currentState?.push(MaterialPageRoute(
               builder: (context) => BlindTestChoiceScreen(playlist))),
         ),
-        if (!MusicLibrary.isLocalPlaylist(id)) shareTile('playlist', id),
+        if (!isLocal) shareTile('playlist', id),
         if (isMine && !isFavorites) ...[
           _option(
             context,
             icon: LineIcons.pen,
             title: 'Edit playlist'.i18n,
-            subtitle: _offlineNote,
-            isEnabled: !network.isOffline,
+            subtitle: isOwn ? null : _offlineNote,
+            isEnabled: isOwn || !network.isOffline,
             onTap: () async {
               navigateCallback();
               await customNavigatorKey.currentState?.push(MaterialPageRoute(
@@ -483,15 +545,16 @@ class MenuSheet {
             icon: LineIcons.trash,
             title: 'Delete the playlist'.i18n,
             isDestructive: true,
-            isEnabled:
-                !network.isOffline || MusicLibrary.isLocalPlaylist(id),
+            isEnabled: isLocal || !network.isOffline,
             onTap: () async {
               final bool isSure = await confirm(
                 mainNavigatorKey.currentContext!,
                 title: 'Delete the playlist'.i18n,
-                message:
-                    '"%s" will be deleted from your account, on all your devices.'
-                        .i18n
+                message: (isOwn
+                        ? '"%s" will be deleted. The files stay on the phone.'
+                            .i18n
+                        : '"%s" will be deleted from your account, on all your devices.'
+                            .i18n)
                         .replaceFirst('%s', playlist.title ?? ''),
                 action: 'Delete'.i18n,
               );
@@ -571,9 +634,11 @@ class MenuSheet {
   void showDownloadStartedToast() => toast('Downloads added!'.i18n);
 
   //Create playlist
-  Future createPlaylist(BuildContext context, {List<Track>? tracks}) =>
+  Future createPlaylist(BuildContext context,
+          {List<Track>? tracks, bool isOnPhone = false}) =>
       Navigator.of(context).push(MaterialPageRoute(
-          builder: (context) => CreatePlaylistScreen(tracks: tracks)));
+          builder: (context) =>
+              CreatePlaylistScreen(tracks: tracks, isOnPhone: isOnPhone)));
 
   Widget shareTile(String type, String id) => GroupRow(
         icon: LineIcons.share,
@@ -646,7 +711,15 @@ class MenuSheet {
 class CreatePlaylistScreen extends StatefulWidget {
   final List<Track>? tracks;
   final Playlist? playlist;
-  const CreatePlaylistScreen({this.tracks, this.playlist, super.key});
+
+  /// Kept by Alchemy instead of the account. The user can change it.
+  final bool isOnPhone;
+  const CreatePlaylistScreen({
+    this.tracks,
+    this.playlist,
+    this.isOnPhone = false,
+    super.key,
+  });
 
   @override
   State<CreatePlaylistScreen> createState() => _CreatePlaylistScreenState();
@@ -669,6 +742,14 @@ class _CreatePlaylistScreenState extends State<CreatePlaylistScreen> {
       .toColor();
 
   bool get _isEditing => widget.playlist != null;
+
+  /// Files of the phone cannot go to Deezer, and an account is needed there
+  bool get _mustBeOnPhone =>
+      PhoneLibrary.owns(widget.playlist?.id) ||
+      network.reason == OfflineReason.noAccount ||
+      _tracks.any((t) => PhoneLibrary.owns(t.id));
+  late bool _wantsOnPhone = widget.isOnPhone;
+  bool get _isOnPhone => _mustBeOnPhone || _wantsOnPhone;
 
   @override
   void dispose() {
@@ -705,7 +786,14 @@ class _CreatePlaylistScreenState extends State<CreatePlaylistScreen> {
     setState(() => _isSaving = true);
     try {
       final Playlist? playlist = widget.playlist;
-      if (playlist != null) {
+      if (playlist != null && PhoneLibrary.owns(playlist.id)) {
+        await phoneLibrary.renamePlaylist(playlist.id!, title);
+        toast('Playlist updated!'.i18n);
+      } else if (_isOnPhone) {
+        await musicLibrary.createPlaylist(
+            title: title, isOnPhone: true, tracks: _tracks);
+        toast('Playlist created!'.i18n);
+      } else if (playlist != null) {
         await deezerAPI.updatePlaylist(
           title: title,
           playlistId: playlist.id!,
@@ -747,7 +835,9 @@ class _CreatePlaylistScreenState extends State<CreatePlaylistScreen> {
           Center(
             child: _picture != null || widget.playlist?.image == null
                 ? EditablePicture(
-                    onTap: network.isOffline ? null : _choosePicture,
+                    onTap: network.isOffline || _isOnPhone
+                        ? null
+                        : _choosePicture,
                     child: _picture == null
                         ? ColoredBox(
                             color: _color,
@@ -760,7 +850,7 @@ class _CreatePlaylistScreenState extends State<CreatePlaylistScreen> {
                         : Image.memory(_picture!, fit: BoxFit.cover),
                   )
                 : EditablePicture(
-                    onTap: _choosePicture,
+                    onTap: _isOnPhone ? null : _choosePicture,
                     child: CachedImage(
                       url: widget.playlist?.image?.full ?? '',
                       width: 168,
@@ -785,31 +875,45 @@ class _CreatePlaylistScreenState extends State<CreatePlaylistScreen> {
               onSubmitted: (_) => _save(),
             ),
           ),
-          Group(
-            title: 'Preferences'.i18n,
-            children: [
-              SwitchRow(
-                icon: LineIcons.mask,
-                title: 'Private'.i18n,
-                subtitle: 'Only you can see it'.i18n,
-                value: _isPrivate,
-                onChanged: (v) => setState(() {
-                  _isPrivate = v;
-                  if (v) _isCollaborative = false;
-                }),
-              ),
-              SwitchRow(
-                icon: LineIcons.humans,
-                title: 'Collaborative'.i18n,
-                subtitle: 'Others can add tracks'.i18n,
-                value: _isCollaborative,
-                onChanged: (v) => setState(() {
-                  _isCollaborative = v;
-                  if (v) _isPrivate = false;
-                }),
-              ),
-            ],
-          ),
+          if (!_isEditing || !_isOnPhone)
+            Group(
+              title: 'Preferences'.i18n,
+              children: [
+                if (!_isEditing)
+                  SwitchRow(
+                    icon: LineIcons.phone,
+                    title: 'Keep it on this phone'.i18n,
+                    subtitle:
+                        'Can mix your files and tracks from Deezer. Not sent to your account.'
+                            .i18n,
+                    value: _isOnPhone,
+                    isEnabled: !_mustBeOnPhone,
+                    onChanged: (v) => setState(() => _wantsOnPhone = v),
+                  ),
+                if (!_isOnPhone) ...[
+                  SwitchRow(
+                    icon: LineIcons.mask,
+                    title: 'Private'.i18n,
+                    subtitle: 'Only you can see it'.i18n,
+                    value: _isPrivate,
+                    onChanged: (v) => setState(() {
+                      _isPrivate = v;
+                      if (v) _isCollaborative = false;
+                    }),
+                  ),
+                  SwitchRow(
+                    icon: LineIcons.humans,
+                    title: 'Collaborative'.i18n,
+                    subtitle: 'Others can add tracks'.i18n,
+                    value: _isCollaborative,
+                    onChanged: (v) => setState(() {
+                      _isCollaborative = v;
+                      if (v) _isPrivate = false;
+                    }),
+                  ),
+                ],
+              ],
+            ),
           if (_tracks.isNotEmpty) SectionTitle('Tracks'.i18n),
           for (final Track track in _tracks)
             TrackTile(

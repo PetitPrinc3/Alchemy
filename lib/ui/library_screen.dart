@@ -9,17 +9,20 @@ import '../api/deezer.dart';
 import '../api/definitions.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
+import '../api/phone_library.dart';
 import '../fonts/line_icons.dart';
 import '../main.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
+import '../utils/network.dart';
 import 'components.dart';
 import 'details_screens.dart';
 import 'downloaded_screen.dart';
 import 'elements.dart';
 import 'library.dart';
 import 'menu.dart';
+import 'phone_screen.dart';
 import 'theme.dart';
 import 'tiles.dart';
 
@@ -104,6 +107,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
     }
   }
 
+  static bool get _hasAccount => network.reason != OfflineReason.noAccount;
+
   Future<void> _shuffleLoved() async {
     try {
       final Playlist loved = await musicLibrary
@@ -168,11 +173,15 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           sign: LineIcons.heart_fill,
                           title: 'Favorites'.i18n,
                           subtitle: describeTracks(
-                              cache.libraryTracks?.length ?? 0, null),
+                              _hasAccount
+                                  ? cache.libraryTracks?.length ?? 0
+                                  : phoneLibrary.favorites.trackCount,
+                              null),
                           onTap: () => push(
                             context,
-                            PlaylistDetails(
-                                Playlist(id: cache.favoritesPlaylistId)),
+                            PlaylistDetails(_hasAccount
+                                ? Playlist(id: cache.favoritesPlaylistId)
+                                : phoneLibrary.favorites),
                           ),
                           onShuffle: _shuffleLoved,
                         ),
@@ -232,6 +241,24 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   subtitle: describeTracks(offlineLibrary.trackCount, null),
                   onTap: () => push(context, const DownloadedScreen()),
                 ),
+        ),
+        ListenableBuilder(
+          listenable: phoneLibrary,
+          builder: (context, _) => MediaRow(
+            image: null,
+            size: 56,
+            height: 72,
+            cover: const SignCover(
+              icon: LineIcons.phone,
+              color: PhoneColors.mint,
+              iconColor: PhoneColors.onMint,
+            ),
+            title: 'On this phone'.i18n,
+            subtitle: phoneLibrary.isEmpty
+                ? 'Play your own files'.i18n
+                : describeTracks(phoneLibrary.trackCount, null),
+            onTap: () => push(context, const PhoneScreen()),
+          ),
         ),
         if (_topTracks.isNotEmpty)
           MediaRow(

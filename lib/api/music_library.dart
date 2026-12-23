@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
 import '../utils/json_file.dart';
+import '../utils/network.dart';
 import 'cache.dart';
 import 'deezer.dart';
 import 'definitions.dart';
@@ -16,6 +17,7 @@ import 'offline_library.dart';
 import 'offline_mix.dart';
 import 'page_cache.dart';
 import 'pending_actions.dart';
+import 'phone_library.dart';
 
 final MusicLibrary musicLibrary = MusicLibrary();
 
@@ -60,6 +62,7 @@ class MusicLibrary extends ChangeNotifier {
       }
     }
     network.onOnline.addAll([_sendPending, downloadManager.repair]);
+    phoneLibrary.addListener(notifyListeners);
     unawaited(pageCache.trim());
   }
 
@@ -125,7 +128,17 @@ class MusicLibrary extends ChangeNotifier {
       (json) =>
           [for (final Object? i in json as List) f(i as Map<String, dynamic>)];
 
-  Stream<Album> album(String id) => _page(
+  /// Files of the phone: there is nothing to download, or to keep.
+  Stream<T> _phone<T extends Object>(T? Function() read) async* {
+    await phoneLibrary.ready;
+    final T? page = read();
+    if (page == null) throw const PageUnavailable();
+    yield page;
+  }
+
+  Stream<Album> album(String id) => PhoneLibrary.owns(id)
+      ? _phone(() => phoneLibrary.album(id))
+      : _page(
         key: 'album_$id',
         decode: _object(Album.fromJson),
         fromDevice: () => offlineLibrary.album(id),
@@ -134,7 +147,9 @@ class MusicLibrary extends ChangeNotifier {
             .then((album) => album.id == null ? null : album)),
       );
 
-  Stream<Artist> artist(String id) => _page(
+  Stream<Artist> artist(String id) => PhoneLibrary.owns(id)
+      ? _phone(() => phoneLibrary.artist(id))
+      : _page(
         key: 'artist_$id',
         decode: _object(Artist.fromJson),
         fromDevice: () => offlineLibrary.artist(id),
@@ -154,7 +169,27 @@ class MusicLibrary extends ChangeNotifier {
 
   static const int _firstTracks = 100;
 
-  Stream<Playlist> playlist(String id) => _page(
+  /// A playlist made in Alchemy. What it holds from Deezer is brought up to date.
+  Stream<Playlist> _ownPlaylist(String id) async* {
+    yield* _phone(() => phoneLibrary.playlist(id));
+    final List<Track> others = [
+      for (final Track t in phoneLibrary.playlist(id)?.tracks ?? const [])
+        if (!PhoneLibrary.owns(t.id)) t,
+    ];
+    if (others.isEmpty || !await isConnected()) return;
+    try {
+      await phoneLibrary.updateTracks(
+          id, await deezerAPI.completeTracks(others));
+    } catch (e) {
+      Logger.root.info('Tracks of $id not refreshed: $e');
+      return;
+    }
+    yield* _phone(() => phoneLibrary.playlist(id));
+  }
+
+  Stream<Playlist> playlist(String id) => PhoneLibrary.owns(id)
+      ? _ownPlaylist(id)
+      : _page(
         key: 'playlist_$id',
         decode: _object(Playlist.fromJson),
         fromDevice: () => id == cache.favoritesPlaylistId
@@ -174,7 +209,11 @@ class MusicLibrary extends ChangeNotifier {
         adjust: _withWishes,
       );
 
-  Stream<Playlist> lovedTracks() => playlist(cache.favoritesPlaylistId);
+  /// Without an account, the favorites are those kept on the phone.
+  Stream<Playlist> lovedTracks() =>
+      playlist(network.reason == OfflineReason.noAccount
+          ? PhoneLibrary.favoritesId
+          : cache.favoritesPlaylistId);
 
   Future<Playlist?> _lovedOnDevice() async {
     final String id = cache.favoritesPlaylistId;
@@ -231,7 +270,13 @@ class MusicLibrary extends ChangeNotifier {
         fromDevice: () =>
             offlineLibrary.playlists(except: cache.favoritesPlaylistId),
         online: deezerAPI.getPlaylists,
-      );
+      ).map((list) => [...phoneLibrary.playlists, ...list]);
+
+  /// Without an account, the library is the music of the phone.
+  static List<T> _orPhone<T>(List<T> items, List<T> Function() onPhone) =>
+      network.reason == OfflineReason.noAccount
+          ? [...onPhone(), ...items]
+          : items;
 
   Stream<List<Album>> albums() => _library(
         PendingKind.favoriteAlbum,
@@ -239,7 +284,7 @@ class MusicLibrary extends ChangeNotifier {
         idOf: (album) => album.id,
         fromDevice: () => offlineLibrary.albums(withPartial: true),
         online: deezerAPI.getAlbums,
-      );
+      ).map((list) => _orPhone(list, () => phoneLibrary.albums));
 
   Stream<List<Artist>> artists() => _library(
         PendingKind.favoriteArtist,
@@ -247,7 +292,7 @@ class MusicLibrary extends ChangeNotifier {
         idOf: (artist) => artist.id,
         fromDevice: offlineLibrary.artists,
         online: deezerAPI.getArtists,
-      );
+      ).map((list) => _orPhone(list, () => phoneLibrary.artists));
 
   Stream<List<Show>> shows() => _library(
         PendingKind.favoriteShow,
@@ -300,15 +345,32 @@ class MusicLibrary extends ChangeNotifier {
 
   // ---- Playable ----
 
-  bool isPlayable(String? trackId) =>
-      network.isOnline || !network.isKnown || offlineLibrary.hasTrack(trackId);
+  bool isPlayable(String? trackId) => PhoneLibrary.owns(trackId)
+      ? phoneLibrary.has(trackId)
+      : network.isOnline || !network.isKnown || offlineLibrary.hasTrack(trackId);
 
-  /// Endless mix made from the device, for when Flow cannot be reached.
-  Future<List<Track>> offlineFlow({int length = 100}) async =>
-      _mix().build(await offlineLibrary.tracks(), length: length);
+  /// Downloaded, or a file of the phone: plays without a network.
+  bool isOnDevice(String? trackId) => PhoneLibrary.owns(trackId)
+      ? phoneLibrary.has(trackId)
+      : offlineLibrary.hasTrack(trackId);
+
+  int countOnDevice(Iterable<Track>? tracks) =>
+      tracks?.where((t) => isOnDevice(t.id)).length ?? 0;
+
+  /// Endless mix made from the device, for when Flow cannot be reached: the
+  /// downloads, or the music of the phone if there are none.
+  Future<List<Track>> offlineFlow({int length = 100}) async {
+    final List<Track> downloads = await offlineLibrary.tracks();
+    return _mix().build(
+        downloads.isEmpty ? phoneLibrary.tracks : downloads,
+        length: length);
+  }
 
   Future<List<Track>> offlineMixAround(Artist artist) async =>
-      _mix().around(artist, await offlineLibrary.tracks());
+      PhoneLibrary.owns(artist.id)
+          ? _mix().around(
+              phoneLibrary.artist(artist.id!) ?? artist, phoneLibrary.tracks)
+          : _mix().around(artist, await offlineLibrary.tracks());
 
   OfflineMix _mix() => OfflineMix(
         isLoved: cache.checkTrackFavorite,
@@ -323,7 +385,11 @@ class MusicLibrary extends ChangeNotifier {
     if (saved != null) return saved;
     final Object? seen = await pageCache.read('lyrics_$id');
     if (seen is Map<String, dynamic>) return LyricsFull.fromJson(seen);
-    if (!await isConnected()) return null;
+    if (!await isConnected() &&
+        !(PhoneLibrary.owns(id) &&
+            network.reason == OfflineReason.noAccount)) {
+      return null;
+    }
     try {
       final LyricsFull lyrics = await deezerAPI.lyrics(track);
       if (!lyrics.isLoaded() || lyrics.errorMessage != null) return null;
@@ -349,6 +415,7 @@ class MusicLibrary extends ChangeNotifier {
   Future<void> loveTrack(Track track, bool isLoved) async {
     final String? id = track.id;
     if (id == null) return;
+    if (PhoneLibrary.owns(id)) return phoneLibrary.setLoved(track, isLoved);
     track.favorite = isLoved;
     cache.setTrackFavorite(id, isLoved);
     unawaited(cache.save());
@@ -463,13 +530,18 @@ class MusicLibrary extends ChangeNotifier {
 
   /// Creates a playlist now, or as soon as there is a network. Returns its id,
   /// temporary in the second case.
+  ///
+  /// [isOnPhone] keeps it in Alchemy: it can then mix files of the phone and
+  /// tracks from Deezer.
   Future<String?> createPlaylist({
     required String title,
+    bool isOnPhone = false,
     bool isPrivate = true,
     bool isCollaborative = false,
     List<int>? picture,
     List<Track> tracks = const [],
   }) async {
+    if (isOnPhone) return phoneLibrary.createPlaylist(title, tracks);
     if (await isConnected()) {
       final String id = await deezerAPI.createPlaylist(
         title: title,
@@ -504,6 +576,14 @@ class MusicLibrary extends ChangeNotifier {
   Future<void> _changePlaylist(
       Track track, Playlist playlist, bool add) async {
     final String listId = playlist.id!;
+    if (PhoneLibrary.owns(listId)) {
+      return add
+          ? phoneLibrary.addToPlaylist(listId, track)
+          : phoneLibrary.removeFromPlaylist(listId, track.id!);
+    }
+    if (PhoneLibrary.owns(track.id)) {
+      throw ArgumentError('A file of the phone cannot go to Deezer');
+    }
     final Map<String, dynamic> json = _plain(track);
     await _updatePlaylistPage(listId, track.id!, add, json);
     final PendingAction? creation =
@@ -530,6 +610,7 @@ class MusicLibrary extends ChangeNotifier {
   /// be taken back.
   Future<void> deletePlaylist(Playlist playlist) async {
     final String id = playlist.id!;
+    if (PhoneLibrary.owns(id)) return phoneLibrary.deletePlaylist(id);
     if (isLocalPlaylist(id)) {
       await pending.removeWhere((a) => a.target == id || a.playlist == id);
     } else {
