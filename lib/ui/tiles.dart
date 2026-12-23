@@ -401,7 +401,7 @@ String describeTracks(int? total, List<Track>? tracks) {
           .i18n
           .replaceFirst('%a', '$here')
           .replaceFirst('%b', '$count')
-      : '$count ${'Tracks'.i18n.toLowerCase()}';
+      : '$count ${(count == 1 ? 'Track'.i18nOr('Tracks') : 'Tracks'.i18n).toLowerCase()}';
 }
 
 class AlbumTile extends StatelessWidget {

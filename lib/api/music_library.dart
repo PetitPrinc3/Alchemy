@@ -202,8 +202,13 @@ class MusicLibrary extends ChangeNotifier {
               await deezerAPI.playlist(id, nb: _firstTracks);
           if (first.id == null) return;
           yield first;
+          Playlist whole = first;
           if ((first.trackCount ?? 0) > (first.tracks?.length ?? 0)) {
-            yield await deezerAPI.fullPlaylist(id);
+            whole = await deezerAPI.fullPlaylist(id);
+            yield whole;
+          }
+          if (id == cache.favoritesPlaylistId) {
+            await _setLovedTracks(whole.tracks?.map((t) => t.id));
           }
         },
         adjust: _withWishes,
@@ -707,14 +712,36 @@ class MusicLibrary extends ChangeNotifier {
   /// Hearts of every track, as the account knows them.
   Future<void> refreshLovedTracks() async {
     if (!await isConnected()) return;
-    final List<String>? ids = await deezerAPI.getFavoriteTrackIds();
+    List<String>? ids;
+    try {
+      ids = await deezerAPI.getFavoriteTrackIds();
+    } catch (e) {
+      Logger.root.info('Favorite tracks not listed: $e');
+    }
+    // This list can come back empty or cut. The playlist of the favorites says
+    // how many there are.
+    final String playlistId = cache.favoritesPlaylistId;
+    if (playlistId.isNotEmpty) {
+      final int count =
+          (await deezerAPI.playlist(playlistId, nb: 1)).trackCount ?? 0;
+      if ((ids?.length ?? 0) < count) {
+        final Playlist playlist = await deezerAPI.fullPlaylist(playlistId);
+        ids = [for (final Track t in playlist.tracks ?? []) t.id ?? ''];
+      }
+    }
+    await _setLovedTracks(ids);
+  }
+
+  Future<void> _setLovedTracks(Iterable<String?>? ids) async {
     if (ids == null) return;
-    final Set<String> loved = ids.toSet();
+    final Set<String> loved = {...ids.nonNulls}..remove('');
     for (final PendingAction action in pending.all) {
       if (action.kind != PendingKind.favoriteTrack) continue;
       action.add ? loved.add(action.target) : loved.remove(action.target);
     }
+    if (setEquals(loved, cache.libraryTracks?.toSet())) return;
     cache.libraryTracks = loved.toList();
+    notifyListeners();
     await cache.save();
   }
 

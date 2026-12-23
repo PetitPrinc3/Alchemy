@@ -141,6 +141,9 @@ class _SearchScreenState extends State<SearchScreen> {
     });
 
     bool isCurrent() => mounted && id == _searchId;
+    if (query.startsWith('https://') && network.isOnline) {
+      return _openLink(query, isCurrent);
+    }
     _phone = phoneLibrary.search(query, limit: 50);
     // What is on the device first, then replaced by the answer of the server
     final InstantSearchResults local = await offlineLibrary.search(query);
@@ -185,6 +188,31 @@ class _SearchScreenState extends State<SearchScreen> {
       } else {
         _hasFailed = true;
       }
+    });
+  }
+
+  /// Opens the link of a track, an album... of Deezer or Spotify.
+  Future<void> _openLink(String link, bool Function() isCurrent) async {
+    bool isOpen = false;
+    bool hasFailed = false;
+    try {
+      isOpen = await openScreenByURL(link);
+    } catch (e) {
+      Logger.root.info('Link not opened: $e');
+      hasFailed = true;
+    }
+    if (!isCurrent()) return;
+    if (isOpen) {
+      _controller.clear();
+      _focus.unfocus();
+      return _onTyped('');
+    }
+    setState(() {
+      _isSearching = false;
+      _hasFailed = hasFailed;
+      _phone = InstantSearchResults();
+      _results = InstantSearchResults();
+      _isLocal = false;
     });
   }
 

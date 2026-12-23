@@ -82,6 +82,12 @@ const additions = {
     '1. Create an app at Spotify': '1. Créez une application chez Spotify',
     '2. Enter its keys': '2. Saisissez ses clés',
     '\'%s\' can\'t be played': '« %s » n’est pas lisible',
+    'A public playlist from its link, or all of yours with a key.':
+        'Une playlist publique avec son lien, ou toutes les vôtres avec une clé.',
+    'For all your playlists, private ones included. Spotify only gives keys to Premium accounts.':
+        'Pour toutes vos playlists, même privées. Spotify ne donne de clés qu’aux comptes Premium.',
+    'Spotify only shows the first %s tracks of this playlist.':
+        'Spotify ne montre que les %s premiers titres de cette playlist.',
     'A mix of your downloads, led by what you love.':
         'Un mix de vos téléchargements, guidé par vos favoris.',
     'About 1 MB per minute': 'Environ 1 Mo par minute',
@@ -183,8 +189,6 @@ const additions = {
     'In progress': 'En cours',
     'It gives access to your account: keep it private.':
         'Il donne accès à votre compte : ne le partagez pas.',
-    'It is free, and gives the two keys asked for below.':
-        'C’est gratuit, et cela donne les deux clés demandées plus bas.',
     'Keeps playing over notifications and other apps. Applied at the next start.':
         'Continue malgré les notifications et les autres applications. Pris en compte au prochain démarrage.',
     'Last.fm refused this name and password.':
@@ -409,8 +413,6 @@ const additions = {
         'Vous serez averti des nouveaux épisodes',
     'Your music': 'Votre musique',
     'Your Playlists': 'Vos playlists',
-    'Your playlists, or any link. Requires a free developer key.':
-        'Vos playlists, ou n’importe quel lien. Demande une clé développeur gratuite.',
     'Your Top Tracks': 'Vos titres les plus écoutés',
     'Your top tracks': 'Vos titres les plus écoutés',
   },

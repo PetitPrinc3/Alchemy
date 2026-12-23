@@ -5,6 +5,7 @@ import 'package:logging/logging.dart';
 import '../api/deezer.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
+import '../utils/track_match.dart';
 
 Importer importer = Importer();
 
@@ -95,83 +96,24 @@ class Importer {
   }
 
   //Find track on Deezer servers
-  Future<String?> _searchTrack(ImporterTrack track) async {
-    //Try by ISRC
-    if (track.isrc?.length == 12) {
-      Map deezer =
-          await deezerAPI.callPublicApi('track/isrc:' + track.isrc.toString());
-      if (deezer['id'] != null) {
-        return deezer['id'].toString();
-      }
-    }
-
-    //Search
-    String cleanedTitle = track.title
-        .trim()
-        .toLowerCase()
-        .replaceAll('-', '')
-        .replaceAll('&', '')
-        .replaceAll('+', '');
-    InstantSearchResults results =
-        await deezerAPI.instantSearch(
-            '${track.artists.firstOrNull ?? ''} $cleanedTitle',
-            includeTracks: true,
-            count: 10);
-    for (Track t in results.tracks ?? []) {
-      //Match title
-      if (_cleanMatching(t.title ?? '') == _cleanMatching(track.title)) {
-        if (t.artists != null) {
-          //Match artist
-          if (_matchArtists(track.artists,
-              t.artists!.map((a) => a.name.toString()).toList())) {
-            return t.id;
-          }
-        }
-      }
-    }
-
-    return null;
-  }
-
-  //Clean title for matching
-  String _cleanMatching(String t) {
-    return t
-        .toLowerCase()
-        .replaceAll(',', '')
-        .replaceAll('-', '')
-        .replaceAll(' ', '')
-        .replaceAll('&', '')
-        .replaceAll('+', '')
-        .replaceAll('/', '');
-  }
-
-  String _cleanArtist(String a) {
-    return a.toLowerCase().replaceAll(' ', '').replaceAll(',', '');
-  }
-
-  //Match at least 1 artist
-  bool _matchArtists(List<String> a, List<String> b) {
-    //Clean
-    List<String> a0 = a.map(_cleanArtist).toList();
-    List<String> b0 = b.map(_cleanArtist).toList();
-
-    for (String artist in a0) {
-      if (b0.contains(artist)) {
-        return true;
-      }
-    }
-    return false;
-  }
+  Future<String?> _searchTrack(ImporterTrack track) =>
+      deezerAPI.finder.findTrack(MusicMatch(
+        title: track.title,
+        artists: track.artists,
+        isrc: track.isrc,
+        duration: track.duration,
+      ));
 }
 
 class ImporterTrack {
   String title;
   List<String> artists;
   String? isrc;
+  Duration? duration;
   TrackImportState state;
 
   ImporterTrack(this.title, this.artists,
-      {this.isrc, this.state = TrackImportState.NONE});
+      {this.isrc, this.duration, this.state = TrackImportState.NONE});
 }
 
 enum TrackImportState { NONE, ERROR, OK }

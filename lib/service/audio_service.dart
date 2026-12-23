@@ -31,6 +31,7 @@ import '../ui/cached_image.dart';
 import '../ui/theme.dart';
 import '../utils/json_file.dart';
 import '../utils/mediaitem_converter.dart';
+import 'queue_order.dart';
 
 Future<AudioPlayerHandler> initAudioService() async {
   return await AudioService.init(
@@ -77,7 +78,9 @@ class AudioPlayerHandler extends BaseAudioHandler
   // for some reason, dart can decide not to respect the 'await' due to weird task sceduling ...
   final Completer<void> _playerInitializedCompleter = Completer<void>();
   late AudioPlayer _player;
-  final _playlist = ConcatenatingAudioSource(children: []);
+  final QueueOrder _randomOrder = QueueOrder();
+  late final _playlist =
+      ConcatenatingAudioSource(children: [], shuffleOrder: _randomOrder);
   // Prevent MediaItem change while shuffling or otherwise rearranging the queue by just_audio internals
   bool _rearranging = false;
 
@@ -564,11 +567,23 @@ class AudioPlayerHandler extends BaseAudioHandler
     await _playlist.removeAt(index);
   }
 
-  Future<void> moveQueueItem(int currentIndex, int newIndex) async {
+  /// Moves a track of the queue, as it is shown: in the random order too.
+  Future<void> moveQueueItem(int from, int to) async {
     _rearranging = true;
-    await _playlist.move(currentIndex, newIndex);
-    _rearranging = false;
-    playbackState.add(playbackState.value.copyWith());
+    try {
+      if (_player.shuffleModeEnabled) {
+        _randomOrder.move(from, to);
+        await _player.shuffle();
+      } else {
+        await _playlist.move(from, to);
+      }
+    } finally {
+      _rearranging = false;
+    }
+    // The current track may have another place now
+    currentIndex = _getQueueIndex(_player.currentIndex ?? 0,
+        shuffleModeEnabled: _player.shuffleModeEnabled);
+    playbackState.add(playbackState.value.copyWith(queueIndex: currentIndex));
   }
 
   @override

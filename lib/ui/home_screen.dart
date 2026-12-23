@@ -80,14 +80,20 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _refresh() async {
-    try {
-      final HomePage page = await deezerAPI.homePage();
-      if (page.sections.isEmpty) return;
-      _isFresh = true;
-      if (mounted) setState(() => _page = page);
-      await page.save();
-    } catch (e) {
-      Logger.root.info('Home page not refreshed: $e');
+    for (int attempt = 0; attempt < 3 && mounted; attempt++) {
+      // The network can still be waking up when the app opens
+      if (attempt > 0) await Future<void>.delayed(Duration(seconds: attempt));
+      try {
+        final HomePage page = await deezerAPI.homePage();
+        if (page.sections.isEmpty) continue;
+        _isFresh = true;
+        if (mounted) setState(() => _page = page);
+        await page.save();
+        return;
+      } catch (e) {
+        Logger.root.info('Home page not refreshed: $e');
+      }
+      if (network.isOffline) return;
     }
   }
 

@@ -33,7 +33,7 @@ Future<void> openImporter(BuildContext context) async {
         'Spotify',
         icon: FontAwesome5.spotify,
         subtitle:
-            'Your playlists, or any link. Requires a free developer key.'.i18n,
+            'A public playlist from its link, or all of yours with a key.'.i18n,
       ),
       Choice(
         'other',
@@ -58,12 +58,13 @@ class ImporterStatusScreen extends StatefulWidget {
 }
 
 class _ImporterStatusScreenState extends State<ImporterStatusScreen> {
-  late bool _isDone = importer.done;
+  bool _isDone = false;
   StreamSubscription<dynamic>? _updates;
 
   @override
   void initState() {
     super.initState();
+    _isDone = importer.done;
     // Seen: the next visit starts a new import
     importer.done = false;
     if (_isDone) return;
@@ -161,7 +162,7 @@ class SpotifyLogin extends StatefulWidget {
 }
 
 class _SpotifyLoginState extends State<SpotifyLogin> {
-  static const String _redirect = 'http://localhost:42069';
+  static const String _redirect = SpotifyAPIWrapper.redirect;
 
   final SpotifyAPIWrapper _spotify = SpotifyAPIWrapper();
   late final TextEditingController _id =
@@ -217,10 +218,12 @@ class _SpotifyLoginState extends State<SpotifyLogin> {
   Widget build(BuildContext context) => AlchemyPage(
         title: 'Spotify',
         children: [
+          const _LinkImport(),
           Group(
             title: '1. Create an app at Spotify'.i18n,
             note:
-                'It is free, and gives the two keys asked for below.'.i18n,
+                'For all your playlists, private ones included. Spotify only gives keys to Premium accounts.'
+                    .i18n,
             children: [
               GroupRow(
                 icon: LineIcons.open_new,
@@ -267,6 +270,96 @@ class _SpotifyLoginState extends State<SpotifyLogin> {
       );
 }
 
+/// Creates the playlist, then shows the search of its tracks.
+Future<void> _startImport(BuildContext context, SpotifyPlaylist from) async {
+  if (from.tracks.isEmpty) throw const FormatException('Empty playlist');
+  await importer.start(from.title, from.description, from.tracks);
+  if (from.isCut) {
+    toast('Spotify only shows the first %s tracks of this playlist.'
+        .i18n
+        .replaceFirst('%s', '${from.tracks.length}'));
+  }
+  if (!context.mounted) return;
+  await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+      builder: (context) => const ImporterStatusScreen()));
+}
+
+/// Downloads or not, and the link of a playlist. Works without [session].
+class _LinkImport extends StatefulWidget {
+  final SpotifyAPIWrapper? session;
+  const _LinkImport({this.session});
+
+  @override
+  State<_LinkImport> createState() => _LinkImportState();
+}
+
+class _LinkImportState extends State<_LinkImport> {
+  final TextEditingController _url = TextEditingController();
+  bool _isBusy = false;
+
+  @override
+  void dispose() {
+    _url.dispose();
+    super.dispose();
+  }
+
+  Future<void> _import() async {
+    setState(() => _isBusy = true);
+    try {
+      final List<String>? uri =
+          (await SpotifyScrapper.resolveUrl(_url.text.trim()))?.split(':');
+      if (uri == null || uri[1] != 'playlist') throw const FormatException();
+      final SpotifyPlaylist playlist =
+          await (widget.session?.playlist(uri[2]) ??
+              SpotifyPlaylist.public(uri[2]));
+      if (mounted) await _startImport(context, playlist);
+    } catch (e) {
+      Logger.root.info('Spotify link refused: $e');
+      toast('Invalid/Unsupported URL'.i18n);
+    }
+    if (mounted) setState(() => _isBusy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_isBusy) const LinearProgressIndicator(minHeight: 2),
+          Group(
+            children: [
+              SwitchRow(
+                icon: LineIcons.download,
+                title: 'Download imported tracks'.i18n,
+                value: importer.download,
+                onChanged: (v) => setState(() => importer.download = v),
+              ),
+            ],
+          ),
+          SectionTitle('Import playlists by URL'.i18n),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: pageMargin),
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _url,
+                    autocorrect: false,
+                    keyboardType: TextInputType.url,
+                    decoration: const InputDecoration(
+                        hintText: 'https://open.spotify.com/…'),
+                    onSubmitted: (_) => _isBusy ? null : _import(),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                PillButton('Import'.i18n, onPressed: _isBusy ? null : _import),
+              ],
+            ),
+          ),
+        ],
+      );
+}
+
+/// The playlists of the user, and any link.
 class SpotifyImporter extends StatefulWidget {
   final SpotifyAPIWrapper session;
   const SpotifyImporter(this.session, {super.key});
@@ -276,7 +369,6 @@ class SpotifyImporter extends StatefulWidget {
 }
 
 class _SpotifyImporterState extends State<SpotifyImporter> {
-  final TextEditingController _url = TextEditingController();
   List<spotify.PlaylistSimple>? _playlists;
   bool _isBusy = false;
 
@@ -286,65 +378,26 @@ class _SpotifyImporterState extends State<SpotifyImporter> {
     _load();
   }
 
-  @override
-  void dispose() {
-    _url.dispose();
-    super.dispose();
-  }
-
   Future<void> _load() async {
     List<spotify.PlaylistSimple> playlists = const [];
     try {
-      playlists = List.of(await widget.session.spotify.users
-          .playlists(widget.session.me.id ?? '')
-          .all());
+      playlists = await widget.session.playlists();
     } catch (e) {
       Logger.root.warning('Spotify playlists not loaded: $e');
     }
     if (mounted) setState(() => _playlists = playlists);
   }
 
-  Future<void> _importUrl() async {
+  Future<void> _import(String id) async {
     setState(() => _isBusy = true);
     try {
-      final List<String> uri =
-          (await SpotifyScrapper.resolveUrl(_url.text.trim())).split(':');
-      if (uri[1] != 'playlist') throw const FormatException();
-      final spotify.Playlist playlist =
-          await widget.session.spotify.playlists.get(uri[2]);
-      await _import(
-          playlist.name ?? '', playlist.description ?? '', playlist.id!);
-    } catch (e) {
-      Logger.root.info('Spotify link refused: $e');
-      toast('Invalid/Unsupported URL'.i18n);
-    }
-    if (mounted) setState(() => _isBusy = false);
-  }
-
-  Future<void> _import(String title, String description, String id) async {
-    if (!mounted) return;
-    setState(() => _isBusy = true);
-    try {
-      final Iterable<spotify.Track> all = await widget.session.spotify.playlists
-          .getTracksByPlaylistId(id)
-          .all();
-      await importer.start(title, description, [
-        for (final spotify.Track track in all)
-          if (track.name != null)
-            ImporterTrack(
-              track.name!,
-              [for (final artist in track.artists ?? []) artist.name ?? ''],
-              isrc: track.externalIds?.isrc,
-            ),
-      ]);
-      if (!mounted) return;
-      await Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-          builder: (context) => const ImporterStatusScreen()));
+      final SpotifyPlaylist playlist = await widget.session.playlist(id);
+      if (mounted) await _startImport(context, playlist);
     } catch (e) {
       Logger.root.warning('Import failed: $e');
       toast('$e');
-      if (mounted) setState(() => _isBusy = false);
     }
+    if (mounted) setState(() => _isBusy = false);
   }
 
   @override
@@ -354,36 +407,7 @@ class _SpotifyImporterState extends State<SpotifyImporter> {
       title: widget.session.me.displayName ?? 'Spotify',
       children: [
         if (_isBusy) const LinearProgressIndicator(minHeight: 2),
-        Group(
-          children: [
-            SwitchRow(
-              icon: LineIcons.download,
-              title: 'Download imported tracks'.i18n,
-              value: importer.download,
-              onChanged: (v) => setState(() => importer.download = v),
-            ),
-          ],
-        ),
-        SectionTitle('Import playlists by URL'.i18n),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: pageMargin),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _url,
-                  autocorrect: false,
-                  keyboardType: TextInputType.url,
-                  decoration: const InputDecoration(
-                      hintText: 'https://open.spotify.com/…'),
-                  onSubmitted: (_) => _importUrl(),
-                ),
-              ),
-              const SizedBox(width: 10),
-              PillButton('Import'.i18n, onPressed: _isBusy ? null : _importUrl),
-            ],
-          ),
-        ),
+        _LinkImport(session: widget.session),
         SectionTitle('Your Playlists'.i18n),
         if (playlists == null) const LoadingRows(),
         for (final spotify.PlaylistSimple playlist
@@ -392,10 +416,9 @@ class _SpotifyImporterState extends State<SpotifyImporter> {
             image: ImageDetails(fullUrl: playlist.images?.firstOrNull?.url),
             title: playlist.name ?? '',
             subtitle: playlist.owner?.displayName,
-            onTap: _isBusy
+            onTap: _isBusy || playlist.id == null
                 ? null
-                : () => _import(playlist.name ?? '',
-                    playlist.description ?? '', playlist.id!),
+                : () => _import(playlist.id!),
           ),
       ],
     );

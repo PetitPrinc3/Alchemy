@@ -1024,9 +1024,29 @@ class _QueueScreenState extends State<QueueScreen> {
       Track.fromMediaItem(item),
       key: ValueKey('${item.id}_$index'),
       onTap: () => audioHandler.skipToQueueItem(index),
-      trailing: IconButton(
-        icon: Icon(LineIcons.cross, semanticLabel: 'Remove'.i18n),
-        onPressed: () => audioHandler.removeQueueItem(item),
+      // The long press opens the menu of the track, as everywhere else
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+            padding: EdgeInsets.zero,
+            icon: Icon(LineIcons.cross, semanticLabel: 'Remove'.i18n),
+            onPressed: () => audioHandler.removeQueueItem(item),
+          ),
+          ReorderableDragStartListener(
+            index: index,
+            child: SizedBox.square(
+              dimension: 44,
+              child: Icon(
+                LineIcons.reorder,
+                size: 20,
+                color: AlchemyPalette.of(context).secondaryText,
+                semanticLabel: 'Drag to change the order'.i18n,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1081,22 +1101,17 @@ class _QueueScreenState extends State<QueueScreen> {
               const SizedBox(width: 8),
             ],
           ),
-          body: isShuffled // No manual re-ordring in shuffle mode
-              ? ListView.builder(
-                  controller: _scrollController,
-                  itemCount: queueState.queue.length,
-                  itemBuilder: (context, index) => _tile(queueState, index),
-                )
-              : ReorderableListView.builder(
-                  scrollController: _scrollController,
-                  itemCount: queueState.queue.length,
-                  itemBuilder: (context, index) => _tile(queueState, index),
-                  onReorder: (int oldIndex, int newIndex) {
-                    if (newIndex > oldIndex) newIndex -= 1;
-                    if (oldIndex == newIndex) return;
-                    audioHandler.moveQueueItem(oldIndex, newIndex);
-                  },
-                ),
+          body: ReorderableListView.builder(
+            scrollController: _scrollController,
+            buildDefaultDragHandles: false,
+            itemCount: queueState.queue.length,
+            itemBuilder: (context, index) => _tile(queueState, index),
+            onReorder: (int oldIndex, int newIndex) {
+              if (newIndex > oldIndex) newIndex -= 1;
+              if (oldIndex == newIndex) return;
+              audioHandler.moveQueueItem(oldIndex, newIndex);
+            },
+          ),
         );
       },
     );

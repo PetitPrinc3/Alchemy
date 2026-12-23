@@ -1,157 +1,90 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-import 'package:html/dom.dart' as dom;
-import 'package:html/parser.dart';
 import 'package:http/http.dart' as http;
+import 'package:logging/logging.dart';
 import 'package:spotify/spotify.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../api/deezer.dart';
+import '../api/http_client.dart';
 import '../api/importer.dart';
 import '../settings.dart';
+import '../utils/spotify_page.dart';
+import '../utils/track_match.dart';
 
+/// Reads Spotify without an account.
 class SpotifyScrapper {
-  //Parse spotify URL to URI (spotify:track:1234)
-  static String? parseUrl(String url) {
-    Uri uri = Uri.parse(url);
-    if (uri.pathSegments.length > 3) return null; //Invalid URL
-    if (uri.pathSegments.length == 3) {
-      return 'spotify:${uri.pathSegments[1]}:${uri.pathSegments[2]}';
-    }
-    if (uri.pathSegments.length == 2) {
-      return 'spotify:${uri.pathSegments[0]}:${uri.pathSegments[1]}';
-    }
-    return null;
-  }
-
-  //Get spotify embed url from uri
-  static String getEmbedUrl(String uri) =>
-      'https://embed.spotify.com/?uri=$uri';
+  /// "spotify:track:1234" from a link, or null if it is not one.
+  static String? parseUrl(String url) => spotifyUriOf(url);
 
   //https://link.tospotify.com/ or https://spotify.app.link/
-  static Future resolveLinkUrl(String url) async {
+  static Future<String?> resolveLinkUrl(String url) async {
     http.Response response = await http.get(Uri.parse(url));
     Match? match = RegExp(r'window\.top\.location = validate\("(.+)"\);')
         .firstMatch(response.body);
     return match?.group(1);
   }
 
-  static Future resolveUrl(String url) async {
+  static Future<String?> resolveUrl(String url) async {
     if (url.contains('link.tospotify') || url.contains('spotify.app.link')) {
-      return parseUrl(await resolveLinkUrl(url));
+      return parseUrl(await resolveLinkUrl(url) ?? '');
     }
     return parseUrl(url);
   }
 
-  //Extract JSON data form spotify embed page
-  static Future<Map> getEmbedData(String url) async {
-    //Fetch
-    http.Response response = await http.get(Uri.parse(url));
-    //Parse
-    dom.Document document = parse(response.body);
-    dom.Element? element = document.getElementById('resource');
-
-    //Some are URL encoded
-    try {
-      return jsonDecode(element?.innerHtml ?? '');
-    } catch (e) {
-      return jsonDecode(Uri.decodeComponent(element?.innerHtml ?? ''));
-    }
+  static Future<SpotifyPage> page(String type, String id) async {
+    final http.Response response = await httpClient
+        .get(Uri.https('open.spotify.com', '/embed/$type/$id'));
+    return SpotifyPage.parse(utf8.decode(response.bodyBytes));
   }
 
-  static Future<SpotifyPlaylist> playlist(String uri) async {
-    //Load data
-    String url = getEmbedUrl(uri);
-    Map data = await getEmbedData(url);
-    //Parse
-    SpotifyPlaylist playlist = SpotifyPlaylist.fromJson(data);
-    return playlist;
-  }
+  /// The same track on Deezer, or null if it is not there.
+  static Future<String?> convertTrack(String id) async =>
+      deezerAPI.finder.findTrack((await page('track', id)).main);
 
-  //Get Deezer track ID from Spotify URI
-  static Future<String> convertTrack(String uri) async {
-    Map data = await getEmbedData(getEmbedUrl(uri));
-    SpotifyTrack track = SpotifyTrack.fromJson(data);
-    Map deezer =
-        await deezerAPI.callPublicApi('track/isrc:' + track.isrc.toString());
-    return deezer['id'].toString();
-  }
-
-  //Get Deezer album ID by UPC
-  static Future<String> convertAlbum(String uri) async {
-    Map data = await getEmbedData(getEmbedUrl(uri));
-    SpotifyAlbum album = SpotifyAlbum.fromJson(data);
-    Map deezer =
-        await deezerAPI.callPublicApi('album/upc:' + album.upc.toString());
-    return deezer['id'].toString();
-  }
+  /// The same album on Deezer, or null if it is not there.
+  static Future<String?> convertAlbum(String id) async =>
+      deezerAPI.finder.findAlbum((await page('album', id)).main);
 }
 
-class SpotifyTrack {
-  String? title;
-  List<String>? artists;
-  String? isrc;
-
-  SpotifyTrack({this.title, this.artists, this.isrc});
-
-  //JSON
-  factory SpotifyTrack.fromJson(Map json) => SpotifyTrack(
-      title: json['name'],
-      artists:
-          json['artists'].map<String>((a) => a['name'].toString()).toList(),
-      isrc: json['external_ids']['isrc']);
-
-  //Convert track to importer track
-  ImporterTrack toImporter() {
-    return ImporterTrack(title.toString(), artists ?? [], isrc: isrc);
-  }
-}
-
+/// A playlist of Spotify, ready to be imported.
 class SpotifyPlaylist {
-  String? name;
-  String? description;
-  List<SpotifyTrack>? tracks;
-  String? image;
+  const SpotifyPlaylist(this.title, this.description, this.tracks,
+      {this.isCut = false});
 
-  SpotifyPlaylist({this.name, this.description, this.tracks, this.image});
+  final String title;
+  final String description;
+  final List<ImporterTrack> tracks;
 
-  //JSON
-  factory SpotifyPlaylist.fromJson(Map json) => SpotifyPlaylist(
-      name: json['name'],
-      description: json['description'],
-      image: (json['images'].length > 0) ? json['images'][0]['url'] : null,
-      tracks: json['tracks']['items']
-          .map<SpotifyTrack>((j) => SpotifyTrack.fromJson(j['track']))
-          .toList());
+  /// Whether Spotify may have kept the end of it
+  final bool isCut;
 
-  //Convert to importer tracks
-  List<ImporterTrack> toImporter() {
-    return tracks?.map((t) => t.toImporter()).toList() ?? [];
+  /// Any public playlist, but only its first tracks.
+  static Future<SpotifyPlaylist> public(String id) async {
+    final SpotifyPage page = await SpotifyScrapper.page('playlist', id);
+    return SpotifyPlaylist(
+      page.main.title,
+      page.description ?? '',
+      [
+        for (final MusicMatch t in page.tracks)
+          ImporterTrack(t.title, t.artists, duration: t.duration)
+      ],
+      isCut: page.tracks.length >= SpotifyPage.limit,
+    );
   }
-}
-
-class SpotifyAlbum {
-  String? upc;
-
-  SpotifyAlbum({this.upc});
-
-  //JSON
-  factory SpotifyAlbum.fromJson(Map json) =>
-      SpotifyAlbum(upc: json['external_ids']['upc']);
 }
 
 class SpotifyAPIWrapper {
+  /// Spotify refuses "localhost" since November 2025.
+  static const String redirect = 'http://127.0.0.1:42069';
+
   HttpServer? _server;
   late SpotifyApi spotify;
   late User me;
 
   //Try authorize with saved credentials
   Future<bool> trySaved() async {
-    if (kDebugMode) {
-      print(settings.spotifyCredentials);
-    }
     if (settings.spotifyClientSecret == null) return false;
     final credentials = SpotifyApiCredentials(
         settings.spotifyClientId, settings.spotifyClientSecret,
@@ -175,7 +108,6 @@ class SpotifyAPIWrapper {
     String? responseUri;
     //Get URL
     final grant = SpotifyApi.authorizationCodeGrant(credentials);
-    const redirectUri = 'http://localhost:42069';
     final scopes = [
       'user-read-private',
       'playlist-read-private',
@@ -183,14 +115,14 @@ class SpotifyAPIWrapper {
       'user-library-read'
     ];
     final authUri =
-        grant.getAuthorizationUrl(Uri.parse(redirectUri), scopes: scopes);
+        grant.getAuthorizationUrl(Uri.parse(redirect), scopes: scopes);
     launchUrl(authUri);
     //Wait for code
     await for (HttpRequest request in _server!) {
       //Exit window
       request.response.headers.set('Content-Type', 'text/html; charset=UTF-8');
       request.response.write(
-          '<body><h1>You can close this page and go back to Definitely Not Deezer.</h1></body><script>window.close();</script>');
+          '<body><h1>You can close this page and go back to Alchemy.</h1></body><script>window.close();</script>');
       request.response.close();
       //Get token
       if (request.uri.queryParameters['code'] != null) {
@@ -216,10 +148,97 @@ class SpotifyAPIWrapper {
         refreshToken: spotifyCredentials.refreshToken,
         scopes: spotifyCredentials.scopes,
         expiration: spotifyCredentials.expiration);
-    settings.spotifyClientSecret = spotifyCredentials.clientId;
-    settings.spotifyClientSecret = spotifyCredentials.clientSecret;
+    settings.spotifyClientId =
+        spotifyCredentials.clientId ?? settings.spotifyClientId;
+    settings.spotifyClientSecret =
+        spotifyCredentials.clientSecret ?? settings.spotifyClientSecret;
     settings.spotifyCredentials = saveCredentials;
     await settings.save();
+  }
+
+  /// The playlists of the user, his own and those he follows.
+  Future<List<PlaylistSimple>> playlists() async =>
+      List.of(await spotify.playlists.me.all());
+
+  /// A playlist with all its tracks. Spotify only gives those of the user:
+  /// any other one comes from its public page, cut after 100 tracks.
+  Future<SpotifyPlaylist> playlist(String id) async {
+    try {
+      final Map<dynamic, dynamic> about =
+          await _get(Uri.https('api.spotify.com', '/v1/playlists/$id'));
+      final List<ImporterTrack>? tracks =
+          await _tracks(id, 'items') ?? await _tracks(id, 'tracks');
+      if (tracks != null) {
+        return SpotifyPlaylist(
+          about['name']?.toString() ?? '',
+          about['description']?.toString() ?? '',
+          tracks,
+        );
+      }
+    } on HttpException catch (e) {
+      Logger.root.info('Spotify kept the playlist $id: $e');
+    }
+    return SpotifyPlaylist.public(id);
+  }
+
+  /// The tracks of a playlist, or null if Spotify refuses to give them.
+  ///
+  /// "items" replaced "tracks" in February 2026. The package only knows the
+  /// old one, which the keys created since then cannot use.
+  Future<List<ImporterTrack>?> _tracks(String id, String endpoint) async {
+    final List<ImporterTrack> tracks = [];
+    Uri? next = Uri.https('api.spotify.com', '/v1/playlists/$id/$endpoint',
+        {'limit': '50', 'additional_types': 'track'});
+    while (next != null) {
+      final Map<dynamic, dynamic> page;
+      try {
+        page = await _get(next);
+      } on HttpException {
+        // An incomplete playlist would pass for the whole one
+        if (tracks.isNotEmpty) rethrow;
+        return null;
+      }
+      for (final dynamic item in page['items'] ?? const []) {
+        final dynamic track = item?['item'] ?? item?['track'];
+        if (track is! Map || track['name'] == null) continue;
+        if (track['type'] == 'episode') continue;
+        tracks.add(ImporterTrack(
+          track['name'].toString(),
+          [
+            for (final dynamic artist in track['artists'] ?? const [])
+              artist['name']?.toString() ?? ''
+          ],
+          isrc: track['external_ids']?['isrc']?.toString(),
+          duration: track['duration_ms'] is int
+              ? Duration(milliseconds: track['duration_ms'])
+              : null,
+        ));
+      }
+      next = page['next'] == null ? null : Uri.parse(page['next']);
+    }
+    return tracks;
+  }
+
+  Future<Map<dynamic, dynamic>> _get(Uri uri) async {
+    for (int attempt = 0;; attempt++) {
+      final String? token = (await spotify.getCredentials()).accessToken;
+      final http.Response response = await httpClient
+          .get(uri, headers: {'Authorization': 'Bearer $token'});
+      if (response.statusCode == 200) {
+        return jsonDecode(utf8.decode(response.bodyBytes));
+      }
+      if (response.statusCode == 401 && attempt == 0) {
+        // Older than an hour: any call of the package renews it
+        await spotify.me.get();
+        continue;
+      }
+      final int wait = int.tryParse(response.headers['retry-after'] ?? '') ?? 2;
+      if (response.statusCode != 429 || attempt == 4 || wait > 60) {
+        throw HttpException('Spotify answered ${response.statusCode}',
+            uri: uri);
+      }
+      await Future<void>.delayed(Duration(seconds: wait));
+    }
   }
 
   //Cancel authorization
