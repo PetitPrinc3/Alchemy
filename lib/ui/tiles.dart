@@ -279,9 +279,13 @@ class TrackTile extends StatefulWidget {
   /// Whether to tell what is a file of the phone. Not where everything is one.
   final bool showOrigin;
 
+  /// Whether a long press opens the menu. Not where it moves the track.
+  final bool holdOpensMenu;
+
   const TrackTile(
     this.track, {
     this.showOrigin = true,
+    this.holdOpensMenu = true,
     this.onTap,
     this.onHold,
     this.trailing,
@@ -368,7 +372,7 @@ class _TrackTileState extends State<TrackTile> with LiveTrack {
             onTap: isPlayable
                 ? widget.onTap
                 : () => tellNotPlayable(track.id),
-            onHold: _openMenu,
+            onHold: widget.holdOpensMenu ? _openMenu : null,
             trailing: widget.trailing ?? _end(track),
           ),
           if (progress != null)

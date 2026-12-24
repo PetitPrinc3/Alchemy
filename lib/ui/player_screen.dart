@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:audio_service/audio_service.dart';
 import 'package:alchemy/fonts/line_icons.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
 import 'package:get_it/get_it.dart';
 import 'package:just_audio/just_audio.dart';
@@ -74,10 +75,13 @@ void openPlayingMenu(BuildContext context, {VoidCallback? onNavigate}) {
   final MediaItem? item = GetIt.I<AudioPlayerHandler>().mediaItem.value;
   if (item == null) return;
   final MenuSheet menu = MenuSheet(navigateCallback: onNavigate);
-  final List<Widget> options = [
-    menu.sleepTimer(context),
-    menu.wakelock(context),
-  ];
+  _openMenuOf(context, item, menu,
+      options: [menu.sleepTimer(context), menu.wakelock(context)]);
+}
+
+/// The menu of a track or of an episode, whatever is in the queue.
+void _openMenuOf(BuildContext context, MediaItem item, MenuSheet menu,
+    {List<Widget> options = const []}) {
   final String? show = item.extras?['show'];
   if (show == null) {
     menu.defaultTrackMenu(
@@ -1018,37 +1022,54 @@ class _QueueScreenState extends State<QueueScreen> {
     super.dispose();
   }
 
+  /// As tall as the row: a finger between two of them must not start a track
+  static const BoxConstraints _button =
+      BoxConstraints.tightFor(width: 46, height: 66);
+
+  /// A long press moves it, the dots open its menu.
   Widget _tile(QueueState queueState, int index) {
     final MediaItem item = queueState.queue[index];
-    return TrackTile(
-      Track.fromMediaItem(item),
+    return ReorderableDelayedDragStartListener(
       key: ValueKey('${item.id}_$index'),
-      onTap: () => audioHandler.skipToQueueItem(index),
-      // The long press opens the menu of the track, as everywhere else
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          IconButton(
-            constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-            padding: EdgeInsets.zero,
-            icon: Icon(LineIcons.cross, semanticLabel: 'Remove'.i18n),
-            onPressed: () => audioHandler.removeQueueItem(item),
-          ),
-          ReorderableDragStartListener(
-            index: index,
-            child: SizedBox.square(
-              dimension: 44,
-              child: Icon(
-                LineIcons.reorder,
-                size: 20,
+      index: index,
+      child: TrackTile(
+        Track.fromMediaItem(item),
+        holdOpensMenu: false,
+        onTap: () => audioHandler.skipToQueueItem(index),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              constraints: _button,
+              padding: EdgeInsets.zero,
+              icon: Icon(LineIcons.cross, semanticLabel: 'Remove'.i18n),
+              onPressed: () => audioHandler.removeQueueItem(item),
+            ),
+            IconButton(
+              constraints: _button,
+              padding: EdgeInsets.zero,
+              icon: Icon(
+                LineIcons.more_vert,
+                size: 21,
                 color: AlchemyPalette.of(context).secondaryText,
-                semanticLabel: 'Drag to change the order'.i18n,
+                semanticLabel: 'Options'.i18n,
+              ),
+              onPressed: () => _openMenuOf(
+                context,
+                item,
+                MenuSheet(navigateCallback: _leave),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
+  }
+
+  /// The page asked for opens in the app, under the queue and the player.
+  void _leave() {
+    playerSheet.close();
+    Navigator.of(context).pop();
   }
 
   Future<void> _createPlaylist(QueueState queueState) =>
@@ -1106,6 +1127,7 @@ class _QueueScreenState extends State<QueueScreen> {
             buildDefaultDragHandles: false,
             itemCount: queueState.queue.length,
             itemBuilder: (context, index) => _tile(queueState, index),
+            onReorderStart: (_) => HapticFeedback.mediumImpact(),
             onReorder: (int oldIndex, int newIndex) {
               if (newIndex > oldIndex) newIndex -= 1;
               if (oldIndex == newIndex) return;

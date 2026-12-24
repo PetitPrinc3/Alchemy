@@ -54,13 +54,18 @@ class AlchemyPage extends StatelessWidget {
 
 class Refreshable extends StatelessWidget {
   final Future<void> Function() onRefresh;
+
+  /// Height of what covers the top of the list: the sign shows up under it
+  final double top;
   final Widget child;
-  const Refreshable(this.onRefresh, {required this.child, super.key});
+  const Refreshable(this.onRefresh,
+      {this.top = 0, required this.child, super.key});
 
   @override
   Widget build(BuildContext context) => RefreshIndicator(
         color: Theme.of(context).colorScheme.onPrimary,
         backgroundColor: Theme.of(context).primaryColor,
+        edgeOffset: top,
         onRefresh: onRefresh,
         child: child,
       );

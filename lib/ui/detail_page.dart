@@ -317,8 +317,11 @@ class _DetailPageState extends State<DetailPage> {
       children: [
         Refreshable(
           widget.onRefresh,
+          top: top + _barHeight,
           child: CustomScrollView(
             controller: _scroll,
+            // Short pages can be pulled too
+            physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverToBoxAdapter(
                 child: AnimatedContainer(
@@ -433,6 +436,7 @@ class _DetailPageState extends State<DetailPage> {
               child: Refreshable(
                 widget.onRefresh,
                 child: CustomScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
                     const SliverToBoxAdapter(child: SizedBox(height: 10)),
                     ...widget.slivers,
