@@ -8,14 +8,15 @@ import 'package:logging/logging.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../api/cache.dart';
-import '../api/deezer.dart';
+import '../api/catalog.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
-import '../utils/env.dart';
+import '../utils/service_keys.dart';
+import '../utils/track_match.dart';
 import 'components.dart';
 import 'elements.dart';
 import 'player_screen.dart';
@@ -36,7 +37,7 @@ class CatcherScreen extends StatefulWidget {
 class _CatcherScreenState extends State<CatcherScreen>
     with SingleTickerProviderStateMixin {
   static const MethodChannel _native =
-      MethodChannel('definitely.not.deezer/native');
+      MethodChannel('io.github.petitprinc3.alchemy/native');
 
   late final AnimationController _pulse = AnimationController(
     vsync: this,
@@ -76,12 +77,15 @@ class _CatcherScreenState extends State<CatcherScreen>
     bool isDone = false;
     try {
       isDone = await _native.invokeMethod<bool>('acrConfigure', {
-            'host': Env.acrcloudHost,
-            'accessKey':
-                _isHumming ? Env.acrcloudHumsApiKey : Env.acrcloudSongApiKey,
-            'accessSecret': _isHumming
-                ? Env.acrcloudHumsApiSecret
-                : Env.acrcloudSongApiSecret,
+            'host': ServiceKey.acrcloudHost.value,
+            'accessKey': (_isHumming
+                    ? ServiceKey.acrcloudHumsApiKey
+                    : ServiceKey.acrcloudSongApiKey)
+                .value,
+            'accessSecret': (_isHumming
+                    ? ServiceKey.acrcloudHumsApiSecret
+                    : ServiceKey.acrcloudSongApiSecret)
+                .value,
           }) ??
           false;
     } catch (e) {
@@ -181,11 +185,11 @@ class _CatcherScreenState extends State<CatcherScreen>
       final dynamic music = (metadata?['music'] as List?)?.firstOrNull;
       final dynamic humming = (metadata?['humming'] as List?)?.firstOrNull;
       if (music != null) {
-        final String? id =
-            music['external_metadata']?['deezer']?['track']?['id']?.toString();
-        track = id == null || id.isEmpty
-            ? await _find(music)
-            : await deezerAPI.track(id);
+        // Some answers come with the video
+        final Object? video =
+            music['external_metadata']?['youtube']?['vid'];
+        track = await _find(music) ??
+            (video is String ? await catalog.track(video) : null);
       } else if (humming != null) {
         track = await _find(humming);
       }
@@ -205,22 +209,20 @@ class _CatcherScreenState extends State<CatcherScreen>
     await cache.save();
   }
 
-  /// Looks for a title and an artist on Deezer.
+  /// The recognized title, among those of YouTube Music.
   Future<Track?> _find(dynamic music) async {
     final String title = music['title'] ?? '';
     if (title.isEmpty) return null;
-    final List<dynamic> artists = music['artists'] as List? ?? const [];
-    final dynamic artist = artists.firstWhere(
-      (dynamic a) => (a['roles'] as List?)?.contains('MainArtist') ?? false,
-      orElse: () => artists.firstOrNull,
-    );
-    final InstantSearchResults results = await deezerAPI.instantSearch(
-      '$title ${artist?['name'] ?? ''}'.trim(),
-      includeTracks: true,
-      count: 1,
-    );
-    final Track? found = results.tracks?.firstOrNull;
-    return found == null ? null : deezerAPI.track(found.id ?? '');
+    final int? length = music['duration_ms'] as int?;
+    final MusicMatch? found = await catalog.finder.findTrack(MusicMatch(
+      title: title,
+      artists: [
+        for (final dynamic artist in music['artists'] as List? ?? const [])
+          if (artist['name'] is String) artist['name'] as String,
+      ],
+      duration: length == null ? null : Duration(milliseconds: length),
+    ));
+    return found?.item as Track?;
   }
 
   double get _level => switch (_step) {
@@ -373,9 +375,9 @@ class _CatcherScreenState extends State<CatcherScreen>
           const SizedBox(height: 20),
           AnimatedOpacity(
             duration: const Duration(milliseconds: 200),
-            opacity: _step == _Step.idle ? 1 : 0,
+            opacity: _step == _Step.idle && ServiceKey.canRecognizeHums ? 1 : 0,
             child: IgnorePointer(
-              ignoring: _step != _Step.idle,
+              ignoring: _step != _Step.idle || !ServiceKey.canRecognizeHums,
               child: ChipRow<bool>(
                 selected: _isHumming,
                 onSelected: (value) {

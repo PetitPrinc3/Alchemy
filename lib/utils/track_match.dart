@@ -9,17 +9,23 @@ class MusicMatch {
     this.id,
     required this.title,
     this.artists = const [],
+    this.album,
     this.isrc,
     this.duration,
+    this.item,
   });
 
   final String? id;
   final String title;
   final List<String> artists;
+  final String? album;
 
   /// Identifies a recording, whoever sells it
   final String? isrc;
   final Duration? duration;
+
+  /// What it describes, in the app
+  final Object? item;
 }
 
 /// Says that the recording is another one, whatever its length.

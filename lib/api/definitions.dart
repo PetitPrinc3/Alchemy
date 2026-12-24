@@ -11,6 +11,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../api/cache.dart';
 import '../translations.i18n.dart';
+import '../utils/cover_url.dart';
 import '../utils/json_file.dart';
 
 part 'definitions.g.dart';
@@ -20,10 +21,10 @@ List<String> _splitIds(dynamic ids) => ids is String
     ? ids.split(',').where((id) => id.isNotEmpty && id != 'null').toList()
     : const [];
 
-LyricsFull? _lyricsFromSQL(dynamic json) {
+Lyrics? _lyricsFromSQL(dynamic json) {
   if (json is! String || json.isEmpty) return null;
   final dynamic lyrics = jsonDecode(json);
-  return lyrics is Map<String, dynamic> ? LyricsFull.fromJson(lyrics) : null;
+  return lyrics is Map<String, dynamic> ? Lyrics.fromJson(lyrics) : null;
 }
 
 @JsonSerializable()
@@ -36,23 +37,22 @@ class Track {
   ImageDetails? image;
   int? trackNumber;
   bool? offline;
-  LyricsFull? lyrics;
+  Lyrics? lyrics;
   bool? favorite;
   int? diskNumber;
   bool? explicit;
   //Date added to playlist / favorites
   int? addedDate;
-  Track? fallback;
 
-  List<dynamic>? playbackDetails;
-  List<dynamic>? playbackDetailsFallback;
+  /// Of the file, for the music of the phone
+  String? uri;
 
   Track(
       {this.id,
       this.title,
       this.duration = Duration.zero,
       this.album,
-      this.playbackDetails,
+      this.uri,
       this.image,
       this.artists,
       this.trackNumber,
@@ -61,9 +61,7 @@ class Track {
       this.favorite,
       this.diskNumber,
       this.explicit,
-      this.addedDate,
-      this.fallback,
-      this.playbackDetailsFallback});
+      this.addedDate});
 
   String? get artistString =>
       artists?.map<String>((art) => art.name ?? '').join(', ');
@@ -79,17 +77,15 @@ class Track {
           displaySubtitle: artistString,
           displayDescription: album?.title,
           artUri: image?.full == null ? null : Uri.parse(image!.full!),
-          duration: duration,
+          duration: duration == Duration.zero ? null : duration,
           id: id ?? '',
           extras: {
-            'playbackDetails': jsonEncode(playbackDetails),
+            'uri': uri,
             'thumb': image?.thumb,
             'lyrics': jsonEncode(lyrics?.toJson()),
             'albumId': album?.id,
             'artists':
                 jsonEncode(artists?.map<Map>((art) => art.toJson()).toList()),
-            'fallbackId': fallback?.id,
-            'playbackDetailsFallback': jsonEncode(playbackDetailsFallback),
           });
 
   factory Track.fromMediaItem(MediaItem mi) {
@@ -103,21 +99,6 @@ class Track {
           .map<Artist>((j) => Artist.fromJson(j))
           .toList();
     }
-    List<String>? playbackDetails;
-    if (mi.extras?['playbackDetails'] != null) {
-      playbackDetails = (jsonDecode(mi.extras?['playbackDetails']) ?? [])
-          .map<String>((e) => e.toString())
-          .toList();
-    }
-    Track fallback = Track(id: mi.extras?['fallbackId']);
-    List<String>? playbackDetailsFallback;
-    if (mi.extras?['playbackDetailsFallback'] != null) {
-      playbackDetailsFallback =
-          (jsonDecode(mi.extras?['playbackDetailsFallback']) ?? [])
-              .map<String>((e) => e.toString())
-              .toList();
-    }
-
     return Track(
         title: mi.title.isEmpty ? mi.displayTitle : mi.title,
         artists: artists,
@@ -128,79 +109,11 @@ class Track {
             fullUrl: mi.extras?['cover'] ?? mi.artUri?.toString(),
             thumbUrl: mi.extras?['thumb']),
         duration: mi.duration ?? Duration.zero,
-        playbackDetails: playbackDetails,
-        lyrics: LyricsFull.fromJson(
-            jsonDecode(((mi.extras ?? {})['lyrics']) ?? '{}') ?? {}),
-        fallback: fallback,
-        playbackDetailsFallback: playbackDetailsFallback);
+        uri: mi.extras?['uri'],
+        lyrics: Lyrics.fromJson(
+            jsonDecode(((mi.extras ?? {})['lyrics']) ?? '{}') ?? {}));
   }
 
-  factory Track.fromPipeJson(Map<dynamic, dynamic> json, {bool? favorite}) {
-    return Track(
-      id: json['id'],
-      title: json['title'],
-      duration: Duration(seconds: json['duration'] ?? 0),
-      album: Album(
-          id: json['album']?['id'], title: json['album']?['displayTitle']),
-      image:
-          ImageDetails.fromPrivateString(json['album']?['cover']?['md5'] ?? ''),
-      artists: json['contributors'] != null
-          ? json['contributors']['edges']
-              ?.map<Artist>((dynamic rawArtist) => Artist(
-                  id: rawArtist['node']?['id'],
-                  name: rawArtist['node']?['name']))
-              .toList()
-          : json['trackContributors'] != null
-              ? json['trackContributors']['edges']
-                  ?.map<Artist>((dynamic rawArtist) => Artist(
-                      id: rawArtist['node']?['id'],
-                      name: rawArtist['node']?['name']))
-                  .toList()
-              : null,
-      favorite: favorite ?? json['trackIsExplicit'],
-      explicit: json['trackIsExplicit'],
-    );
-  }
-
-  //JSON
-  factory Track.fromPrivateJson(Map<dynamic, dynamic> json,
-      {bool favorite = false}) {
-    String title = json['SNG_TITLE'];
-    if (json['VERSION'] != null && json['VERSION'] != '') {
-      title = "${json['SNG_TITLE']} ${json['VERSION']}";
-    }
-    return Track(
-      id: json['SNG_ID'].toString(),
-      title: title,
-      duration: Duration(seconds: int.parse(json['DURATION'] ?? '0')),
-      image: ImageDetails.fromPrivateString(json['ALB_PICTURE']),
-      album: Album.fromPrivateJson(json),
-      artists: (json['ARTISTS'] ?? [json])
-          .map<Artist>((dynamic art) => Artist.fromPrivateJson(art))
-          .toList(),
-      trackNumber: int.parse((json['TRACK_NUMBER'] ?? '0').toString()),
-      playbackDetails: [
-        json['MD5_ORIGIN'],
-        json['MEDIA_VERSION'],
-        json['TRACK_TOKEN']
-      ],
-      lyrics: LyricsFull(id: json['LYRICS_ID']?.toString() ?? ''),
-      favorite: favorite,
-      diskNumber: int.parse(json['DISK_NUMBER'] ?? '1'),
-      explicit: (json['EXPLICIT_LYRICS'].toString() == '1') ? true : false,
-      addedDate: json['DATE_ADD'],
-      fallback: (json['FALLBACK'] != null)
-          ? Track.fromPrivateJson(json['FALLBACK'])
-          : null,
-      playbackDetailsFallback: (json['FALLBACK'] != null)
-          ? [
-              json['FALLBACK']?['MD5_ORIGIN'],
-              json['FALLBACK']?['MEDIA_VERSION'],
-              json['FALLBACK']?['TRACK_TOKEN']
-            ]
-          : null,
-    );
-  }
   Map<String, dynamic> toSQL({bool off = false}) => {
         'id': id,
         'title': title,
@@ -214,7 +127,6 @@ class Track {
         'favorite': (favorite ?? false) ? 1 : 0,
         'diskNumber': diskNumber,
         'explicit': (explicit ?? false) ? 1 : 0,
-        'fallback': fallback?.id,
         //'favoriteDate': favoriteDate
       };
   factory Track.fromSQL(Map<String, dynamic> data) => Track(
@@ -231,9 +143,6 @@ class Track {
         favorite: (data['favorite'] == 1) ? true : false,
         diskNumber: data['diskNumber'],
         explicit: (data['explicit'] == 1) ? true : false,
-        fallback: data['fallback'] != null
-            ? Track(id: data['fallback'].toString())
-            : null,
         //favoriteDate: data['favoriteDate']
       );
 
@@ -244,7 +153,6 @@ class Track {
 enum AlbumType {
   ALBUM,
   SINGLE,
-  FEATURED,
   EP,
 }
 
@@ -283,72 +191,6 @@ class Album {
   String get durationString =>
       "${duration.inMinutes}:${duration.inSeconds.remainder(60).toString().padLeft(2, '0')}";
   String? get fansString => NumberFormat.compact().format(fans);
-
-  //JSON
-  factory Album.fromPrivateJson(Map<dynamic, dynamic> json,
-      {Map<dynamic, dynamic> songsJson = const {}, bool library = false}) {
-    AlbumType type = AlbumType.ALBUM;
-    if (json['TYPE'] != null && json['TYPE'].toString() == '0') {
-      type = AlbumType.SINGLE;
-    }
-    if (json['ROLE_ID'] == 5) type = AlbumType.FEATURED;
-
-    List<Artist> artists = (json['ARTISTS'] ?? [])
-        .map<Artist>((dynamic art) => Artist.fromPrivateJson(art))
-        .toList();
-    // If artists list is empty, check for ART_NAME
-    if (artists.isEmpty && (json['ART_NAME'] ?? '').isNotEmpty) {
-      artists.add(Artist(name: json['ART_NAME']));
-    }
-
-    return Album(
-        id: json['ALB_ID'].toString(),
-        title: json['ALB_TITLE'],
-        image: ImageDetails.fromPrivateString(json['ALB_PICTURE'] ?? ''),
-        artists: artists,
-        tracks: (songsJson['data'] ?? [])
-            .map<Track>((dynamic track) => Track.fromPrivateJson(track))
-            .toList(),
-        fans: json['NB_FAN'],
-        library: library,
-        type: type,
-        releaseDate:
-            json['DIGITAL_RELEASE_DATE'] ?? json['PHYSICAL_RELEASE_DATE'],
-        favoriteDate: json['DATE_FAVORITE']);
-  }
-
-  factory Album.fromPipeJson(Map<dynamic, dynamic> json,
-      {Map<dynamic, dynamic> songsJson = const {}, bool? library}) {
-    AlbumType type = AlbumType.ALBUM;
-
-    switch (json['type']) {
-      case 'ALBUM':
-        type = AlbumType.ALBUM;
-      case 'EP':
-        type = AlbumType.EP;
-      case 'SINGLES':
-        type = AlbumType.SINGLE;
-      default:
-        type = AlbumType.ALBUM;
-    }
-
-    List<Artist> artists = (json['contributors']?['edges'] ?? [])
-        .map<Artist>((dynamic art) => Artist.fromPipeJson(art['node'] ?? {}))
-        .toList();
-
-    return Album(
-      id: json['id'].toString(),
-      title: json['displayTitle'],
-      image: ImageDetails.fromPrivateString(json['cover']?['md5']),
-      artists: artists,
-      tracks: (songsJson['data'] ?? [])
-          .map<Track>((dynamic track) => Track.fromPrivateJson(track))
-          .toList(),
-      library: library ?? json['albumIsFavorite'],
-      type: type,
-      releaseDate: json['albumReleaseDate'],
-    );
-  }
 
   Map<String, dynamic> toSQL({bool off = false}) => {
         'id': id,
@@ -391,34 +233,6 @@ class Album {
   }
 }
 
-enum ArtistHighlightType { ALBUM }
-
-@JsonSerializable()
-class ArtistHighlight {
-  dynamic data;
-  ArtistHighlightType? type;
-  String? title;
-
-  ArtistHighlight({this.data, this.type, this.title});
-
-  static ArtistHighlight? fromPrivateJson(Map<dynamic, dynamic> json) {
-    if (json['ITEM'] == null) return null;
-    switch (json['TYPE']) {
-      case 'album':
-        return ArtistHighlight(
-            data: Album.fromPrivateJson(json['ITEM']),
-            type: ArtistHighlightType.ALBUM,
-            title: json['TITLE']);
-    }
-    return null;
-  }
-
-  //JSON
-  factory ArtistHighlight.fromJson(Map<String, dynamic> json) =>
-      _$ArtistHighlightFromJson(json);
-  Map<String, dynamic> toJson() => _$ArtistHighlightToJson(this);
-}
-
 @JsonSerializable()
 class Bio {
   String? summary;
@@ -448,7 +262,6 @@ class Artist {
   bool? library;
   bool? radio;
   String? favoriteDate;
-  ArtistHighlight? highlight;
   bool? hasNextPage;
 
   Artist(
@@ -466,124 +279,9 @@ class Artist {
       this.playlists,
       this.biography,
       this.favoriteDate,
-      this.hasNextPage,
-      this.highlight});
+      this.hasNextPage});
 
   String get fansString => NumberFormat.decimalPattern().format(fans ?? 0);
-
-  factory Artist.fromGwJson(Map<dynamic, dynamic> gwJson,
-      {Map<dynamic, dynamic>? pipeJson}) {
-    Map<dynamic, dynamic>? artistData = gwJson['MASTHEAD']?['data'];
-    Map<dynamic, dynamic>? albumsData = pipeJson?['ALBUM']?['albums'];
-    List<dynamic>? playlistData = gwJson['PLAYLISTS']?['data'];
-
-    return Artist(
-      id: artistData?['ART_ID'].toString(),
-      name: artistData?['ART_NAME'],
-      fans: artistData?['NB_FAN'],
-      image: artistData?['ART_PICTURE'] == null
-          ? null
-          : ImageDetails.fromPrivateString(artistData?['ART_PICTURE'],
-              type: 'artist'),
-      hasNextPage: (pipeJson?['ALBUM']?['albums']?['pageInfo']
-                  ?['hasNextPage'] ??
-              true) ||
-          (pipeJson?['EP']?['albums']?['pageInfo']?['hasNextPage'] ?? true) ||
-          (pipeJson?['SINGLES']?['albums']?['pageInfo']?['hasNextPage'] ??
-              true),
-      albums: (albumsData?['edges'] ?? [])
-          .map<Album>((dynamic data) => Album.fromPipeJson(data['node']))
-          .toList(),
-      playlists: playlistData
-          ?.map<Playlist>((dynamic data) => Playlist.fromPrivateJson(data))
-          .toList(),
-      topTracks: (gwJson['TOP_TRACKS']?['data'] ?? [])
-          .map<Track>((dynamic data) => Track.fromPrivateJson(data))
-          .toList(),
-      library: gwJson['MASTHEAD']?['FAVORITE_STATUS'] ?? false,
-      radio: artistData?['SMARTRADIO'],
-      favoriteDate: artistData?['DATE_FAVORITE'],
-      biography: Bio(
-          summary: pipeJson?['artist']?['bio']?['summary'] ??
-              gwJson['MASTHEAD']?['BIOGRAPHY']?['SUMMARY'],
-          full: pipeJson?['artist']?['bio']?['full'] ??
-              gwJson['MASTHEAD']?['BIOGRAPHY']?['URL'],
-          source: pipeJson?['artist']?['bio']?['source'] ??
-              gwJson['MASTHEAD']?['BIOGRAPHY']?['SOURCE']),
-      highlight: ArtistHighlight.fromPrivateJson(gwJson['HIGHLIGHT']),
-      relatedArtists:
-          (pipeJson?['relatedArtists']?['relatedArtist']?['edges'] ?? [])
-              .map<Artist>(
-                (dynamic data) => Artist.fromPipeJson(data['node']),
-              )
-              .toList(),
-      featuredIn: (gwJson['FEATURED_IN']?['data'] ?? [])
-          .map<Album>(
-            (dynamic data) => Album.fromPrivateJson(data),
-          )
-          .toList(),
-    );
-  }
-
-  //JSON
-  factory Artist.fromPrivateJson(Map<dynamic, dynamic> json,
-      {Map<dynamic, dynamic> albumsJson = const {},
-      Map<dynamic, dynamic> topJson = const {},
-      Map<dynamic, dynamic> highlight = const {},
-      bool library = false}) {
-    //Get wether radio is available
-    bool radio = false;
-    if (json['SMARTRADIO'] == true || json['SMARTRADIO'] == 1) radio = true;
-
-    return Artist(
-        id: json['ART_ID'].toString(),
-        name: json['ART_NAME'],
-        fans: json['NB_FAN'],
-        image: json['ART_PICTURE'] == null
-            ? null
-            : ImageDetails.fromPrivateString(json['ART_PICTURE'],
-                type: 'artist'),
-        albums: (albumsJson['data'] ?? [])
-            .map<Album>((dynamic data) => Album.fromPrivateJson(data))
-            .toList(),
-        topTracks: (topJson['data'] ?? [])
-            .map<Track>((dynamic data) => Track.fromPrivateJson(data))
-            .toList(),
-        library: library,
-        radio: radio,
-        favoriteDate: json['DATE_FAVORITE'],
-        highlight: ArtistHighlight.fromPrivateJson(highlight));
-  }
-
-  factory Artist.fromPipeJson(Map<dynamic, dynamic> json,
-      {Map<dynamic, dynamic> albumsJson = const {},
-      Map<dynamic, dynamic> topJson = const {},
-      Map<dynamic, dynamic> highlight = const {},
-      bool? library}) {
-    //Get wether radio is available
-    bool radio = false;
-    if (json['hasSmartRadio'] == true || json['hasSmartRadio'] == 1) {
-      radio = true;
-    }
-
-    return Artist(
-        id: json['id'].toString(),
-        name: json['name'],
-        fans: json['fansCount'],
-        image: json['picture'] == null
-            ? null
-            : ImageDetails.fromPrivateString(json['picture']?['md5'],
-                type: 'artist'),
-        albums: (albumsJson['data'] ?? [])
-            .map<Album>((dynamic data) => Album.fromPrivateJson(data))
-            .toList(),
-        topTracks: (topJson['data'] ?? [])
-            .map<Track>((dynamic data) => Track.fromPrivateJson(data))
-            .toList(),
-        library: library ?? json['artistIsFavorite'],
-        radio: radio,
-        highlight: ArtistHighlight.fromPrivateJson(highlight));
-  }
 
   Map<String, dynamic> toSQL({bool off = false}) => {
         'id': id,
@@ -661,55 +359,6 @@ class Playlist {
   String get durationString =>
       "${duration?.inHours}:${duration?.inMinutes.remainder(60).toString().padLeft(2, '0')}:${duration?.inSeconds.remainder(60).toString().padLeft(2, '0')}";
 
-  //JSON
-  factory Playlist.fromPrivateJson(Map<dynamic, dynamic> json,
-          {Map<dynamic, dynamic> songsJson = const {}, bool library = false}) =>
-      Playlist(
-        id: json['PLAYLIST_ID'].toString(),
-        title: json['TITLE'],
-        trackCount: json['NB_SONG'] ?? songsJson['total'],
-        image: ImageDetails.fromPrivateString(json['PLAYLIST_PICTURE'] ?? '',
-            type: json['PICTURE_TYPE'] ?? ''),
-        fans: json['NB_FAN'],
-        duration: Duration(seconds: json['DURATION'] ?? 0),
-        description: json['DESCRIPTION'],
-        user: User(
-            id: json['PARENT_USER_ID'],
-            name: json['PARENT_USERNAME'] ?? '',
-            image: ImageDetails.fromPrivateString(
-                json['PARENT_USER_PICTURE'] ?? '',
-                type: 'user')),
-        tracks: (songsJson['data'] ?? [])
-            .map<Track>((dynamic data) => Track.fromPrivateJson(data))
-            .toList(),
-        library: library,
-        addedDate: DateTime.tryParse(json['DATE_FAVORITE'] ??
-                json['DATE_CREATE'] ??
-                json['DATE_MOD'] ??
-                '')
-            .toString(),
-      );
-
-  factory Playlist.fromPipeJson(Map<dynamic, dynamic> json,
-          {Map<dynamic, dynamic> songsJson = const {}, bool library = false}) =>
-      Playlist(
-        id: json['id'].toString(),
-        title: json['title'],
-        image: ImageDetails(
-          thumbUrl: json['picture']?['small']?[0],
-          fullUrl: json['picture']?['large']?[0],
-        ),
-        user: User(
-          id: json['owner']?['id'] ?? '',
-          name: json['owner']?['name'] ?? '',
-        ),
-        tracks: (songsJson['data'] ?? [])
-            .map<Track>((dynamic data) => Track.fromPrivateJson(data))
-            .toList(),
-        library: library,
-        addedDate: '',
-      );
-
   Map<String, dynamic> toSQL() => {
         'id': id,
         'title': title,
@@ -748,7 +397,7 @@ class Playlist {
     return false;
   }
 
-  factory Playlist.fromSmartTrackList(SmartTrackList trackList) => Playlist(
+  factory Playlist.fromMix(Mix trackList) => Playlist(
         id: trackList.id,
         title: trackList.title,
         tracks: trackList.tracks,
@@ -778,99 +427,21 @@ class ImageDetails {
   String? fullUrl;
   String? thumbUrl;
   String? type;
-  String? imageHash;
 
-  ImageDetails({this.fullUrl, this.thumbUrl, this.type, this.imageHash});
+  ImageDetails({this.fullUrl, this.thumbUrl, this.type});
 
   //Get full/thumb with fallback
   String? get full => fullUrl ?? thumbUrl;
   String? get thumb => thumbUrl ?? fullUrl;
 
-  /// Only the full size is kept in the database. The hash is read back from it.
-  factory ImageDetails.fromSQL(String? url) {
-    final List<String> parts =
-        url == null ? const [] : (Uri.tryParse(url)?.pathSegments ?? const []);
-    final bool isKnown = parts.length > 3 && parts.first == 'images';
-    return ImageDetails(
-      fullUrl: url == null || url.isEmpty || _isBlank(url) ? null : url,
-      type: isKnown ? parts[1] : null,
-      imageHash: isKnown ? parts[2] : null,
-    );
-  }
+  /// Only the full size is kept in the database.
+  factory ImageDetails.fromSQL(String? url) => url == null || url.isEmpty
+      ? ImageDetails()
+      : ImageDetails(fullUrl: url, thumbUrl: CoverUrl.sized(url, 180));
 
-  //Get custom sized image
-  String customUrl(String height, String width, {String quality = '80'}) {
-    return 'https://e-cdns-images.dzcdn.net/images/$type/$imageHash/${height}x$width-000000-$quality-0-0.jpg';
-  }
-
-  //JSON
-  factory ImageDetails.fromPrivateString(String? imageHash,
-      {String type = 'cover'}) {
-    if (imageHash == null || imageHash.isEmpty) return ImageDetails(type: type);
-    final String base = 'https://e-cdns-images.dzcdn.net/images/$type/$imageHash';
-    return ImageDetails(
-      type: type,
-      imageHash: imageHash,
-      fullUrl: '$base/1000x1000-000000-80-0-0.jpg',
-      thumbUrl: '$base/140x140-000000-80-0-0.jpg',
-    );
-  }
-  factory ImageDetails.fromPrivateJson(Map<dynamic, dynamic> json) =>
-      ImageDetails.fromPrivateString(json['MD5'] ?? json['md5'],
-          type: json['TYPE'] ?? json['type']);
-  //ImageDetails.fromPrivateString((json['MD5']?.split('-')?.first) ?? json['md5'],
-  //type: json['TYPE'] ?? json['type']);
-
-  factory ImageDetails.fromJson(Map<String, dynamic> json) {
-    final ImageDetails image = _$ImageDetailsFromJson(json);
-    // Saved by an older version
-    return _isBlank(image.full) ? ImageDetails(type: image.type) : image;
-  }
-
-  /// Without a hash, Deezer answers with a grey square of its own: rather the
-  /// one of the app.
-  static bool _isBlank(String? url) => url != null && _blank.hasMatch(url);
-  static final RegExp _blank = RegExp(r'/images/\w*/(null)?/\d+x\d+');
+  factory ImageDetails.fromJson(Map<String, dynamic> json) =>
+      _$ImageDetailsFromJson(json);
   Map<String, dynamic> toJson() => _$ImageDetailsToJson(this);
-}
-
-@JsonSerializable()
-class LogoDetails {
-  String? fullUrl;
-  String? thumbUrl;
-  String? type;
-  String? imageHash;
-
-  LogoDetails({this.fullUrl, this.thumbUrl, this.type, this.imageHash});
-
-  //Get full/thumb with fallback
-  String? get full => fullUrl ?? thumbUrl;
-  String? get thumb => thumbUrl ?? fullUrl;
-
-  //Get custom sized logo
-  String customUrl(String height,
-      {String width = '0', String quality = '100'}) {
-    return 'https://e-cdns-images.dzcdn.net/images/$type/$imageHash/${height}x$width-none-$quality-0-0.png';
-  }
-
-  //JSON
-  factory LogoDetails.fromPrivateString(String imageHash,
-          {String type = 'misc'}) =>
-      LogoDetails(
-          type: type,
-          imageHash: imageHash,
-          fullUrl:
-              'https://e-cdns-images.dzcdn.net/images/$type/$imageHash/208x0-none-100-0-0.png',
-          thumbUrl:
-              'https://e-cdns-images.dzcdn.net/images/$type/$imageHash/52x0-none-100-0-0.png');
-  factory LogoDetails.fromPrivateJson(Map<dynamic, dynamic> json) =>
-      LogoDetails.fromPrivateString(
-          (json['MD5']?.split('-')?.first) ?? json['md5'],
-          type: json['TYPE'] ?? json['type']);
-
-  factory LogoDetails.fromJson(Map<String, dynamic> json) =>
-      _$LogoDetailsFromJson(json);
-  Map<String, dynamic> toJson() => _$LogoDetailsToJson(this);
 }
 
 class SearchResults {
@@ -901,114 +472,6 @@ class SearchResults {
         (episodes == null || episodes!.isEmpty));
   }
 
-  factory SearchResults.fromPrivateJson(Map<dynamic, dynamic> json) =>
-      SearchResults(
-        tracks: json['TRACK']?['data']
-            .map<Track>((dynamic data) => Track.fromPrivateJson(data))
-            .toList(),
-        albums: json['ALBUM']?['data']
-            .map<Album>((dynamic data) => Album.fromPrivateJson(data))
-            .toList(),
-        artists: json['ARTIST']?['data']
-            .map<Artist>((dynamic data) => Artist.fromPrivateJson(data))
-            .toList(),
-        playlists: json['PLAYLIST']?['data']
-            .map<Playlist>((dynamic data) => Playlist.fromPrivateJson(data))
-            .toList(),
-        shows: json['SHOW']?['data']
-            .map<Show>((dynamic data) => Show.fromPrivateJson(data))
-            .toList(),
-        episodes: json['EPISODE']?['data']
-            .map<ShowEpisode>(
-                (dynamic data) => ShowEpisode.fromPrivateJson(data))
-            .toList(),
-      );
-}
-
-class InstantSearchResults {
-  dynamic bestResult;
-  List<Track>? tracks;
-  List<Album>? albums;
-  List<Artist>? artists;
-  List<Playlist>? playlists;
-  List<Show>? shows;
-  List<ShowEpisode>? episodes;
-
-  InstantSearchResults(
-      {this.bestResult,
-      this.tracks,
-      this.albums,
-      this.artists,
-      this.playlists,
-      this.shows,
-      this.episodes});
-
-  //Check if no search results
-  bool get empty {
-    return ((tracks == null || tracks!.isEmpty) &&
-        (albums == null || albums!.isEmpty) &&
-        (artists == null || artists!.isEmpty) &&
-        (playlists == null || playlists!.isEmpty) &&
-        (shows == null || shows!.isEmpty) &&
-        (episodes == null || episodes!.isEmpty));
-  }
-
-  factory InstantSearchResults.fromPipeJson(Map<dynamic, dynamic> json) {
-    dynamic bestResult;
-
-    if (json['bestResult'] != null) {
-      if (json['bestResult']?['track'] != null) {
-        bestResult = Track.fromPipeJson(json['bestResult']?['track']);
-      }
-      if (json['bestResult']?['album'] != null) {
-        bestResult = Album.fromPipeJson(json['bestResult']?['album']);
-      }
-      if (json['bestResult']?['artist'] != null) {
-        bestResult = Artist.fromPipeJson(json['bestResult']?['artist']);
-      }
-      if (json['bestResult']?['playlist'] != null) {
-        bestResult = Playlist.fromPipeJson(json['bestResult']?['playlist']);
-      }
-      if (json['bestResult']?['podcast'] != null) {
-        bestResult = Show.fromPipeJson(json['bestResult']?['podcast']);
-      }
-      if (json['bestResult']?['podcastEpisode'] != null) {
-        bestResult =
-            ShowEpisode.fromPipeJson(json['bestResult']?['podcastEpisode']);
-      }
-    }
-
-    return InstantSearchResults(
-      bestResult: bestResult,
-      tracks: json['results']?['tracks']?['edges']
-          ?.map<Track>((dynamic data) => Track.fromPipeJson(data['node'] ?? {}))
-          .where((Track t) => t.id != null)
-          .toList(),
-      albums: json['results']?['albums']?['edges']
-          ?.map<Album>((dynamic data) => Album.fromPipeJson(data['node'] ?? {}))
-          .where((Album a) => a.id != null)
-          .toList(),
-      artists: json['results']?['artists']?['edges']
-          ?.map<Artist>(
-              (dynamic data) => Artist.fromPipeJson(data['node'] ?? {}))
-          .where((Artist a) => a.id != null)
-          .toList(),
-      playlists: json['results']?['playlists']?['edges']
-          ?.map<Playlist>(
-              (dynamic data) => Playlist.fromPipeJson(data['node'] ?? {}))
-          .where((Playlist p) => p.id != null)
-          .toList(),
-      shows: json['results']?['podcasts']?['edges']
-          ?.map<Show>((dynamic data) => Show.fromPipeJson(data['node'] ?? {}))
-          .where((Show s) => s.id != null)
-          .toList(),
-      episodes: json['results']?['podcastEpisodes']?['edges']
-          ?.map<ShowEpisode>(
-              (dynamic data) => ShowEpisode.fromPipeJson(data['node'] ?? {}))
-          .where((ShowEpisode e) => e.id != null)
-          .toList(),
-    );
-  }
 }
 
 @JsonSerializable()
@@ -1020,7 +483,6 @@ class Lyrics {
   String? unsyncedLyrics;
   bool? isExplicit;
   String? copyright;
-  LyricsProvider? provider;
 
   Lyrics({
     this.id,
@@ -1030,7 +492,6 @@ class Lyrics {
     this.errorMessage,
     this.isExplicit,
     this.copyright,
-    this.provider,
   });
 
   static Lyrics error(String? message) => Lyrics(
@@ -1045,6 +506,9 @@ class Lyrics {
         errorMessage: message,
       );
 
+  factory Lyrics.fromJson(Map<String, dynamic> json) => _$LyricsFromJson(json);
+  Map<String, dynamic> toJson() => _$LyricsToJson(this);
+
   bool isLoaded() =>
       syncedLyrics?.isNotEmpty == true || unsyncedLyrics?.isNotEmpty == true;
 
@@ -1055,70 +519,6 @@ class Lyrics {
 }
 
 @JsonSerializable()
-class LyricsClassic extends Lyrics {
-  LyricsClassic({
-    super.id,
-    super.writers,
-    super.syncedLyrics,
-    super.errorMessage,
-    super.unsyncedLyrics,
-  });
-
-  factory LyricsClassic.fromPrivateJson(Map<dynamic, dynamic> json) {
-    LyricsClassic l = LyricsClassic(
-      id: json['LYRICS_ID'],
-      writers: json['LYRICS_WRITERS'],
-      syncedLyrics: (json['LYRICS_SYNC_JSON'] ?? [])
-          .map<SynchronizedLyric>((l) => SynchronizedLyric.fromPrivateJson(l))
-          .toList(),
-      unsyncedLyrics: json['LYRICS_TEXT'],
-    );
-    l.syncedLyrics?.removeWhere((l) => l.offset == null);
-    return l;
-  }
-
-  factory LyricsClassic.fromJson(Map<String, dynamic> json) =>
-      _$LyricsClassicFromJson(json);
-
-  Map<String, dynamic> toJson() => _$LyricsClassicToJson(this);
-}
-
-@JsonSerializable()
-class LyricsFull extends Lyrics {
-  LyricsFull({
-    super.id,
-    super.writers,
-    super.syncedLyrics,
-    super.errorMessage,
-    super.unsyncedLyrics,
-    super.isExplicit,
-    super.copyright,
-    super.provider,
-  });
-
-  factory LyricsFull.fromPrivateJson(Map<dynamic, dynamic> json) {
-    var lyricsJson = json['track']?['lyrics'] ?? {};
-
-    return LyricsFull(
-      id: lyricsJson['id'],
-      writers: lyricsJson['writers'],
-      syncedLyrics: (lyricsJson['synchronizedLines'] ?? [])
-          .map<SynchronizedLyric>((l) =>
-              SynchronizedLyric.fromPrivateJson(l as Map<dynamic, dynamic>))
-          .toList(),
-      unsyncedLyrics: lyricsJson['text'],
-      isExplicit: json['track']?['isExplicit'],
-      copyright: lyricsJson['copyright'],
-    );
-  }
-
-  factory LyricsFull.fromJson(Map<String, dynamic> json) =>
-      _$LyricsFullFromJson(json);
-
-  Map<String, dynamic> toJson() => _$LyricsFullToJson(this);
-}
-
-@JsonSerializable()
 class SynchronizedLyric {
   Duration? offset;
   Duration? duration;
@@ -1126,21 +526,6 @@ class SynchronizedLyric {
   String? lrcTimestamp;
 
   SynchronizedLyric({this.offset, this.duration, this.text, this.lrcTimestamp});
-
-  //JSON
-  factory SynchronizedLyric.fromPrivateJson(Map<dynamic, dynamic> json) {
-    if (json['milliseconds'] == null || json['line'] == null) {
-      return SynchronizedLyric(); //Empty lyric
-    }
-    return SynchronizedLyric(
-        offset:
-            Duration(milliseconds: int.parse(json['milliseconds'].toString())),
-        duration:
-            Duration(milliseconds: int.parse(json['duration'].toString())),
-        text: json['line'],
-        // lrc_timestamp from classic GW API, lrcTimestamp from pipe API
-        lrcTimestamp: json['lrcTimestamp'] ?? json['lrc_timestamp']);
-  }
 
   factory SynchronizedLyric.fromJson(Map<String, dynamic> json) =>
       _$SynchronizedLyricFromJson(json);
@@ -1161,7 +546,7 @@ class QueueSource {
 }
 
 @JsonSerializable()
-class SmartTrackList {
+class Mix {
   String? id;
   String? title;
   String? subtitle;
@@ -1171,7 +556,7 @@ class SmartTrackList {
   ImageDetails? image;
   String? flowType;
 
-  SmartTrackList(
+  Mix(
       {this.id,
       this.title,
       this.description,
@@ -1181,23 +566,8 @@ class SmartTrackList {
       this.subtitle,
       this.flowType});
 
-  //JSON
-  factory SmartTrackList.fromPrivateJson(Map<dynamic, dynamic> json,
-          {Map<dynamic, dynamic> songsJson = const {}}) =>
-      SmartTrackList(
-          id: json['SMARTTRACKLIST_ID'],
-          title: json['TITLE'],
-          subtitle: json['SUBTITLE'],
-          description: json['DESCRIPTION'],
-          trackCount: json['NB_SONG'] ?? (songsJson['total']),
-          tracks: (songsJson['data'] ?? [])
-              .map<Track>((t) => Track.fromPrivateJson(t))
-              .toList(),
-          image: ImageDetails.fromPrivateJson(json['COVER']));
-
-  factory SmartTrackList.fromJson(Map<String, dynamic> json) =>
-      _$SmartTrackListFromJson(json);
-  Map<String, dynamic> toJson() => _$SmartTrackListToJson(this);
+  factory Mix.fromJson(Map<String, dynamic> json) => _$MixFromJson(json);
+  Map<String, dynamic> toJson() => _$MixToJson(this);
 }
 
 @JsonSerializable()
@@ -1230,36 +600,10 @@ class HomePage {
 
   static Future wipe() async => (await _file()).delete();
 
-  //JSON
-  factory HomePage.fromPrivateJson(Map<dynamic, dynamic> json) {
-    HomePage hp = HomePage(sections: []);
-    //Parse every section
-    for (var s in (json['sections'] ?? [])) {
-      HomePageSection? section = HomePageSection.fromPrivateJson(s);
-      if (section != null) {
-        if (section.type == HomePageSectionType.FLOW) {
-          hp.flowSection = section;
-        } else if (section.type == HomePageSectionType.MAIN) {
-          hp.mainSection = section;
-        } else {
-          hp.sections.add(section);
-        }
-      }
-    }
-    return hp;
-  }
-
   factory HomePage.fromJson(Map<String, dynamic> json) =>
       _$HomePageFromJson(json);
   Map<String, dynamic> toJson() => _$HomePageToJson(this);
 
-  /*
-  Map<String, dynamic> toJson() => {
-        'flowSection': flowSection?.toJson(),
-        'mainSection': mainSection?.toJson(),
-        'sections': sections.map((HomePageSection h) => h.toJson()),
-      };
-      */
 }
 
 @JsonSerializable()
@@ -1285,51 +629,6 @@ class HomePageSection {
       this.pagePath,
       this.hasMore});
 
-  //JSON
-  static HomePageSection? fromPrivateJson(Map<dynamic, dynamic> json) {
-    HomePageSection hps = HomePageSection(
-        title: json['title'] ?? '',
-        items: [],
-        pagePath: json['target'],
-        hasMore: json['hasMoreItems'] ?? false);
-
-    String layout = json['layout'];
-    switch (layout) {
-      case 'ads':
-        return null;
-      case 'horizontal-grid':
-        hps.layout = HomePageSectionLayout.ROW;
-        break;
-      case 'filterable-grid':
-        hps.layout = HomePageSectionLayout.ROW;
-        break;
-      case 'grid':
-        hps.layout = HomePageSectionLayout.GRID;
-        break;
-      default:
-        return null;
-    }
-
-    if (json['section_id'].toString().contains(
-            'content_source=playlists_content-source_user-suggested') ||
-        json['section_id']
-            .toString()
-            .contains('content_source=user-suggested')) {
-      hps.type = HomePageSectionType.MAIN;
-    } else if (json['section_id'].toString().contains('content_source=flow') ||
-        json['section_id'].toString().contains('section_content=flow')) {
-      hps.type = HomePageSectionType.FLOW;
-    } else {
-      hps.type = HomePageSectionType.OTHER;
-    }
-    //Parse items
-    for (var i in (json['items'] ?? [])) {
-      HomePageItem? hpi = HomePageItem.fromPrivateJson(i);
-      hps.items?.add(hpi);
-    }
-    return hps;
-  }
-
   factory HomePageSection.fromJson(Map<String, dynamic> json) =>
       _$HomePageSectionFromJson(json);
   Map<String, dynamic> toJson() => _$HomePageSectionToJson(this);
@@ -1340,96 +639,26 @@ class HomePageSection {
       items.map((i) => i.toJson()).toList();
 }
 
-class DeezerNotification {
-  String? id;
-  String? title;
-  String? subtitle;
-  String? footer;
-  bool? read;
-  ImageDetails? image;
-  String? url;
-
-  DeezerNotification(
-      {this.id,
-      this.title,
-      this.subtitle,
-      this.footer,
-      this.read,
-      this.image,
-      this.url});
-
-  factory DeezerNotification.fromPrivateJson(Map<dynamic, dynamic> json) =>
-      DeezerNotification(
-        id: json['id'],
-        title: json['title'],
-        subtitle: json['subtitle'],
-        footer: json['footer'],
-        read: json['read'],
-        image: ImageDetails.fromPrivateString(json['picture']?['md5'],
-            type: 'cover'),
-        url: 'https://www.deezer.com' + json['url'],
-      );
-}
-
 class HomePageItem {
   HomePageItemType? type;
   dynamic value;
 
   HomePageItem({this.type, this.value});
 
-  static HomePageItem? fromPrivateJson(Map<dynamic, dynamic> json) {
-    String type = json['type'];
-    switch (type) {
-      case 'flow':
-        return HomePageItem(
-            type: HomePageItemType.FLOW,
-            value: DeezerFlow.fromPrivateJson(json));
-      case 'smarttracklist':
-        //Smart Track List
-        return HomePageItem(
-            type: HomePageItemType.SMARTTRACKLIST,
-            value: SmartTrackList.fromPrivateJson(json['data']));
-      case 'playlist':
-        return HomePageItem(
-            type: HomePageItemType.PLAYLIST,
-            value: Playlist.fromPrivateJson(json['data']));
-      case 'artist':
-        return HomePageItem(
-            type: HomePageItemType.ARTIST,
-            value: Artist.fromPrivateJson(json['data']));
-      case 'channel':
-        if (json['target'].toString().contains('games')) {
-          return HomePageItem(
-              type: HomePageItemType.GAME,
-              value: DeezerChannel.fromPrivateJson(json));
-        }
-        return HomePageItem(
-            type: HomePageItemType.CHANNEL,
-            value: DeezerChannel.fromPrivateJson(json));
-      case 'album':
-        return HomePageItem(
-            type: HomePageItemType.ALBUM,
-            value: Album.fromPrivateJson(json['data']));
-      case 'show':
-        return HomePageItem(
-            type: HomePageItemType.SHOW,
-            value: Show.fromPrivateJson(json['data']));
-      default:
-        return null;
-    }
-  }
-
   factory HomePageItem.fromJson(Map<String, dynamic> json) {
     String t = json['type'];
     switch (t) {
+      case 'TRACK':
+        return HomePageItem(
+            type: HomePageItemType.TRACK, value: Track.fromJson(json['value']));
       case 'FLOW':
         return HomePageItem(
             type: HomePageItemType.FLOW,
-            value: DeezerFlow.fromJson(json['value']));
-      case 'SMARTTRACKLIST':
+            value: FlowMood.fromJson(json['value']));
+      case 'MIX':
         return HomePageItem(
-            type: HomePageItemType.SMARTTRACKLIST,
-            value: SmartTrackList.fromJson(json['value']));
+            type: HomePageItemType.MIX,
+            value: Mix.fromJson(json['value']));
       case 'PLAYLIST':
         return HomePageItem(
             type: HomePageItemType.PLAYLIST,
@@ -1441,7 +670,7 @@ class HomePageItem {
       case 'CHANNEL':
         return HomePageItem(
             type: HomePageItemType.CHANNEL,
-            value: DeezerChannel.fromJson(json['value']));
+            value: Channel.fromJson(json['value']));
       case 'ALBUM':
         return HomePageItem(
             type: HomePageItemType.ALBUM, value: Album.fromJson(json['value']));
@@ -1460,79 +689,53 @@ class HomePageItem {
 }
 
 @JsonSerializable()
-class DeezerChannel {
+class Channel {
   String? id;
   String? target;
   String? title;
-  String? logo;
   @JsonKey(fromJson: _colorFromJson, toJson: _colorToJson)
   Color? backgroundColor;
   ImageDetails? backgroundImage;
-  LogoDetails? logoImage;
 
-  DeezerChannel(
+  Channel(
       {this.id,
       this.title,
       this.backgroundColor,
       this.target,
-      this.backgroundImage,
-      this.logo,
-      this.logoImage});
-
-  factory DeezerChannel.fromPrivateJson(Map<dynamic, dynamic> json) =>
-      DeezerChannel(
-          id: json['id'],
-          title: json['title'],
-          logo: json['data']?['logo'],
-          backgroundColor: Color(int.parse(
-              (json['background_color'] ?? '#000000').replaceFirst('#', 'FF'),
-              radix: 16)),
-          target: json['target']?.replaceFirst('/', ''),
-          backgroundImage: ((json['image_linked_item']) == null)
-              ? null
-              : ImageDetails.fromPrivateJson(json['image_linked_item']),
-          logoImage: ((json['logo_image']) == null)
-              ? null
-              : LogoDetails.fromPrivateJson(json['logo_image']));
+      this.backgroundImage});
 
   //JSON
   static int _colorToJson(Color? c) => c?.toARGB32() ?? 0;
   static Color _colorFromJson(int? v) => Color(v ?? Colors.blue.toARGB32());
-  factory DeezerChannel.fromJson(Map<String, dynamic> json) =>
-      _$DeezerChannelFromJson(json);
-  Map<String, dynamic> toJson() => _$DeezerChannelToJson(this);
+  factory Channel.fromJson(Map<String, dynamic> json) =>
+      _$ChannelFromJson(json);
+  Map<String, dynamic> toJson() => _$ChannelToJson(this);
 }
 
 @JsonSerializable()
-class DeezerFlow {
+class FlowMood {
   String? id;
   String? target;
   String? title;
   ImageDetails? image;
 
-  DeezerFlow({this.id, this.title, this.target, this.image});
-
-  factory DeezerFlow.fromPrivateJson(Map<dynamic, dynamic> json) => DeezerFlow(
-      id: json['id'],
-      title: json['title'],
-      image: ImageDetails.fromPrivateJson(json['pictures']?[0]),
-      target: json['target'].replaceFirst('/', ''));
+  FlowMood({this.id, this.title, this.target, this.image});
 
   //JSON
-  factory DeezerFlow.fromJson(Map<String, dynamic> json) =>
-      _$DeezerFlowFromJson(json);
-  Map<String, dynamic> toJson() => _$DeezerFlowToJson(this);
+  factory FlowMood.fromJson(Map<String, dynamic> json) =>
+      _$FlowMoodFromJson(json);
+  Map<String, dynamic> toJson() => _$FlowMoodToJson(this);
 }
 
 enum HomePageItemType {
+  TRACK,
   FLOW,
-  SMARTTRACKLIST,
+  MIX,
   PLAYLIST,
   ARTIST,
   CHANNEL,
   ALBUM,
-  SHOW,
-  GAME
+  SHOW
 }
 
 enum HomePageSectionLayout { ROW, GRID }
@@ -1541,23 +744,21 @@ enum HomePageSectionType { FLOW, MAIN, OTHER }
 
 enum RepeatType { NONE, LIST, TRACK }
 
-enum DeezerLinkType { TRACK, ALBUM, ARTIST, PLAYLIST, GAME }
+enum LinkType { TRACK, ALBUM, ARTIST, PLAYLIST, SHOW }
 
-enum LyricsProvider { DEEZER, LRCLIB, LYRICFIND }
-
-class DeezerLinkResponse {
-  DeezerLinkType? type;
+class MusicLink {
+  LinkType? type;
   String? id;
 
-  DeezerLinkResponse({this.type, this.id});
+  MusicLink({this.type, this.id});
 
-  //String to DeezerLinkType
-  static DeezerLinkType? typeFromString(String t) {
+  //String to LinkType
+  static LinkType? typeFromString(String t) {
     t = t.toLowerCase().trim();
-    if (t == 'album') return DeezerLinkType.ALBUM;
-    if (t == 'artist') return DeezerLinkType.ARTIST;
-    if (t == 'playlist') return DeezerLinkType.PLAYLIST;
-    if (t == 'track') return DeezerLinkType.TRACK;
+    if (t == 'album') return LinkType.ALBUM;
+    if (t == 'artist') return LinkType.ARTIST;
+    if (t == 'playlist') return LinkType.PLAYLIST;
+    if (t == 'track') return LinkType.TRACK;
     return null;
   }
 }
@@ -1625,10 +826,12 @@ class Show {
   String? authors;
   ImageDetails? image;
   String? id;
+
+  /// Address of its RSS feed: where its episodes are
+  String? feed;
   int? fans;
   bool? isExplicit;
   bool? isLibrary;
-  bool? isSubscribed;
   List<ShowEpisode>? episodes;
 
   Show({
@@ -1637,6 +840,7 @@ class Show {
     this.description,
     this.image,
     this.id,
+    this.feed,
     this.fans,
     this.isExplicit,
     this.isLibrary,
@@ -1652,44 +856,11 @@ class Show {
     return false;
   }
 
-  //JSON
-  factory Show.fromPrivateJson(Map<dynamic, dynamic> json,
-          {Map<dynamic, dynamic>? epsJson, bool? isFavorite}) =>
-      Show(
-          id: json['SHOW_ID'],
-          name: json['SHOW_NAME'],
-          authors: json['LABEL_NAME'],
-          fans: json['NB_FAN'],
-          isExplicit: json['SHOW_IS_EXPLICIT'] == '1',
-          image: json['SHOW_ART_MD5'] != null
-              ? ImageDetails.fromPrivateString(json['SHOW_ART_MD5'],
-                  type: 'talk')
-              : null,
-          description: json['SHOW_DESCRIPTION'],
-          episodes: (epsJson?['data'] ?? [])
-              .map<ShowEpisode>((e) => ShowEpisode.fromPrivateJson(e))
-              .toList(),
-          isLibrary: isFavorite);
-
-  factory Show.fromPipeJson(Map<dynamic, dynamic> json,
-          {Map<dynamic, dynamic>? epsJson}) =>
-      Show(
-          id: json['id'],
-          name: json['displayTitle'],
-          isExplicit: json['podcastIsExplicit'],
-          image: json['cover'] != null
-              ? ImageDetails.fromPrivateString(json['cover']?['md5'],
-                  type: 'talk')
-              : null,
-          description: json['description'],
-          episodes: (epsJson?['data'] ?? [])
-              .map<ShowEpisode>((e) => ShowEpisode.fromPrivateJson(e))
-              .toList());
-
   factory Show.fromSQL(Map<dynamic, dynamic> data) => Show(
         id: data['id'],
         name: data['name'],
         authors: data['authors'],
+        feed: data['feed'],
         description: data['description'],
         fans: data['fans'],
         isExplicit: data['isExplicit'] == 1,
@@ -1701,6 +872,7 @@ class Show {
         'id': id,
         'name': name,
         'authors': authors,
+        'feed': feed,
         'description': description,
         'fans': fans,
         'isExplicit': (isExplicit ?? false) ? 1 : 0,
@@ -1719,6 +891,7 @@ class Show {
         'id': id,
         'name': name,
         'authors': authors,
+        'feed': feed,
         'image': image?.toJson(),
       });
 }
@@ -1731,6 +904,9 @@ class ShowEpisode {
   String? url;
   Duration? duration;
   String? publishedDate;
+
+  /// The same, to compare it
+  DateTime? date;
   ImageDetails? image;
   bool? isExplicit;
   Show? show;
@@ -1742,6 +918,7 @@ class ShowEpisode {
     this.url,
     this.duration,
     this.publishedDate,
+    this.date,
     this.image,
     this.isExplicit,
     this.show,
@@ -1802,7 +979,16 @@ class ShowEpisode {
   }
 
   factory ShowEpisode.fromMediaItem(MediaItem mi) {
+    final Object? show = mi.extras?['show'];
     return ShowEpisode(
+      show: show is String
+          ? Show.fromJson(jsonDecode(show) as Map<String, dynamic>)
+          : null,
+      image: ImageDetails(
+        // The original one: `artUri` may be a local copy
+        fullUrl: mi.extras?['cover'] ?? mi.artUri?.toString(),
+        thumbUrl: mi.extras?['thumb'],
+      ),
       id: mi.id,
       title: mi.title,
       description: mi.displayDescription,
@@ -1811,73 +997,9 @@ class ShowEpisode {
     );
   }
 
-  //JSON
-  factory ShowEpisode.fromPrivateJson(Map<dynamic, dynamic> json,
-          {Show? show}) =>
-      ShowEpisode(
-          id: json['EPISODE_ID'],
-          title: json['EPISODE_TITLE'],
-          description: json['EPISODE_DESCRIPTION'],
-          url: json['EPISODE_DIRECT_STREAM_URL'],
-          duration: Duration(seconds: int.parse(json['DURATION'].toString())),
-          publishedDate: DateTime.parse(json['EPISODE_PUBLISHED_TIMESTAMP'])
-                      .year ==
-                  DateTime.now().year
-              ? DateFormat('MMM d')
-                  .format(DateTime.parse(json['EPISODE_PUBLISHED_TIMESTAMP']))
-              : DateFormat('MMM d, y')
-                  .format(DateTime.parse(json['EPISODE_PUBLISHED_TIMESTAMP'])),
-          image: json['EPISODE_IMAGE_MD5'] != null
-              ? ImageDetails.fromPrivateString(json['EPISODE_IMAGE_MD5'],
-                  type: 'talk')
-              : null,
-          isExplicit: json['SHOW_IS_EXPLICIT'] == '0' ? false : true,
-          show: Show(id: json['SHOW_ID']));
-
-  factory ShowEpisode.fromPipeJson(Map<dynamic, dynamic> json, {Show? show}) =>
-      ShowEpisode(
-        id: json['id'],
-        title: json['title'],
-        duration: Duration(seconds: int.parse(json['duration'].toString())),
-        publishedDate: DateFormat('yyyy-MM-ddThh:mm:ss')
-                    .parse(json['releaseDate'])
-                    .year ==
-                DateTime.now().year
-            ? DateFormat('MMM d').format(
-                DateFormat('yyyy-MM-ddThh:mm:ss').parse(json['releaseDate']))
-            : DateFormat('MMM d, y').format(
-                DateFormat('yyyy-MM-ddThh:mm:ss').parse(json['releaseDate'])),
-        image: json['cover'] != null
-            ? ImageDetails.fromPrivateString(json['cover']?['md5'],
-                type: 'talk')
-            : null,
-      );
-
   factory ShowEpisode.fromJson(Map<String, dynamic> json) =>
       _$ShowEpisodeFromJson(json);
   Map<String, dynamic> toJson() => _$ShowEpisodeToJson(this);
 }
-
-class StreamQualityInfo {
-  String? format;
-  int? size;
-  String? source;
-
-  StreamQualityInfo({this.format, this.size, this.source});
-
-  factory StreamQualityInfo.fromJson(Map json) => StreamQualityInfo(
-      format: json['format'], size: json['size'], source: json['source']);
-
-  int bitrate(Duration duration) {
-    if ((size ?? 0) == 0) return 0;
-    int bitrate = (((size! * 8) / 1000) / duration.inSeconds).round();
-    //Round to known values
-    if (bitrate > 122 && bitrate < 134) return 128;
-    if (bitrate > 315 && bitrate < 325) return 320;
-    return bitrate;
-  }
-}
-
-enum BlindTestType { ALCHEMY, DEEZER }
 
 enum BlindTestSubType { TRACKS, ARTISTS }

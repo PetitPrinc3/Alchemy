@@ -3,8 +3,6 @@
   <img src="./assets/banner.png" alt="Alchemy">
 </picture>
 
-[![Latest Version](https://img.shields.io/github/v/release/PetitPrinc3/Alchemy?color=blue)](../../releases/latest)
-[![Release date](https://img.shields.io/github/release-date/PetitPrinc3/Alchemy)](../../releases/latest)
 [![Latest commit](https://img.shields.io/github/last-commit/PetitPrinc3/Alchemy)](../../commit/master)
 [![License](https://img.shields.io/github/license/PetitPrinc3/Alchemy)](./LICENSE)
 
@@ -23,25 +21,30 @@
 
 ---
 
+Alchemy plays music from YouTube, podcasts and the files of your phone. There is no account to create: your favorites, your playlists and your history stay on your phone.
+
 #### :rocket: Alchemy Features:
 
-*   Log in with an official Deezer account;
-*   Explore the official Deezer catalog, play any track and skip freely;
-*   Like, save, and add your favorite tracks to your own playlists;
+*   Search the whole catalog of YouTube Music, and play any track without ads;
+*   Like, save, and add your favorite tracks to your own playlists, without an account;
+*   Bring your music with you: favorites, playlists and years of listening from Deezer, Spotify, Apple Music and YouTube Music, read on your phone from the copy of your data that each of them has to give you;
+*   Listen to Flow, an endless mix, or pick a mood: YouTube gives the tracks, your phone sorts them by your tastes;
+*   Get playlists made for you, on your phone: discoveries of the week, forgotten tracks, your top of each year, and a recap of your year in music;
 *   Sing along to the songs you love with synchronized lyrics;
-*   Download tracks, playlists, and albums for offline listening;
-*   Keep going without a network: library, search, lyrics, mixes, blind tests, favorites and playlists all work offline, and your changes are sent once online;
-*   Play the music files of your phone next to Deezer, or without any account: same player, same search, and playlists that mix both;
-*   Pick up every podcast episode where you left it, and jump 10 seconds back or forward;
+*   Download tracks, playlists, and albums for offline listening, or to a folder with their tags;
+*   Keep going without a network: library, search, lyrics, mixes and blind tests all work offline;
+*   Play the music files of your phone next to the rest: same player, same search, and playlists that mix both;
+*   Search podcasts and their episodes, and follow them from their own feeds: the home screen shows their new episodes and those you did not finish. Each one picks up where you left it, and you can jump 10 seconds back or forward;
+*   Get a notification for the new episodes of the podcasts you choose, as often as you like;
 *   Play from the home screen with two widgets, from your car with Android Auto, and from the notification;
 *   Set the liquid of the player as an animated wallpaper: it rises with the song on your lock screen;
 *   Challenge yourself with playlist-based blind tests;
-*   Identify the music around you with ACRCloud song recognition;
-*   Export downloaded tracks to local storage;
-*   Import your playlists from Spotify;
+*   With your own keys: scrobbling to Last.fm, and song recognition with ACRCloud;
+*   Change phone with one file that holds everything, or leave with a CSV file that other apps can read;
+*   Choose what leaves your phone: private listening, search only when you confirm it, no history if you prefer;
 *   Customize themes, accent colors, and more.
 
-This project originates from [ReFreezer](https://github.com/DJDoubleD/ReFreezer) by @DJDoubleD.
+This project originates from [ReFreezer](https://github.com/DJDoubleD/ReFreezer) by @DJDoubleD. Up to version 2, it was a client for Deezer. Nothing of that is left: this version has no Deezer key, no login and no decryption.
 
 ## :hammer_and_wrench: Compile from Source
 
@@ -75,6 +78,12 @@ Get Alchemy running: Follow [these instructions](./HOWTO.md) to compile it yours
     <td align="center" width="25%"><img src="./assets/screenshots/blind_test.png" alt="Blind test"><br>Blind test</td>
     <td align="center" width="25%"><img src="./assets/screenshots/song_catcher.png" alt="Song recognition"><br>Song recognition</td>
   </tr>
+  <tr>
+    <td align="center" width="25%"><img src="./assets/screenshots/migration.png" alt="Bring your music"><br>Bring your music</td>
+    <td align="center" width="25%"><img src="./assets/screenshots/made_for_you.png" alt="Made for you"><br>Made for you</td>
+    <td align="center" width="25%"><img src="./assets/screenshots/recap.png" alt="Yearly recap"><br>Yearly recap</td>
+    <td align="center" width="25%"><img src="./assets/screenshots/privacy.png" alt="Privacy"><br>Privacy</td>
+  </tr>
 </table>
 
 <p align="center">
@@ -86,6 +95,9 @@ Get Alchemy running: Follow [these instructions](./HOWTO.md) to compile it yours
 ## :star2: Credits
 
 *   Built upon [ReFreezer](https://github.com/DJDoubleD/ReFreezer) by @DJDoubleD;
+*   Audio found by [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor) by Team NewPipe, under the GPLv3;
+*   Search, albums, artists and home read by [InnerTubeX](https://github.com/MetrolistGroup/innertubex) by the Metrolist team, under the GPLv3;
+*   [ytmusicapi](https://github.com/sigma67/ytmusicapi) by @sigma67 documents the pages of YouTube Music, some of which are used by the tests;
 *   Lyrics provided by [LRCLIB](https://github.com/tranxuanthang/lrclib) by @tranxuanthang;
 *   Fonts: [Unbounded](https://fonts.google.com/specimen/Unbounded) and [Figtree](https://fonts.google.com/specimen/Figtree), under the SIL Open Font License;
 *   Icons: based on [Lucide](https://lucide.dev), under the ISC License;
@@ -93,19 +105,20 @@ Get Alchemy running: Follow [these instructions](./HOWTO.md) to compile it yours
 
 ## :lady_beetle: Bugs
 
-*   Some home tiles are not and will not be implemented (Concerts, Did you know, Original videos, ...);
+*   YouTube changes often. When something stops working, [update the two libraries that follow it](./HOWTO.md#when-youtube-changes): the fix usually comes from them;
 *   [Tell me!](https://github.com/PetitPrinc3/Alchemy/issues)
+
+## :lock: Privacy
+
+**Alchemy** has no server and collects nothing. It asks YouTube, LRCLIB, Apple's podcast directory and the feeds of the podcasts for what you search and listen to: they see your IP address, like any site you visit. YouTube gets no account and no cookie that identifies you, and the number it gives to each visitor is forgotten every three hours.
+
+Your library, your history and your tastes stay on your phone, and out of the backups of your Google account. The files of other services are read there too. Deezer and Spotify are only contacted when you give the link of a playlist, Last.fm and ACRCloud once you give their keys, and Google Fonts if you choose another font. GitHub is asked once a day for new versions of the app, and the podcasts you choose for their new episodes even when the app is closed: both can be turned off in the settings.
 
 ## :balance_scale: Disclaimer & Legal
 
-**Alchemy** was not developed for piracy but for educational and private use.
-You are responsible for how you use **Alchemy**.
-Using **Alchemy** may be illegal in your country.
+**Alchemy** is free software under the [GPLv3](./LICENSE), made for educational and private use.
+You are responsible for how you use it, and for respecting the law of your country and the rights of the artists.
 
-**Alchemy** uses both Deezer's public and internal APIs but is not endorsed, certified, or otherwise approved in any way by Deezer.
+**Alchemy** reads public pages of YouTube without its official API, which goes against YouTube's [Terms of Service](https://www.youtube.com/t/terms).
 
-The Deezer brand and name are the registered trademarks of their respective owner.
-
-**Alchemy** has no partnership, sponsorship, or endorsement with Deezer.
-
-By using **Alchemy,** you do not abide by Deezer's [Terms of Service](https://www.deezer.com/legal/cgu).
+**Alchemy** has no partnership with, and is not endorsed by, YouTube, Google, Deezer, Spotify, Apple, Last.fm or ACRCloud. Their names and brands belong to their respective owners.

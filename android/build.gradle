@@ -6,6 +6,26 @@ allprojects {
     }
 }
 
+/**
+ * Every module of Ktor in the same version: the highest that someone asks for. An
+ * update of InnerTubeX brings its own, which the ones named here must follow.
+ */
+abstract class SameKtor implements ComponentMetadataRule {
+    @Override
+    void execute(ComponentMetadataContext context) {
+        def id = context.details.id
+        if (id.group == 'io.ktor') {
+            context.details.belongsTo("io.ktor:ktor-same-version:${id.version}")
+        }
+    }
+}
+
+subprojects {
+    dependencies {
+        components.all(SameKtor)
+    }
+}
+
 def newBuildDir = rootProject.layout.buildDirectory.dir('../../build').get()
 rootProject.layout.buildDirectory.value(newBuildDir)
 subprojects {
@@ -13,7 +33,7 @@ subprojects {
 
     // This will make sure all the sub projects have an android namespace,
     // if not it will read it from AndroidManifest.xml
-    // Also sets the compileSdk to 36 and the target javaVersion to 17 
+    // Also sets the compileSdk and the target javaVersion to 17
     // (needs to be changed manually to the latest in the future)
     afterEvaluate {
         // check if android block is available
@@ -27,12 +47,13 @@ subprojects {
             }
 
             def javaVersion = JavaVersion.VERSION_17
+            // Must follow the compileSdk that plugins expect (Flutter's default).
+            // A lower value breaks sqflite & co: BAKLAVA, Locale.of(), threadId()...
+            // are API 36 symbols.
+            // InnerTubeX asks for more from those who use it.
+            def androidApiVersion = it.name in ['app', 'alchemy_music'] ? 37 : 36
             
             android {
-                // Must follow the compileSdk that plugins expect (Flutter's default).
-                // A lower value breaks sqflite & co: BAKLAVA, Locale.of(), threadId()...
-                // are API 36 symbols.
-                def androidApiVersion = 36
                 compileSdk androidApiVersion
                 compileOptions {
                     sourceCompatibility javaVersion

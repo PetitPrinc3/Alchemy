@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 
-import '../api/cache.dart';
 import '../api/definitions.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
+import '../api/user_library.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
@@ -199,7 +199,7 @@ class _DownloadedScreenState extends State<DownloadedScreen> {
             ),
           ),
         Playlist() => PlaylistTile(
-            item.id == cache.favoritesPlaylistId
+            item.id == UserLibrary.favoritesId
                 ? (item..title = 'Favorites'.i18n)
                 : item,
             key: ValueKey(item.id),

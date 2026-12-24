@@ -4,12 +4,11 @@ import 'definitions.dart';
 
 /// Answers offered for one extract.
 class BlindQuestion {
-  /// Null for the official ones, until answered
-  Track? track;
-  final String? mediaToken;
-  final List<Track> choices;
+  const BlindQuestion({required this.track, required this.choices});
 
-  BlindQuestion({this.track, this.mediaToken, required this.choices});
+  /// The one that plays
+  final Track track;
+  final List<Track> choices;
 }
 
 /// Not enough tracks, or artists, to make questions.

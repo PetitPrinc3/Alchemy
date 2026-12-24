@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
@@ -33,7 +34,7 @@ class OfflineStats {
 /// Which tracks are there is also kept in memory, so that any widget can ask
 /// synchronously. Listeners are told when it changes.
 class OfflineLibrary extends ChangeNotifier {
-  static const int _version = 2;
+  static const int _version = 1;
 
   Database? _db;
   String _directory = '';
@@ -75,7 +76,6 @@ class OfflineLibrary extends ChangeNotifier {
           await _createTables(db);
           await _createIndexes(db);
         },
-        onUpgrade: (db, _, _) => _createIndexes(db),
       );
       await _loadIds();
     } catch (e, st) {
@@ -90,7 +90,7 @@ class OfflineLibrary extends ChangeNotifier {
   static Future<void> _createTables(Database db) async {
     final Batch b = db.batch();
     b.execute('''CREATE TABLE Tracks (
-        id TEXT PRIMARY KEY, title TEXT, album TEXT, artists TEXT, duration INTEGER, image TEXT, trackNumber INTEGER, offline INTEGER, lyrics TEXT, favorite INTEGER, diskNumber INTEGER, explicit INTEGER, fallback INTEGER)''');
+        id TEXT PRIMARY KEY, title TEXT, album TEXT, artists TEXT, duration INTEGER, image TEXT, trackNumber INTEGER, offline INTEGER, lyrics TEXT, favorite INTEGER, diskNumber INTEGER, explicit INTEGER)''');
     b.execute('''CREATE TABLE Albums (
         id TEXT PRIMARY KEY, title TEXT, artists TEXT, tracks TEXT, image TEXT, fans INTEGER, offline INTEGER, library INTEGER, type INTEGER, releaseDate TEXT)''');
     b.execute('''CREATE TABLE Artists (
@@ -98,7 +98,7 @@ class OfflineLibrary extends ChangeNotifier {
     b.execute('''CREATE TABLE Playlists (
         id TEXT PRIMARY KEY, title TEXT, tracks TEXT, image TEXT, duration INTEGER, userId TEXT, userName TEXT, fans INTEGER, library INTEGER, description TEXT)''');
     b.execute('''CREATE TABLE Shows (
-        id TEXT PRIMARY KEY, name TEXT, authors TEXT, description TEXT, fans INTEGER, isExplicit INTEGER, isLibrary INTEGER, offline INTEGER, image TEXT)''');
+        id TEXT PRIMARY KEY, name TEXT, authors TEXT, description TEXT, fans INTEGER, isExplicit INTEGER, isLibrary INTEGER, offline INTEGER, image TEXT, feed TEXT)''');
     b.execute('''CREATE TABLE Episodes (
         id TEXT PRIMARY KEY, title TEXT, description TEXT, url TEXT, duration INTEGER, publishedDate TEXT, image TEXT, isExplicit INTEGER, offline INTEGER, showId TEXT)''');
     await b.commit(noResult: true);
@@ -148,7 +148,7 @@ class OfflineLibrary extends ChangeNotifier {
       if (!await folder.exists()) return [];
       await for (final FileSystemEntity entity in folder.list()) {
         final String name = p.basename(entity.path);
-        if (entity is File && RegExp(r'^-?\d+$').hasMatch(name)) {
+        if (entity is File && _fileName.hasMatch(name)) {
           files.add(name);
         }
       }
@@ -198,6 +198,9 @@ class OfflineLibrary extends ChangeNotifier {
     unknown.removeWhere(known.toSet().contains);
     return unknown;
   }
+
+  /// A track of YouTube, or an episode. Not what is still being downloaded.
+  static final RegExp _fileName = RegExp(r'^(?:[\w-]{11}|ep_\w+)$');
 
   // ---- Reading ----
 
@@ -252,7 +255,7 @@ class OfflineLibrary extends ChangeNotifier {
   // Everything but the lyrics, which weigh more than all the rest
   static const List<String> _trackColumns = [
     'id', 'title', 'album', 'artists', 'duration', 'image', 'trackNumber', //
-    'offline', 'favorite', 'diskNumber', 'explicit', 'fallback',
+    'offline', 'favorite', 'diskNumber', 'explicit',
   ];
 
   /// Tracks with their album and artists. Three queries for a whole list,
@@ -308,13 +311,13 @@ class OfflineLibrary extends ChangeNotifier {
   Future<List<Track>> tracks() async => _assemble(await _query('Tracks',
       columns: _trackColumns, where: 'offline = 1', orderBy: 'rowid DESC'));
 
-  Future<LyricsFull?> lyrics(String id) async {
+  Future<Lyrics?> lyrics(String id) async {
     final List<Map<String, Object?>> rows = await _query('Tracks',
         columns: ['lyrics'], where: 'id = ?', whereArgs: [id]);
     final Object? json = rows.firstOrNull?['lyrics'];
     if (json is! String) return null;
     try {
-      final LyricsFull lyrics = LyricsFull.fromJson(jsonDecode(json));
+      final Lyrics lyrics = Lyrics.fromJson(jsonDecode(json));
       return lyrics.isLoaded() ? lyrics : null;
     } catch (_) {
       return null; // "null", saved when there were none
@@ -545,7 +548,7 @@ class OfflineLibrary extends ChangeNotifier {
   }
 
   /// Searches the device. Best matches first.
-  Future<InstantSearchResults> search(String text, {int limit = 100}) async {
+  Future<SearchResults> search(String text, {int limit = 100}) async {
     final String query = normalizeText(text);
     final _SearchIndex index = _searchIndex ??= await _buildSearchIndex();
     List<String> find(List<_Entry> entries) {
@@ -573,7 +576,7 @@ class OfflineLibrary extends ChangeNotifier {
     final List<String> albumIds = find(index.albums);
     final Map<String, Map<String, Object?>> albumRows =
         await _rows('Albums', albumIds);
-    return InstantSearchResults(
+    return SearchResults(
       tracks: await tracksByIds(find(index.tracks)),
       albums: await _albumsFrom([
         for (final String id in albumIds)
@@ -588,11 +591,21 @@ class OfflineLibrary extends ChangeNotifier {
 
   // ---- Writing ----
 
+  /// Some artists have no page on YouTube. The database needs an id for each.
+  static void _nameArtists(List<Artist>? artists) {
+    for (final Artist artist in artists ?? const <Artist>[]) {
+      artist.id ??= 'name_'
+          '${md5.convert(utf8.encode(normalizeText(artist.name ?? '')))}';
+    }
+  }
+
   /// Saves a track whose file is on the device.
   Future<void> saveTrack(Track track) async {
     await ready;
     final Database? db = _db;
     if (db == null || track.id == null) return;
+    _nameArtists(track.artists);
+    _nameArtists(track.album?.artists);
     final Batch b = db.batch();
     b.insert('Tracks', track.toSQL(off: true),
         conflictAlgorithm: ConflictAlgorithm.replace);
@@ -618,9 +631,11 @@ class OfflineLibrary extends ChangeNotifier {
   Future<void> saveArtist(Artist artist) => _insert('Artists', artist.toSQL(),
       then: () => _artists.add(artist.id!));
 
-  Future<void> saveAlbum(Album album) => _insert(
-      'Albums', album.toSQL(off: true),
-      then: () => _albums.add(album.id!));
+  Future<void> saveAlbum(Album album) {
+    _nameArtists(album.artists);
+    return _insert('Albums', album.toSQL(off: true),
+        then: () => _albums.add(album.id!));
+  }
 
   Future<void> savePlaylist(Playlist playlist) =>
       _insert('Playlists', playlist.toSQL(),

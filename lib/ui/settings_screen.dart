@@ -6,31 +6,38 @@ import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:get_it/get_it.dart';
 import 'package:i18n_extension/i18n_extension.dart';
 
-import '../api/definitions.dart';
 import '../api/offline_library.dart';
+import '../api/phone_library.dart';
+import '../api/user_library.dart';
 import '../fonts/line_icons.dart';
 import '../main.dart';
+import '../service/alerts.dart';
 import '../service/audio_service.dart';
 import '../service/surfaces.dart';
+import '../service/updates.dart';
 import '../settings.dart';
 import '../startup.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
+import '../utils/service_keys.dart';
 import 'components.dart';
 import 'downloaded_screen.dart';
-import 'importer_screen.dart';
+import 'downloads_screen.dart';
+import 'library.dart';
 import 'log_screen.dart';
-import 'login_screen.dart';
 import 'menu.dart';
+import 'migration_screen.dart';
+import 'phone_screen.dart';
 import 'settings/about_screen.dart';
 import 'settings/appearance_settings.dart';
-import 'settings/content_language.dart';
 import 'settings/downloads_settings.dart';
+import 'settings/episode_alerts_screen.dart';
+import 'settings/keys_screen.dart';
 import 'settings/lastfm_login.dart';
-import 'settings/lyrics_settings.dart';
+import 'settings/privacy_screen.dart';
 import 'settings/quality_settings.dart';
+import 'settings/updates_screen.dart';
 import 'theme.dart';
-import 'updater.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -129,20 +136,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (mounted) setState(() {});
   }
 
-  // ---- Deezer ----
-
-  Future<void> _chooseContentLanguage() async {
-    final String? code = await chooseOne<String>(
-      context,
-      title: 'Content language'.i18n,
-      selected: settings.deezerLanguage,
-      choices: [
-        for (final MapEntry(key: code, value: name) in contentLanguages.entries)
-          Choice(code, name),
-      ],
-    );
-    if (code != null) await _change(() => settings.deezerLanguage = code);
-  }
+  // ---- Content and services ----
 
   Future<void> _chooseCountry() => showDialog<void>(
         context: context,
@@ -158,34 +152,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
           onValuePicked: (Country country) =>
-              _change(() => settings.deezerCountry = country.isoCode ?? 'US'),
+              _change(() => settings.country = country.isoCode),
         ),
       );
 
-  Future<void> _chooseBlindTest() async {
-    final BlindTestType? type = await chooseOne<BlindTestType>(
-      context,
-      title: 'Blind tests'.i18n,
-      selected: settings.blindTestType,
-      choices: [
-        Choice(
-          BlindTestType.DEEZER,
-          'Deezer',
-          subtitle: 'The official ones. Requires Deezer Premium.'.i18n,
-          leading: Image.asset('assets/deezer.png', width: 30, height: 30),
-        ),
-        Choice(
-          BlindTestType.ALCHEMY,
-          'Alchemy',
-          subtitle: 'On this device, with more options.'.i18n,
-          leading: Image.asset('assets/icon.png', width: 30, height: 30),
-        ),
-      ],
-    );
-    if (type != null) await _change(() => settings.blindTestType = type);
-  }
-
   Future<void> _lastFm() async {
+    if (!ServiceKey.canScrobble) {
+      await _open(const LastFmKeysScreen());
+      if (!ServiceKey.canScrobble || !mounted) return;
+    }
     if (settings.lastFMUsername == null) {
       await showAlchemySheet<void>(
         context,
@@ -207,16 +182,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       settings.lastFMPassword = null;
     });
     await GetIt.I<AudioPlayerHandler>().disableLastFM();
-  }
-
-  Future<void> _logOut() async {
-    final bool isSure = await confirm(
-      context,
-      title: 'Log out'.i18n,
-      message: 'Are you sure you want to log out?'.i18n,
-      action: 'Log out'.i18n,
-    );
-    if (isSure) await logOut();
   }
 
   @override
@@ -243,10 +208,71 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 onTap: () => _open(const DownloadedScreen()),
               ),
               GroupRow(
+                icon: LineIcons.arrows_top_down,
+                title: 'Downloads in progress'.i18n,
+                onTap: () => _open(const DownloadsScreen()),
+              ),
+              GroupRow(
                 icon: LineIcons.settings,
                 title: 'Download settings'.i18n,
                 subtitle: 'Files, tags, export'.i18n,
                 onTap: () => _open(const DownloadsSettings()),
+              ),
+            ],
+          ),
+          Group(
+            title: 'Library'.i18n,
+            note:
+                'Your library is only on this phone: make a copy from time to time.'
+                    .i18n,
+            children: [
+              ListenableBuilder(
+                listenable: phoneLibrary,
+                builder: (context, _) => GroupRow(
+                  icon: LineIcons.phone,
+                  title: 'On this phone'.i18n,
+                  value: phoneLibrary.isEmpty
+                      ? null
+                      : '${phoneLibrary.trackCount}',
+                  onTap: () => _open(const PhoneScreen()),
+                ),
+              ),
+              GroupRow(
+                icon: LineIcons.arrow_time,
+                title: 'History'.i18n,
+                onTap: () => _open(const HistoryScreen()),
+              ),
+              ListenableBuilder(
+                listenable: Listenable.merge([alerts, userLibrary]),
+                builder: (context, _) => GroupRow(
+                  icon: LineIcons.bell,
+                  title: 'New episodes'.i18nOr('Podcasts'),
+                  subtitle: 'A notification for the podcasts you choose'.i18n,
+                  value: alerts.choice.all
+                      ? 'All'.i18n
+                      : alerts.shows.isEmpty
+                      ? null
+                      : '${alerts.shows.length}',
+                  onTap: () => _open(const EpisodeAlertsScreen()),
+                ),
+              ),
+              GroupRow(
+                icon: LineIcons.arrows_start_end,
+                title: 'Bring your music'.i18n,
+                subtitle: 'From Deezer, Spotify, Apple Music, another phone…'.i18n,
+                onTap: () => openImporter(context),
+              ),
+              GroupRow(
+                icon: LineIcons.phone,
+                title: 'Copy and transfer'.i18n,
+                subtitle: 'To change phone, to save, or for another app'.i18n,
+                onTap: () => _open(const TransferScreen()),
+              ),
+              GroupRow(
+                icon: LineIcons.eye_hidden,
+                title: 'Privacy'.i18n,
+                subtitle: 'What leaves this phone, and what stays'.i18n,
+                onTap: () => _open(const PrivacyScreen()),
               ),
             ],
           ),
@@ -258,12 +284,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: 'Audio quality'.i18n,
                 onTap: () => _open(const QualitySettings()),
               ),
-              GroupRow(
-                icon: LineIcons.microphone,
-                title: 'Lyrics'.i18n,
-                subtitle: 'Where they come from, and in which order'.i18n,
-                onTap: () => _open(const LyricsSettings()),
-              ),
               SwitchRow(
                 icon: LineIcons.bell,
                 title: 'Ignore interruptions'.i18n,
@@ -273,15 +293,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: settings.ignoreInterruptions,
                 onChanged: (v) =>
                     _change(() => settings.ignoreInterruptions = v),
-              ),
-              GroupRow(
-                icon: LineIcons.wave,
-                title: 'Last.fm',
-                subtitle: settings.lastFMUsername == null
-                    ? 'Send what you listen to'.i18n
-                    : 'What you listen to offline is sent later'.i18n,
-                value: settings.lastFMUsername,
-                onTap: _lastFm,
               ),
             ],
           ),
@@ -337,7 +348,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               GroupRow(
                 icon: LineIcons.pen,
                 title: 'Font'.i18n,
-                value: settings.font == 'Deezer' ? 'Alchemy' : settings.font,
+                value: settings.font == Settings.defaultFont
+                    ? 'Alchemy'
+                    : settings.font,
                 onTap: () => _open(const FontScreen()),
               ),
               GroupRow(
@@ -384,61 +397,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ],
           ),
           Group(
-            title: 'Deezer',
+            title: 'Content'.i18n,
             children: [
-              GroupRow(
-                icon: LineIcons.compass,
-                title: 'Content language'.i18n,
-                value: contentLanguages[settings.deezerLanguage] ??
-                    settings.deezerLanguage,
-                onTap: _chooseContentLanguage,
-              ),
               GroupRow(
                 icon: LineIcons.pin,
                 title: 'Content country'.i18n,
-                value: settings.deezerCountry,
+                subtitle: 'For the new releases and the podcasts'.i18n,
+                value: settings.country ?? 'Automatic'.i18n,
                 onTap: _chooseCountry,
               ),
+            ],
+          ),
+          Group(
+            title: 'Services'.i18n,
+            children: [
               GroupRow(
-                icon: LineIcons.music_quiz,
-                title: 'Blind tests'.i18n,
-                value: settings.blindTestType == BlindTestType.DEEZER
-                    ? 'Deezer'
-                    : 'Alchemy',
-                onTap: _chooseBlindTest,
-              ),
-              SwitchRow(
-                icon: LineIcons.arrow_time,
-                title: 'Send what you listen to'.i18n,
-                subtitle:
-                    'Improves Flow and suggestions. What you play offline is sent later.'
-                        .i18n,
-                value: settings.logListen,
-                onChanged: (v) => _change(() => settings.logListen = v),
+                icon: LineIcons.song_catcher,
+                title: 'Song recognition'.i18n,
+                subtitle: ServiceKey.canRecognizeSongs
+                    ? null
+                    : 'Needs a key from ACRCloud'.i18n,
+                onTap: () => _open(const AcrCloudKeysScreen()),
               ),
               GroupRow(
-                icon: LineIcons.arrows_start_end,
-                title: 'Import playlists'.i18n,
-                subtitle: 'From Spotify and other services'.i18n,
-                onTap: () => openImporter(context),
-              ),
-              GroupRow(
-                icon: LineIcons.lock,
-                title: 'Copy the session token'.i18n,
-                subtitle: 'It gives access to your account: keep it private.'
-                    .i18n,
-                onTap: () => copyToClipboard(settings.arl ?? ''),
+                icon: LineIcons.wave,
+                title: 'Last.fm',
+                subtitle: !ServiceKey.canScrobble
+                    ? 'Needs a free key from Last.fm'.i18n
+                    : settings.lastFMUsername == null
+                        ? 'Send what you listen to'.i18n
+                        : 'What you listen to offline is sent later'.i18n,
+                value: settings.lastFMUsername,
+                onTap: _lastFm,
               ),
             ],
           ),
           Group(
             title: 'Application'.i18n,
             children: [
-              GroupRow(
-                icon: LineIcons.rocket,
-                title: 'Updates'.i18n,
-                onTap: () => _open(const UpdaterScreen()),
-              ),
               GroupRow(
                 icon: LineIcons.note_list,
                 title: 'Application Log'.i18n,
@@ -449,28 +445,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 title: 'Download Log'.i18n,
                 onTap: () => _open(const DownloadLogViewer()),
               ),
+              FutureBuilder<String?>(
+                future: updater.known(),
+                builder: (context, newer) => GroupRow(
+                  icon: LineIcons.rocket,
+                  title: 'Updates'.i18n,
+                  value: newer.data,
+                  onTap: () => _open(const UpdatesScreen()),
+                ),
+              ),
               GroupRow(
                 icon: LineIcons.logo,
                 title: 'About Alchemy'.i18n,
                 onTap: () => _open(const CreditsScreen()),
               ),
-            ],
-          ),
-          Group(
-            children: [
-              if (settings.arl == null)
-                GroupRow(
-                  icon: LineIcons.human_circle,
-                  title: 'Log in'.i18n,
-                  onTap: () => openLogin(context),
-                )
-              else
-                GroupRow(
-                  icon: LineIcons.logout,
-                  title: 'Log out'.i18n,
-                  isDestructive: true,
-                  onTap: _logOut,
-                ),
             ],
           ),
           Padding(

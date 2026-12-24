@@ -15,7 +15,7 @@ Track _$TrackFromJson(Map<String, dynamic> json) => Track(
   album: json['album'] == null
       ? null
       : Album.fromJson(json['album'] as Map<String, dynamic>),
-  playbackDetails: json['playbackDetails'] as List<dynamic>?,
+  uri: json['uri'] as String?,
   image: json['image'] == null
       ? null
       : ImageDetails.fromJson(json['image'] as Map<String, dynamic>),
@@ -26,15 +26,11 @@ Track _$TrackFromJson(Map<String, dynamic> json) => Track(
   offline: json['offline'] as bool?,
   lyrics: json['lyrics'] == null
       ? null
-      : LyricsFull.fromJson(json['lyrics'] as Map<String, dynamic>),
+      : Lyrics.fromJson(json['lyrics'] as Map<String, dynamic>),
   favorite: json['favorite'] as bool?,
   diskNumber: (json['diskNumber'] as num?)?.toInt(),
   explicit: json['explicit'] as bool?,
   addedDate: (json['addedDate'] as num?)?.toInt(),
-  fallback: json['fallback'] == null
-      ? null
-      : Track.fromJson(json['fallback'] as Map<String, dynamic>),
-  playbackDetailsFallback: json['playbackDetailsFallback'] as List<dynamic>?,
 );
 
 Map<String, dynamic> _$TrackToJson(Track instance) => <String, dynamic>{
@@ -51,9 +47,7 @@ Map<String, dynamic> _$TrackToJson(Track instance) => <String, dynamic>{
   'diskNumber': instance.diskNumber,
   'explicit': instance.explicit,
   'addedDate': instance.addedDate,
-  'fallback': instance.fallback,
-  'playbackDetails': instance.playbackDetails,
-  'playbackDetailsFallback': instance.playbackDetailsFallback,
+  'uri': instance.uri,
 };
 
 Album _$AlbumFromJson(Map<String, dynamic> json) => Album(
@@ -93,25 +87,8 @@ Map<String, dynamic> _$AlbumToJson(Album instance) => <String, dynamic>{
 const _$AlbumTypeEnumMap = {
   AlbumType.ALBUM: 'ALBUM',
   AlbumType.SINGLE: 'SINGLE',
-  AlbumType.FEATURED: 'FEATURED',
   AlbumType.EP: 'EP',
 };
-
-ArtistHighlight _$ArtistHighlightFromJson(Map<String, dynamic> json) =>
-    ArtistHighlight(
-      data: json['data'],
-      type: $enumDecodeNullable(_$ArtistHighlightTypeEnumMap, json['type']),
-      title: json['title'] as String?,
-    );
-
-Map<String, dynamic> _$ArtistHighlightToJson(ArtistHighlight instance) =>
-    <String, dynamic>{
-      'data': instance.data,
-      'type': _$ArtistHighlightTypeEnumMap[instance.type],
-      'title': instance.title,
-    };
-
-const _$ArtistHighlightTypeEnumMap = {ArtistHighlightType.ALBUM: 'ALBUM'};
 
 Bio _$BioFromJson(Map<String, dynamic> json) => Bio(
   summary: json['summary'] as String?,
@@ -159,9 +136,6 @@ Artist _$ArtistFromJson(Map<String, dynamic> json) => Artist(
       : Bio.fromJson(json['biography'] as Map<String, dynamic>),
   favoriteDate: json['favoriteDate'] as String?,
   hasNextPage: json['hasNextPage'] as bool?,
-  highlight: json['highlight'] == null
-      ? null
-      : ArtistHighlight.fromJson(json['highlight'] as Map<String, dynamic>),
 );
 
 Map<String, dynamic> _$ArtistToJson(Artist instance) => <String, dynamic>{
@@ -179,7 +153,6 @@ Map<String, dynamic> _$ArtistToJson(Artist instance) => <String, dynamic>{
   'library': instance.library,
   'radio': instance.radio,
   'favoriteDate': instance.favoriteDate,
-  'highlight': instance.highlight,
   'hasNextPage': instance.hasNextPage,
 };
 
@@ -237,7 +210,6 @@ ImageDetails _$ImageDetailsFromJson(Map<String, dynamic> json) => ImageDetails(
   fullUrl: json['fullUrl'] as String?,
   thumbUrl: json['thumbUrl'] as String?,
   type: json['type'] as String?,
-  imageHash: json['imageHash'] as String?,
 );
 
 Map<String, dynamic> _$ImageDetailsToJson(ImageDetails instance) =>
@@ -245,22 +217,6 @@ Map<String, dynamic> _$ImageDetailsToJson(ImageDetails instance) =>
       'fullUrl': instance.fullUrl,
       'thumbUrl': instance.thumbUrl,
       'type': instance.type,
-      'imageHash': instance.imageHash,
-    };
-
-LogoDetails _$LogoDetailsFromJson(Map<String, dynamic> json) => LogoDetails(
-  fullUrl: json['fullUrl'] as String?,
-  thumbUrl: json['thumbUrl'] as String?,
-  type: json['type'] as String?,
-  imageHash: json['imageHash'] as String?,
-);
-
-Map<String, dynamic> _$LogoDetailsToJson(LogoDetails instance) =>
-    <String, dynamic>{
-      'fullUrl': instance.fullUrl,
-      'thumbUrl': instance.thumbUrl,
-      'type': instance.type,
-      'imageHash': instance.imageHash,
     };
 
 Lyrics _$LyricsFromJson(Map<String, dynamic> json) => Lyrics(
@@ -273,7 +229,6 @@ Lyrics _$LyricsFromJson(Map<String, dynamic> json) => Lyrics(
   errorMessage: json['errorMessage'] as String?,
   isExplicit: json['isExplicit'] as bool?,
   copyright: json['copyright'] as String?,
-  provider: $enumDecodeNullable(_$LyricsProviderEnumMap, json['provider']),
 );
 
 Map<String, dynamic> _$LyricsToJson(Lyrics instance) => <String, dynamic>{
@@ -284,68 +239,7 @@ Map<String, dynamic> _$LyricsToJson(Lyrics instance) => <String, dynamic>{
   'unsyncedLyrics': instance.unsyncedLyrics,
   'isExplicit': instance.isExplicit,
   'copyright': instance.copyright,
-  'provider': _$LyricsProviderEnumMap[instance.provider],
 };
-
-const _$LyricsProviderEnumMap = {
-  LyricsProvider.DEEZER: 'DEEZER',
-  LyricsProvider.LRCLIB: 'LRCLIB',
-  LyricsProvider.LYRICFIND: 'LYRICFIND',
-};
-
-LyricsClassic _$LyricsClassicFromJson(Map<String, dynamic> json) =>
-    LyricsClassic(
-        id: json['id'] as String?,
-        writers: json['writers'] as String?,
-        syncedLyrics: (json['syncedLyrics'] as List<dynamic>?)
-            ?.map((e) => SynchronizedLyric.fromJson(e as Map<String, dynamic>))
-            .toList(),
-        errorMessage: json['errorMessage'] as String?,
-        unsyncedLyrics: json['unsyncedLyrics'] as String?,
-      )
-      ..isExplicit = json['isExplicit'] as bool?
-      ..copyright = json['copyright'] as String?
-      ..provider = $enumDecodeNullable(
-        _$LyricsProviderEnumMap,
-        json['provider'],
-      );
-
-Map<String, dynamic> _$LyricsClassicToJson(LyricsClassic instance) =>
-    <String, dynamic>{
-      'id': instance.id,
-      'writers': instance.writers,
-      'syncedLyrics': instance.syncedLyrics,
-      'errorMessage': instance.errorMessage,
-      'unsyncedLyrics': instance.unsyncedLyrics,
-      'isExplicit': instance.isExplicit,
-      'copyright': instance.copyright,
-      'provider': _$LyricsProviderEnumMap[instance.provider],
-    };
-
-LyricsFull _$LyricsFullFromJson(Map<String, dynamic> json) => LyricsFull(
-  id: json['id'] as String?,
-  writers: json['writers'] as String?,
-  syncedLyrics: (json['syncedLyrics'] as List<dynamic>?)
-      ?.map((e) => SynchronizedLyric.fromJson(e as Map<String, dynamic>))
-      .toList(),
-  errorMessage: json['errorMessage'] as String?,
-  unsyncedLyrics: json['unsyncedLyrics'] as String?,
-  isExplicit: json['isExplicit'] as bool?,
-  copyright: json['copyright'] as String?,
-  provider: $enumDecodeNullable(_$LyricsProviderEnumMap, json['provider']),
-);
-
-Map<String, dynamic> _$LyricsFullToJson(LyricsFull instance) =>
-    <String, dynamic>{
-      'id': instance.id,
-      'writers': instance.writers,
-      'syncedLyrics': instance.syncedLyrics,
-      'errorMessage': instance.errorMessage,
-      'unsyncedLyrics': instance.unsyncedLyrics,
-      'isExplicit': instance.isExplicit,
-      'copyright': instance.copyright,
-      'provider': _$LyricsProviderEnumMap[instance.provider],
-    };
 
 SynchronizedLyric _$SynchronizedLyricFromJson(Map<String, dynamic> json) =>
     SynchronizedLyric(
@@ -380,8 +274,8 @@ Map<String, dynamic> _$QueueSourceToJson(QueueSource instance) =>
       'source': instance.source,
     };
 
-SmartTrackList _$SmartTrackListFromJson(Map<String, dynamic> json) =>
-    SmartTrackList(
+Mix _$MixFromJson(Map<String, dynamic> json) =>
+    Mix(
       id: json['id'] as String?,
       title: json['title'] as String?,
       description: json['description'] as String?,
@@ -396,7 +290,7 @@ SmartTrackList _$SmartTrackListFromJson(Map<String, dynamic> json) =>
       flowType: json['flowType'] as String?,
     );
 
-Map<String, dynamic> _$SmartTrackListToJson(SmartTrackList instance) =>
+Map<String, dynamic> _$MixToJson(Mix instance) =>
     <String, dynamic>{
       'id': instance.id,
       'title': instance.title,
@@ -464,11 +358,11 @@ const _$HomePageSectionTypeEnumMap = {
   HomePageSectionType.OTHER: 'OTHER',
 };
 
-DeezerChannel _$DeezerChannelFromJson(Map<String, dynamic> json) =>
-    DeezerChannel(
+Channel _$ChannelFromJson(Map<String, dynamic> json) =>
+    Channel(
       id: json['id'] as String?,
       title: json['title'] as String?,
-      backgroundColor: DeezerChannel._colorFromJson(
+      backgroundColor: Channel._colorFromJson(
         (json['backgroundColor'] as num?)?.toInt(),
       ),
       target: json['target'] as String?,
@@ -477,24 +371,18 @@ DeezerChannel _$DeezerChannelFromJson(Map<String, dynamic> json) =>
           : ImageDetails.fromJson(
               json['backgroundImage'] as Map<String, dynamic>,
             ),
-      logo: json['logo'] as String?,
-      logoImage: json['logoImage'] == null
-          ? null
-          : LogoDetails.fromJson(json['logoImage'] as Map<String, dynamic>),
     );
 
-Map<String, dynamic> _$DeezerChannelToJson(DeezerChannel instance) =>
+Map<String, dynamic> _$ChannelToJson(Channel instance) =>
     <String, dynamic>{
       'id': instance.id,
       'target': instance.target,
       'title': instance.title,
-      'logo': instance.logo,
-      'backgroundColor': DeezerChannel._colorToJson(instance.backgroundColor),
+      'backgroundColor': Channel._colorToJson(instance.backgroundColor),
       'backgroundImage': instance.backgroundImage,
-      'logoImage': instance.logoImage,
     };
 
-DeezerFlow _$DeezerFlowFromJson(Map<String, dynamic> json) => DeezerFlow(
+FlowMood _$FlowMoodFromJson(Map<String, dynamic> json) => FlowMood(
   id: json['id'] as String?,
   title: json['title'] as String?,
   target: json['target'] as String?,
@@ -503,7 +391,7 @@ DeezerFlow _$DeezerFlowFromJson(Map<String, dynamic> json) => DeezerFlow(
       : ImageDetails.fromJson(json['image'] as Map<String, dynamic>),
 );
 
-Map<String, dynamic> _$DeezerFlowToJson(DeezerFlow instance) =>
+Map<String, dynamic> _$FlowMoodToJson(FlowMood instance) =>
     <String, dynamic>{
       'id': instance.id,
       'target': instance.target,
@@ -554,13 +442,14 @@ Show _$ShowFromJson(Map<String, dynamic> json) => Show(
       ? null
       : ImageDetails.fromJson(json['image'] as Map<String, dynamic>),
   id: json['id'] as String?,
+  feed: json['feed'] as String?,
   fans: (json['fans'] as num?)?.toInt(),
   isExplicit: json['isExplicit'] as bool?,
   isLibrary: json['isLibrary'] as bool?,
   episodes: (json['episodes'] as List<dynamic>?)
       ?.map((e) => ShowEpisode.fromJson(e as Map<String, dynamic>))
       .toList(),
-)..isSubscribed = json['isSubscribed'] as bool?;
+);
 
 Map<String, dynamic> _$ShowToJson(Show instance) => <String, dynamic>{
   'name': instance.name,
@@ -568,10 +457,10 @@ Map<String, dynamic> _$ShowToJson(Show instance) => <String, dynamic>{
   'authors': instance.authors,
   'image': instance.image,
   'id': instance.id,
+  'feed': instance.feed,
   'fans': instance.fans,
   'isExplicit': instance.isExplicit,
   'isLibrary': instance.isLibrary,
-  'isSubscribed': instance.isSubscribed,
   'episodes': instance.episodes,
 };
 
@@ -584,6 +473,7 @@ ShowEpisode _$ShowEpisodeFromJson(Map<String, dynamic> json) => ShowEpisode(
       ? null
       : Duration(microseconds: (json['duration'] as num).toInt()),
   publishedDate: json['publishedDate'] as String?,
+  date: json['date'] == null ? null : DateTime.parse(json['date'] as String),
   image: json['image'] == null
       ? null
       : ImageDetails.fromJson(json['image'] as Map<String, dynamic>),
@@ -601,6 +491,7 @@ Map<String, dynamic> _$ShowEpisodeToJson(ShowEpisode instance) =>
       'url': instance.url,
       'duration': instance.duration?.inMicroseconds,
       'publishedDate': instance.publishedDate,
+      'date': instance.date?.toIso8601String(),
       'image': instance.image,
       'isExplicit': instance.isExplicit,
       'show': instance.show,

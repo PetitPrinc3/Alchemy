@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
-import 'package:alchemy/ui/user_screen.dart';
 import 'package:alchemy/fonts/line_icons.dart';
 import 'package:alchemy/ui/library_screen.dart';
 import 'package:alchemy/ui/restartable.dart';
@@ -17,32 +16,36 @@ import 'package:permission_handler/permission_handler.dart';
 import 'package:quick_actions/quick_actions.dart';
 //import 'package:restart_app/restart_app.dart';
 
-import 'api/cache.dart';
-import 'api/deezer.dart';
 import 'api/definitions.dart';
 import 'api/download.dart';
-import 'api/episode_progress.dart';
+import 'api/listening.dart';
 import 'api/music_library.dart';
+import 'api/user_library.dart';
+import 'service/alerts.dart';
 import 'service/audio_service.dart';
 import 'service/surfaces.dart';
+import 'service/updates.dart';
 import 'settings.dart';
 import 'startup.dart';
 import 'translations.i18n.dart';
 import 'ui/bottom_bar.dart';
 import 'ui/logo.dart';
 import 'ui/components.dart';
+import 'ui/details_screens.dart';
 import 'ui/downloaded_screen.dart';
 import 'ui/home_screen.dart';
-import 'ui/login_screen.dart';
+import 'ui/migration_screen.dart';
+import 'ui/links.dart';
+import 'ui/settings_screen.dart';
+import 'ui/settings/updates_screen.dart';
+import 'ui/welcome_screen.dart';
 import 'ui/expandable_player.dart';
-import 'ui/updater.dart';
 import 'ui/search.dart';
 import 'ui/theme.dart';
 import 'utils/connectivity.dart';
 import 'utils/navigator_keys.dart';
 
 late Function updateTheme;
-late Function logOut;
 
 /// Shown while the player starts. Takes over from the launch screen of Android
 /// without a cut: same background, same flask, at the same place and size.
@@ -165,84 +168,45 @@ class _AlchemyAppState extends State<AlchemyApp> {
           await MoveToBackground.moveTaskToBack();
           return;
         },
-        child: I18n(initialLocale: settings.locale, child: const LoginMainWrapper()),
+        child: I18n(initialLocale: settings.locale, child: const _FirstScreen()),
       ),
       navigatorKey: mainNavigatorKey,
     );
   }
 }
 
-//Wrapper for login and main screen.
-class LoginMainWrapper extends StatefulWidget {
-  const LoginMainWrapper({super.key});
+/// The welcome, once, then the app.
+class _FirstScreen extends StatefulWidget {
+  const _FirstScreen();
 
   @override
-  _LoginMainWrapperState createState() => _LoginMainWrapperState();
+  State<_FirstScreen> createState() => _FirstScreenState();
 }
 
-class _LoginMainWrapperState extends State<LoginMainWrapper> {
-  @override
-  void initState() {
-    super.initState();
-    //Global logOut function
-    logOut = _logOut;
-  }
+class _FirstScreenState extends State<_FirstScreen> {
+  bool _wantsImport = false;
 
-  Future _logOut() async {
-    await _logOutInBackground(null);
+  void _start({bool withImport = false}) {
     setState(() {
-      settings
-        ..arl = null
-        ..withoutAccount = false;
-      deezerAPI = DeezerAPI();
+      settings.isWelcomed = true;
+      _wantsImport = withImport;
     });
-    network.reset();
-    settings.forceOffline = false;
-    await settings.save();
-    await Cache.wipe();
-    cache = Cache();
-    await musicLibrary.clear();
-    await episodeProgress.clear();
-    await surfaces.clear();
-    await HomePage.wipe();
-    Restartable.restart();
-    //Restart.restartApp();
-  }
-
-  static Future<void> _logOutInBackground(void _) async {
-    try {
-      await GetIt.I<AudioPlayerHandler>().stop();
-      await GetIt.I<AudioPlayerHandler>().updateQueue([]);
-      await GetIt.I<AudioPlayerHandler>().removeSavedQueueFile();
-    } catch (e, st) {
-      Logger.root.severe(
-        'Error stopping and clearing audio service before logout',
-        e,
-        st,
-      );
-    }
-    try {
-      await downloadManager.stop();
-      await DownloadManager.platform.invokeMethod('kill');
-    } catch (e, st) {
-      Logger.root.severe('Error stopping download manager', e, st);
-    }
+    inBackground('settings', settings.save);
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (settings.arl == null && !settings.withoutAccount) {
-      return LoginWidget(callback: () {
-        inBackground('session', startSession);
-        setState(() {});
-      });
-    }
-    return const MainScreen();
-  }
+  Widget build(BuildContext context) => settings.isWelcomed
+      ? MainScreen(opensImporter: _wantsImport)
+      : WelcomeScreen(
+          onStart: _start,
+          onImport: () => _start(withImport: true),
+        );
 }
 
 class MainScreen extends StatefulWidget {
-  const MainScreen({super.key});
+  /// Shows where to import music from, once it is ready
+  final bool opensImporter;
+  const MainScreen({this.opensImporter = false, super.key});
 
   @override
   _MainScreenState createState() => _MainScreenState();
@@ -255,7 +219,7 @@ class _MainScreenState extends State<MainScreen>
     HomeScreen(),
     SearchScreen(),
     LibraryScreen(),
-    UserScreen(),
+    SettingsScreen(),
   ];
   Future<void>? _initialization;
   int _selected = 0;
@@ -292,13 +256,41 @@ class _MainScreenState extends State<MainScreen>
     inBackground('deep links', _setupDeepLinks);
     inBackground('shortcut', _loadPreloadInfo);
     if (mounted) surfaces.onOpen = _openFromWidget;
-
-    Future.delayed(const Duration(seconds: 5), () {
-      inBackground('update check', DeezerLatest.checkUpdate);
+    if (widget.opensImporter) inBackground('import', _openImporter);
+    inBackground('new episodes', () async {
+      await localLibraryReady;
+      alerts.start();
     });
+    inBackground('update check', updater.checkDaily);
   }
 
-  /// Shortcut of a widget
+  Future<void> _openImporter() async {
+    // The page it opens on is not built yet
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+    final BuildContext? context = customNavigatorKey.currentContext;
+    if (context != null && context.mounted) await openImporter(context);
+  }
+
+  /// Waits for the pages when the app opens on this one.
+  Future<void> _push(Widget page) async {
+    await _initialization;
+    for (int i = 0; i < 60 && customNavigatorKey.currentState == null; i++) {
+      await WidgetsBinding.instance.endOfFrame;
+    }
+    await customNavigatorKey.currentState
+        ?.push(MaterialPageRoute<void>(builder: (context) => page));
+  }
+
+  /// From the notification of an episode
+  static const String _podcastScreen = 'podcast:';
+
+  Future<void> _openPodcast(String id) async {
+    await localLibraryReady;
+    await _push(ShowScreen(userLibrary.shows
+        .firstWhere((show) => show.id == id, orElse: () => Show(id: id))));
+  }
+
+  /// Shortcut of a widget, or notification
   void _openFromWidget(String screen) {
     playerSheet.close();
     switch (screen) {
@@ -306,12 +298,18 @@ class _MainScreenState extends State<MainScreen>
         _selectTab(1);
       case 'downloads':
         _selectTab(2);
-        customNavigatorKey.currentState?.push(
-            MaterialPageRoute(builder: (context) => const DownloadedScreen()));
+        inBackground('shortcut', () => _push(const DownloadedScreen()));
       case 'player':
         playerSheet.open();
+      case 'updates':
+        inBackground('shortcut', () => _push(const UpdatesScreen()));
       default:
-        inBackground('shortcut', () => _startPreload(screen));
+        inBackground(
+          'shortcut',
+          () => screen.startsWith(_podcastScreen)
+              ? _openPodcast(screen.substring(_podcastScreen.length))
+              : _startPreload(screen),
+        );
     }
   }
 
@@ -346,9 +344,7 @@ class _MainScreenState extends State<MainScreen>
     await _initialization;
     await network.ready;
     if (type == 'flow') {
-      await GetIt.I<AudioPlayerHandler>().playFromSmartTrackList(
-        SmartTrackList(id: 'flow'),
-      );
+      await GetIt.I<AudioPlayerHandler>().playFromMix(Mix(id: 'flow'));
       return;
     }
     if (type == 'favorites') {
@@ -389,9 +385,12 @@ class _MainScreenState extends State<MainScreen>
         Logger.root.info('App detached.');
         // The player goes on without the screens, for the car and the widgets.
         // Swiping the app away stops it, see `onTaskRemoved`.
+      case AppLifecycleState.hidden:
+        // Android may close the app from now on, without a word
+        inBackground('library', userLibrary.flush);
+        inBackground('listening', listening.flush);
       case AppLifecycleState.resumed:
       case AppLifecycleState.inactive:
-      case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
     }
   }
@@ -404,7 +403,7 @@ class _MainScreenState extends State<MainScreen>
     // The stream also delivers the initial link
     _urlLinkStream = appLinks.stringLinkStream.listen((String link) {
       Logger.root.info('Opening deeplink: $link');
-      openScreenByURL(link);
+      inBackground('link', () => openLink(link));
     });
   }
 
@@ -488,7 +487,7 @@ class _MainScreenState extends State<MainScreen>
     (LineIcons.house, LineIcons.house_fill, 'Home'),
     (LineIcons.search, LineIcons.search_fill, 'Search'),
     (LineIcons.heart, LineIcons.heart_fill, 'Library'),
-    (LineIcons.human, LineIcons.human_fill, 'Profile'),
+    (LineIcons.settings, LineIcons.settings, 'Settings'),
   ];
 
   @override

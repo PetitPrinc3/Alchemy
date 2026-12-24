@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 
 import '../api/cache.dart';
-import '../api/deezer.dart';
 import '../api/definitions.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
@@ -15,6 +14,7 @@ import 'components.dart';
 import 'detail_page.dart';
 import 'elements.dart';
 import 'menu.dart';
+import 'settings/privacy_screen.dart';
 import 'tiles.dart';
 
 /// Way a list is sorted, remembered from one visit to the next.
@@ -90,7 +90,6 @@ class _LibraryList<T> extends StatefulWidget {
   final bool isRound;
   final List<Widget> Function(VoidCallback reload)? actions;
   final LibraryPart? part;
-  final void Function(List<T> items)? onItems;
 
   const _LibraryList({
     required this.title,
@@ -107,7 +106,6 @@ class _LibraryList<T> extends StatefulWidget {
     this.isRound = false,
     this.actions,
     this.part,
-    this.onItems,
     super.key,
   });
 
@@ -125,7 +123,7 @@ class _LibraryListState<T> extends State<_LibraryList<T>>
 
   /// What was there last time shows up at once, even while it is read again
   static final Map<String, List<Object?>> _last = {};
-  String get _lastKey => '${deezerAPI.userId} ${widget.title}';
+  String get _lastKey => widget.title;
 
   @override
   void initState() {
@@ -136,7 +134,6 @@ class _LibraryListState<T> extends State<_LibraryList<T>>
   @override
   void onPage(List<T> page) {
     _last[_lastKey] = page;
-    widget.onItems?.call(page);
   }
 
   @override
@@ -365,7 +362,6 @@ class LibraryPlaylists extends StatelessWidget {
         title: 'Playlists'.i18n,
         open: musicLibrary.playlists,
         part: part,
-        onItems: (items) => cache.favoritePlaylists = items,
         source: SortSourceTypes.PLAYLISTS,
         sorts: {
           SortType.DEFAULT: 'Recently added'.i18n,
@@ -436,17 +432,7 @@ class HistoryScreen extends StatefulWidget {
 
 class _HistoryScreenState extends State<HistoryScreen> {
   Future<void> _clear() async {
-    final bool isSure = await confirm(
-      context,
-      title: 'Clear the history'.i18n,
-      message: 'The list of the tracks you played on this device is erased.'
-          .i18n,
-      action: 'Clear'.i18n,
-    );
-    if (!isSure) return;
-    cache.history = [];
-    await cache.save();
-    if (mounted) setState(() {});
+    if (await clearHistory(context) && mounted) setState(() {});
   }
 
   @override

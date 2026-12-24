@@ -5,28 +5,33 @@ import 'package:get_it/get_it.dart';
 import 'package:logging/logging.dart';
 
 import '../api/cache.dart';
-import '../api/deezer.dart';
+import '../api/catalog.dart';
 import '../api/definitions.dart';
+import '../api/importer.dart';
+import '../api/made_lists.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
 import '../api/phone_library.dart';
+import '../api/user_library.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
-import '../main.dart';
+import '../settings.dart';
+import '../startup.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
-import '../utils/network.dart';
-import 'blind_test.dart';
 import 'cached_image.dart';
 import 'components.dart';
 import 'details_screens.dart';
 import 'downloaded_screen.dart';
 import 'elements.dart';
 import 'flow_row.dart';
+import 'item_lists.dart';
 import 'library.dart';
+import 'made_cover.dart';
 import 'menu.dart';
-import 'notification_screen.dart';
 import 'phone_screen.dart';
+import 'podcast_rows.dart';
+import 'settings/privacy_screen.dart';
 import 'theme.dart';
 import 'tiles.dart';
 
@@ -41,19 +46,42 @@ class _HomeScreenState extends State<HomeScreen> {
   HomePage? _page;
   bool _isLoading = true;
   bool _isFresh = false;
-  List<DeezerNotification> _notifications = const [];
 
   @override
   void initState() {
     super.initState();
     _load();
     network.addListener(_onNetwork);
+    importer.addListener(_onImport);
+    userLibrary.addListener(_onLibrary);
   }
 
   @override
   void dispose() {
     network.removeListener(_onNetwork);
+    importer.removeListener(_onImport);
+    userLibrary.removeListener(_onLibrary);
     super.dispose();
+  }
+
+  int _podcasts = userLibrary.count(LibraryKind.shows);
+
+  /// Another podcast is followed: its episodes come too
+  void _onLibrary() {
+    final int count = userLibrary.count(LibraryKind.shows);
+    if (count > _podcasts && network.isOnline) {
+      inBackground('podcasts', podcastNews.refresh);
+    }
+    _podcasts = count;
+  }
+
+  Object? _imported = importer.library;
+
+  /// The mixes have a lot more to start from
+  void _onImport() {
+    if (importer.isBusy || identical(importer.library, _imported)) return;
+    _imported = importer.library;
+    if (mounted) _load();
   }
 
   void _onNetwork() {
@@ -74,7 +102,9 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     }
     if (await isConnected()) {
-      await Future.wait([_refresh(), _loadNotifications(), _loadPlaylists()]);
+      // On their own: feeds are slow, and the music does not wait for them
+      inBackground('podcasts', podcastNews.refresh);
+      await _refresh();
     }
     if (mounted) setState(() => _isLoading = false);
   }
@@ -84,7 +114,8 @@ class _HomeScreenState extends State<HomeScreen> {
       // The network can still be waking up when the app opens
       if (attempt > 0) await Future<void>.delayed(Duration(seconds: attempt));
       try {
-        final HomePage page = await deezerAPI.homePage();
+        final HomePage page = await catalog.homePage();
+        // Only what is made here: nothing came from the network
         if (page.sections.isEmpty) continue;
         _isFresh = true;
         if (mounted) setState(() => _page = page);
@@ -94,30 +125,6 @@ class _HomeScreenState extends State<HomeScreen> {
         Logger.root.info('Home page not refreshed: $e');
       }
       if (network.isOffline) return;
-    }
-  }
-
-  Future<void> _loadNotifications() async {
-    try {
-      final List<DeezerNotification> items = await deezerAPI.getNotifications();
-      if (mounted) setState(() => _notifications = items);
-    } catch (e) {
-      Logger.root.info('Notifications not loaded: $e');
-    }
-  }
-
-  /// First run: the shortcuts are made of the playlists of the user, and the
-  /// library has not been opened yet.
-  Future<void> _loadPlaylists() async {
-    if (cache.favoritePlaylists.isNotEmpty) return;
-    try {
-      await for (final List<Playlist> items in musicLibrary.playlists()) {
-        cache.favoritePlaylists = items;
-        if (mounted) setState(() {});
-      }
-      await cache.save();
-    } catch (e) {
-      Logger.root.info('Playlists not loaded: $e');
     }
   }
 
@@ -142,7 +149,7 @@ class _HomeScreenState extends State<HomeScreen> {
               _header(context),
               _QuickAccess(page),
               if (network.isOffline)
-                // What Deezer suggests cannot be played: this can
+                // What comes from the network cannot be played: this can
                 const _OfflineHome()
               else ...[
                 if (page == null && _isLoading) ...[
@@ -164,41 +171,22 @@ class _HomeScreenState extends State<HomeScreen> {
         padding: const EdgeInsets.fromLTRB(pageMargin, 20, pageMargin, 26),
         child: Row(
           children: [
-            Expanded(
-              child: FittedText(
-                cache.userName.isEmpty
-                    ? _greeting
-                    : '$_greeting,\n${cache.userName}',
-                size: 25,
-              ),
-            ),
-            const SizedBox(width: 6),
-            if (!network.isOffline)
-              IconButton(
-                tooltip: 'Notifications'.i18n,
-                onPressed: () async {
-                  await push(context, NotificationScreen(_notifications));
-                  await _loadNotifications();
-                },
-                icon: Badge(
-                  isLabelVisible: _notifications.any((n) => n.read == false),
-                  backgroundColor: AlchemyColors.gold,
-                  smallSize: 9,
-                  child: const Icon(LineIcons.bell),
-                ),
-              ),
-            const SizedBox(width: 2),
-            Semantics(
-              button: true,
-              label: 'Profile'.i18n,
-              child: GestureDetector(
-                onTap: () => selectedTab.value = 3,
-                child: Cover(
-                  ImageDetails.fromJson(cache.userPicture),
-                  size: 44,
-                  isRound: true,
-                ),
-              ),
+            Expanded(child: FittedText(_greeting, size: 25)),
+            // Never on without it being seen
+            ValueListenableBuilder(
+              valueListenable: isListeningPrivately,
+              builder: (context, isPrivate, _) => isPrivate
+                  ? CircleButton(
+                      icon: LineIcons.eye_hidden,
+                      label: 'Private listening'.i18n,
+                      color: Theme.of(context).primaryColor,
+                      iconColor: Theme.of(context).colorScheme.onPrimary,
+                      onPressed: () {
+                        setPrivateListening(false);
+                        toast('Private listening is off'.i18n);
+                      },
+                    )
+                  : const SizedBox.shrink(),
             ),
           ],
         ),
@@ -207,15 +195,17 @@ class _HomeScreenState extends State<HomeScreen> {
 
 List<Widget> _sections(HomePage? page) => [
       if (page?.flowSection != null) HomeSection(page!.flowSection!),
+      const ResumeRow(),
       if (page?.mainSection != null)
         HomeSection(page!.mainSection!, cardSize: 210),
+      const NewEpisodesRow(),
       for (final HomePageSection section in page?.sections ?? const [])
         HomeSection(section),
     ];
 
 /// Page of a genre, a mood...
 class ChannelScreen extends StatefulWidget {
-  final DeezerChannel channel;
+  final Channel channel;
   const ChannelScreen(this.channel, {super.key});
 
   @override
@@ -237,7 +227,7 @@ class _ChannelScreenState extends State<ChannelScreen> {
     HomePage? page;
     try {
       if (await isConnected()) {
-        page = await deezerAPI.getChannel(widget.channel.target ?? '');
+        page = await catalog.page(widget.channel.target ?? '');
       }
     } catch (e) {
       Logger.root.warning('Channel not loaded: $e');
@@ -274,24 +264,24 @@ class _QuickAccess extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable:
-            Listenable.merge([offlineLibrary, phoneLibrary, network]),
+        listenable: Listenable.merge(
+            [offlineLibrary, phoneLibrary, userLibrary, network]),
         builder: (context, _) => _build(context),
       );
 
   /// Albums, playlists and artists, the most useful first.
   List<Object> _items() {
     final bool isOffline = network.isOffline;
-    if (network.reason == OfflineReason.noAccount) {
-      return phoneLibrary.playlists.take(4).toList();
-    }
-    final List<Playlist> playlists = cache.favoritePlaylists
-        .where((p) => p.id != null && p.id != cache.favoritesPlaylistId)
-        .where((p) =>
-            !isOffline ||
-            PhoneLibrary.owns(p.id) ||
-            offlineLibrary.hasPlaylist(p.id))
-        .toList();
+    final List<Playlist> playlists = [
+      for (final Playlist p in [
+        ...userLibrary.playlists,
+        ...userLibrary.lovedPlaylists,
+      ])
+        if (!isOffline ||
+            offlineLibrary.hasPlaylist(p.id) ||
+            musicLibrary.countOnDevice(p.tracks) > 0)
+          p,
+    ];
     if (isOffline) {
       return playlists.take(phoneLibrary.isEmpty ? 4 : 3).toList();
     }
@@ -347,10 +337,6 @@ class _QuickAccess extends StatelessWidget {
       '';
 
   Widget _build(BuildContext context) {
-    final bool hasAccount = network.reason != OfflineReason.noAccount;
-    if (hasAccount && cache.favoritesPlaylistId.isEmpty) {
-      return const SizedBox.shrink();
-    }
     final List<Widget> tiles = [
       _tile(
         context,
@@ -365,12 +351,10 @@ class _QuickAccess extends StatelessWidget {
         ),
         onTap: () => push(
           context,
-          PlaylistDetails(hasAccount
-              ? Playlist(id: cache.favoritesPlaylistId)
-              : phoneLibrary.favorites),
+          PlaylistDetails(userLibrary.favorites),
         ),
       ),
-      if (network.isOffline && hasAccount)
+      if (network.isOffline)
         _tile(
           context,
           title: 'Downloads'.i18n,
@@ -384,7 +368,7 @@ class _QuickAccess extends StatelessWidget {
           ),
           onTap: () => push(context, const DownloadedScreen()),
         ),
-      if (!hasAccount || (network.isOffline && !phoneLibrary.isEmpty))
+      if (network.isOffline && !phoneLibrary.isEmpty)
         _tile(
           context,
           title: 'On this phone'.i18n,
@@ -398,18 +382,15 @@ class _QuickAccess extends StatelessWidget {
         _tile(
           context,
           title: _nameOf(item),
-          cover: CachedImage(
-            url: switch (item) {
-                  Playlist(:final image) => image,
-                  Album(:final image) => image,
-                  Artist(:final image) => image,
-                  _ => null,
-                }
-                    ?.thumb ??
-                '',
-            width: 56,
-            height: 56,
-          ),
+          cover: switch (item) {
+            Playlist(:final String id) when MadeLists.owns(id) =>
+              MadeCover(id, size: 56, radius: 0),
+            Playlist() =>
+              CoverOf(item, builder: (context, image) => _cover(image)),
+            Album(:final image) => _cover(image),
+            Artist(:final image) => _cover(image),
+            _ => _cover(null),
+          },
           onTap: () => openItem(context, item),
           onHold: () => switch (item) {
             Playlist() =>
@@ -443,6 +424,9 @@ class _QuickAccess extends StatelessWidget {
       ),
     );
   }
+
+  static Widget _cover(ImageDetails? image) =>
+      CachedImage(url: image?.thumb ?? '', width: 56, height: 56);
 
   Widget _tile(
     BuildContext context, {
@@ -515,7 +499,7 @@ class _OfflineHomeState extends State<_OfflineHome> {
 
   Future<void> _load() async {
     final List<Playlist> playlists =
-        await offlineLibrary.playlists(except: cache.favoritesPlaylistId);
+        await offlineLibrary.playlists(except: UserLibrary.favoritesId);
     final List<Album> albums = await offlineLibrary.albums(withPartial: true);
     final List<Artist> artists = await offlineLibrary.artists();
     final List<Show> shows = await offlineLibrary.shows();
@@ -542,17 +526,6 @@ class _OfflineHomeState extends State<_OfflineHome> {
   Widget build(BuildContext context) {
     if (!_isReady) return const LoadingRows(count: 4);
     if (offlineLibrary.isEmpty && phoneLibrary.isEmpty) {
-      if (network.reason == OfflineReason.noAccount) {
-        return StatusView(
-          icon: LineIcons.phone,
-          title: 'Your own music'.i18n,
-          message:
-              'Alchemy can play the music files of this phone. The files never leave it.'
-                  .i18n,
-          action: 'On this phone'.i18n,
-          onAction: () => push(context, const PhoneScreen()),
-        );
-      }
       return StatusView(
         icon: LineIcons.download,
         title: 'Nothing downloaded yet'.i18n,
@@ -570,6 +543,7 @@ class _OfflineHomeState extends State<_OfflineHome> {
           padding: EdgeInsets.fromLTRB(pageMargin, 8, pageMargin, 0),
           child: _OfflineFlowCard(),
         ),
+        const ResumeRow(),
         if (_playlists.isNotEmpty) ...[
           SectionTitle(
             'Your Playlists'.i18n,
@@ -648,7 +622,7 @@ class _OfflineFlowCard extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => GetIt.I<AudioPlayerHandler>()
-            .playFromSmartTrackList(SmartTrackList(id: 'flow')),
+            .playFromMix(Mix(id: 'flow')),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(20, 20, 18, 20),
           child: Row(
@@ -691,7 +665,7 @@ class _OfflineFlowCard extends StatelessWidget {
   }
 }
 
-/// A row, or a grid, of anything Deezer puts forward.
+/// A row, a grid, or a few tracks.
 class HomeSection extends StatelessWidget {
   final HomePageSection section;
 
@@ -706,24 +680,21 @@ class HomeSection extends StatelessWidget {
         if (item != null) item,
     ];
     if (items.isEmpty) return const SizedBox.shrink();
-    final List<DeezerFlow> flows = [
+    final List<FlowMood> flows = [
       for (final HomePageItem item in items)
-        if (item.value case final DeezerFlow flow) flow,
+        if (item.value case final FlowMood flow) flow,
     ];
+    final List<Track> tracks = [
+      for (final HomePageItem item in items)
+        if (item.value case final Track track) track,
+    ];
+    if (tracks.length == items.length) return _tracks(context, tracks);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SectionTitle(
           section.title ?? '',
-          onTap: section.hasMore ?? false
-              ? () => push(
-                    context,
-                    ChannelScreen(DeezerChannel(
-                      title: section.title,
-                      target: section.pagePath,
-                    )),
-                  )
-              : null,
+          onTap: section.hasMore ?? false ? () => _openAll(context) : null,
         ),
         if (flows.length == items.length)
           FlowRow(flows)
@@ -751,6 +722,55 @@ class HomeSection extends StatelessWidget {
     );
   }
 
+  /// Everything there is: a playlist, or a page of its own.
+  void _openAll(BuildContext context) {
+    final String target = section.pagePath ?? '';
+    push(
+      context,
+      switch (target) {
+        _ when target.startsWith('VL') => PlaylistDetails(
+            Playlist(id: target.substring(2), title: section.title)),
+        _ when target.startsWith('UC') =>
+          ArtistDetails(Artist(id: target.split('|').first)),
+        _ when target.startsWith('MPRE') => AlbumDetails(Album(id: target)),
+        _ => ChannelScreen(Channel(title: section.title, target: target)),
+      },
+    );
+  }
+
+  /// The first ones. The rest is one tap away.
+  Widget _tracks(BuildContext context, List<Track> tracks) {
+    final QueueSource source =
+        QueueSource(text: section.title ?? '', source: 'track');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionTitle(
+          section.title ?? '',
+          onTap: (section.pagePath ?? '').startsWith('VL')
+              ? () => _openAll(context)
+              : tracks.length <= 5
+                  ? null
+                  : () => push(
+                        context,
+                        TrackListScreen(
+                          tracks,
+                          title: section.title ?? '',
+                          queueSource: source,
+                        ),
+                      ),
+        ),
+        for (final Track track in tracks.take(5))
+          TrackTile(
+            track,
+            key: ValueKey(track.id),
+            onTap: () => GetIt.I<AudioPlayerHandler>()
+                .playFromTrackList(tracks, track.id ?? '', source),
+          ),
+      ],
+    );
+  }
+
   /// Rows only build what is visible, which needs a height known in advance.
   static double _heightOf(
       BuildContext context, List<HomePageItem> items, double size) {
@@ -758,10 +778,7 @@ class HomeSection extends StatelessWidget {
     for (final HomePageItem item in items) {
       final (double cover, double text) = switch (item.type) {
         HomePageItemType.FLOW => (96, 40),
-        HomePageItemType.CHANNEL || HomePageItemType.GAME => (
-            ChannelTile.height + 10,
-            0
-          ),
+        HomePageItemType.CHANNEL => (ChannelTile.height + 10, 0),
         HomePageItemType.ARTIST => (size, 40),
         _ => (size, 62),
       };
@@ -773,9 +790,8 @@ class HomeSection extends StatelessWidget {
 
   Widget _grid(List<HomePageItem> items) => LayoutBuilder(
         builder: (context, constraints) {
-          final bool isChannels = items.every((i) =>
-              i.type == HomePageItemType.CHANNEL ||
-              i.type == HomePageItemType.GAME);
+          final bool isChannels =
+              items.every((i) => i.type == HomePageItemType.CHANNEL);
           final int columns =
               (constraints.maxWidth / (isChannels ? 178 : 150)).floor();
           return Wrap(
@@ -801,108 +817,34 @@ class HomeItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => switch (item.value) {
-        final DeezerFlow flow => FlowTrackListTile(
-            flow,
-            onTap: () => GetIt.I<AudioPlayerHandler>().playFromSmartTrackList(
-                SmartTrackList(
-                    id: 'flow', title: flow.title, flowType: flow.id)),
-          ),
-        final SmartTrackList list => SmartTrackListTile(
-            list,
+        final Mix mix => MixCard(
+            mix,
             size: size,
-            onTap: () =>
-                GetIt.I<AudioPlayerHandler>().playFromSmartTrackList(list),
+            onTap: () => GetIt.I<AudioPlayerHandler>().playFromMix(mix),
+          ),
+        // Among other things: as a cover, like them
+        final Track track => MediaCard(
+            image: track.image,
+            title: track.title ?? '',
+            subtitle: track.artistString,
+            size: size,
+            onTap: () => GetIt.I<AudioPlayerHandler>()
+                .playMix(track),
+            onHold: () =>
+                MenuSheet().defaultTrackMenu(track, context: context),
           ),
         final Album album => AlbumCard(album, size: size),
         final Artist artist => ArtistCard(artist, size: size),
         final Playlist playlist => PlaylistCard(playlist, size: size),
         final Show show => ShowCard(show, size: size),
-        final DeezerChannel channel => Padding(
+        final Channel channel => Padding(
             padding: const EdgeInsets.all(5),
             child: ChannelTile(
-            channel,
-            width: isCell ? double.infinity : 172,
-            onTap: () => push(
-              context,
-              item.type == HomePageItemType.GAME
-                  ? const GamePageScreen()
-                  : ChannelScreen(channel),
-            ),
-          )),
-        _ => const SizedBox.shrink(),
-      };
-}
-
-class GamePageScreen extends StatefulWidget {
-  const GamePageScreen({super.key});
-
-  @override
-  State<GamePageScreen> createState() => _GamePageScreenState();
-}
-
-class _GamePageScreenState extends State<GamePageScreen> {
-  List<Playlist>? _mine;
-  List<Playlist>? _quizzes;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    Future<List<Playlist>> read(Future<List<Playlist>> Function() get) async {
-      try {
-        return await isConnected() ? await get() : const [];
-      } catch (e) {
-        Logger.root.warning('Quizzes not loaded: $e');
-        return const [];
-      }
-    }
-
-    final (List<Playlist> mine, List<Playlist> quizzes) = await (
-      read(deezerAPI.getUserGames),
-      read(deezerAPI.getMusicQuizzes),
-    ).wait;
-    if (!mounted) return;
-    setState(() {
-      _mine = mine;
-      _quizzes = [...quizzes]..shuffle();
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final bool isEmpty = (_mine?.isEmpty ?? false) &&
-        (_quizzes?.isEmpty ?? false);
-    return AlchemyPage(
-      title: 'Music Quizzes'.i18n,
-      onRefresh: _load,
-      children: [
-        if (_mine == null) const LoadingRows(),
-        if (isEmpty) StatusView.unavailable(onRetry: _load),
-        ..._row('Quizzes for you'.i18n, _mine),
-        ..._row('Deezer quizzes'.i18n, _quizzes),
-      ],
-    );
-  }
-
-  List<Widget> _row(String title, List<Playlist>? games) => [
-        if (games?.isNotEmpty ?? false) ...[
-          SectionTitle(title),
-          CardList(
-            count: games!.length > 10 ? 10 : games.length,
-            size: 190,
-            builder: (context, i) => PlaylistCard(
-              games[i],
-              size: 190,
-              onTap: () => Navigator.of(context, rootNavigator: true).push(
-                MaterialPageRoute<void>(
-                  builder: (context) => BlindTestChoiceScreen(games[i]),
-                ),
-              ),
+              channel,
+              width: isCell ? double.infinity : 172,
+              onTap: () => push(context, ChannelScreen(channel)),
             ),
           ),
-        ],
-      ];
+        _ => const SizedBox.shrink(),
+      };
 }

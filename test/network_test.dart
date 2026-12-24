@@ -6,23 +6,15 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   late bool hasInterface;
   late bool canReach;
-  late SignInResult session;
-  late int signIns;
   late StreamController<void> changes;
   late NetworkMonitor network;
 
   setUp(() {
     hasInterface = canReach = true;
-    session = SignInResult.success;
-    signIns = 0;
     changes = StreamController.broadcast();
     network = NetworkMonitor(
       hasInterface: () async => hasInterface,
       canReach: () async => canReach,
-      signIn: () async {
-        signIns++;
-        return session;
-      },
       interfaceChanges: changes.stream,
       firstRetry: const Duration(milliseconds: 20),
       lastRetry: const Duration(milliseconds: 40),
@@ -52,10 +44,9 @@ void main() {
     canReach = false;
     await network.check();
     expect(network.reason, OfflineReason.unreachable);
-    expect(signIns, 0);
   });
 
-  test('follows the network, and signs in only once', () async {
+  test('follows the network', () async {
     await network.start();
     hasInterface = false;
     changes.add(null);
@@ -65,7 +56,6 @@ void main() {
     changes.add(null);
     await wait();
     expect(network.isOnline, true);
-    expect(signIns, 1);
   });
 
   test('comes back on its own when the system says nothing', () async {
@@ -93,42 +83,7 @@ void main() {
     expect(network.reason, OfflineReason.forced);
     await wait(80);
     expect(network.isOffline, true);
-    expect(signIns, 0);
     await network.setForced(false);
-    expect(network.isOnline, true);
-  });
-
-  test('without an account, nothing is tried until logging in', () async {
-    network.startWithoutAccount();
-    expect(network.isKnown, true);
-    expect(network.reason, OfflineReason.noAccount);
-    changes.add(null);
-    network.reportFailure();
-    await wait(80);
-    expect(signIns, 0);
-    expect(network.reason, OfflineReason.noAccount);
-    await network.start();
-    expect(network.isOnline, true);
-  });
-
-  test('a refused session is not a network problem', () async {
-    session = SignInResult.refused;
-    await network.start();
-    expect(network.reason, OfflineReason.signedOut);
-  });
-
-  test('logging out leaves the login page able to send requests', () async {
-    session = SignInResult.refused;
-    await network.start();
-    expect(network.isOffline, true);
-    network.reset();
-    expect(network.isOffline, false);
-    changes.add(null);
-    await wait(60);
-    expect(network.isOffline, false);
-    expect(signIns, 1);
-    session = SignInResult.success;
-    await network.start();
     expect(network.isOnline, true);
   });
 
@@ -159,7 +114,6 @@ void main() {
         return slow.future;
       },
       canReach: () async => true,
-      signIn: () async => SignInResult.success,
     );
     final Future<void> start = monitor.start();
     monitor.check(); // The network was lost meanwhile

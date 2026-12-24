@@ -5,28 +5,36 @@ import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
 import 'package:share_plus/share_plus.dart';
 
-import '../api/cache.dart';
-import '../api/deezer.dart';
+import '../api/catalog.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
 import '../api/episode_progress.dart';
+import '../api/library_finder.dart';
+import '../api/made_lists.dart';
 import '../api/music_library.dart';
+import '../api/music_links.dart';
 import '../api/offline_library.dart';
 import '../api/phone_library.dart';
+import '../api/user_library.dart';
+import '../api/waiting.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
+import 'awaited.dart';
 import 'cached_image.dart';
 import 'components.dart';
 import 'detail_page.dart';
 import 'details_screens.dart';
+import 'made_cover.dart';
 import 'menu.dart';
 import 'phone_screen.dart';
 import 'theme.dart';
+import 'versions_screen.dart';
 
 /// Opens an album, a playlist, an artist or a podcast.
 void openItem(BuildContext context, Object? item) {
+  if (item != null) item = waiting.now(item);
   final Widget? page = switch (item) {
     Album() => AlbumDetails(item),
     Playlist() => PlaylistDetails(item),
@@ -56,10 +64,14 @@ mixin LiveTrack<T extends StatefulWidget> on State<T> {
   bool isPlayable = true;
   bool isLoved = false;
 
+  /// From another service, and not on YouTube Music
+  bool isMissing = false;
+  String? _id;
+
   StreamSubscription<void>? _item;
   StreamSubscription<void>? _state;
   late final Listenable _others = Listenable.merge(
-      [offlineLibrary, network, downloadManager.progress, musicLibrary]);
+      [offlineLibrary, network, downloadManager.progress, musicLibrary, waiting]);
 
   @override
   void initState() {
@@ -88,11 +100,13 @@ mixin LiveTrack<T extends StatefulWidget> on State<T> {
     super.dispose();
   }
 
-  (PlayingState, double?, bool, bool, bool) get _live =>
-      (playing, progress, isOnDevice, isPlayable, isLoved);
+  Object get _live =>
+      (_id, playing, progress, isOnDevice, isPlayable, isLoved, isMissing);
 
   void _read() {
     final AudioPlayerHandler player = GetIt.I<AudioPlayerHandler>();
+    _id = liveId;
+    isMissing = waiting.isMissing(liveId);
     playing = liveId == null || player.mediaItem.value?.id != liveId
         ? PlayingState.NONE
         : player.playbackState.value.playing
@@ -101,7 +115,7 @@ mixin LiveTrack<T extends StatefulWidget> on State<T> {
     progress = downloadManager.progress.value[liveId];
     isOnDevice = musicLibrary.isOnDevice(liveId);
     isPlayable = musicLibrary.isPlayable(liveId);
-    isLoved = liveId != null && cache.checkTrackFavorite(Track(id: liveId));
+    isLoved = musicLibrary.isLoved(LibraryKind.tracks, liveId);
   }
 
   void _refresh() {
@@ -298,12 +312,36 @@ class TrackTile extends StatefulWidget {
 }
 
 class _TrackTileState extends State<TrackTile> with LiveTrack {
+  /// What it turned out to be, if it comes from another service
+  Track get _track => waiting.now(widget.track);
+
   @override
-  String? get liveId => widget.track.id;
+  String? get liveId => _track.id;
+
+  @override
+  void initState() {
+    super.initState();
+    waiting.show(widget.track);
+  }
+
+  @override
+  void didUpdateWidget(TrackTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(widget.track, oldWidget.track)) return;
+    waiting
+      ..hide(oldWidget.track)
+      ..show(widget.track);
+  }
+
+  @override
+  void dispose() {
+    waiting.hide(widget.track);
+    super.dispose();
+  }
 
   void _openMenu() => widget.onHold != null
       ? widget.onHold!()
-      : MenuSheet().defaultTrackMenu(widget.track, context: context);
+      : MenuSheet().defaultTrackMenu(_track, context: context);
 
   /// Length and heart. The menu opens with a long press.
   Widget _end(Track track) {
@@ -325,36 +363,53 @@ class _TrackTileState extends State<TrackTile> with LiveTrack {
             ),
           ),
         const SizedBox(width: 2),
-        IconButton(
-          constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-          padding: EdgeInsets.zero,
-          icon: Icon(
-            isLoved ? LineIcons.heart_fill : LineIcons.heart,
-            size: 21,
-            color: isLoved ? AlchemyColors.gold : palette.secondaryText,
-            semanticLabel: isLoved ? 'Unlove'.i18n : 'Love'.i18n,
+        if (isMissing)
+          IconButton(
+            constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+            padding: EdgeInsets.zero,
+            icon: Icon(
+              LineIcons.search,
+              size: 20,
+              semanticLabel: 'Choose the version'.i18n,
+            ),
+            onPressed: () => chooseVersion(context, track),
+          )
+        else
+          IconButton(
+            constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+            padding: EdgeInsets.zero,
+            icon: Icon(
+              isLoved ? LineIcons.heart_fill : LineIcons.heart,
+              size: 21,
+              color: isLoved ? AlchemyColors.gold : palette.secondaryText,
+              semanticLabel: isLoved ? 'Unlove'.i18n : 'Love'.i18n,
+            ),
+            onPressed: () => musicLibrary.loveTrack(track, !isLoved),
           ),
-          onPressed: () => musicLibrary.loveTrack(track, !isLoved),
-        ),
       ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final Track track = widget.track;
+    final Track track = _track;
+    // From the playlists of YouTube Music, only the address is known at first
+    final String title = track.title ?? '';
     return Opacity(
       // Still readable: it shows what the album or the playlist is made of
-      opacity: isPlayable ? 1 : 0.42,
+      opacity: isPlayable ? 1 : isMissing ? 0.6 : 0.42,
       child: Stack(
         children: [
           MediaRow(
             image: track.image,
-            title: track.title ?? '',
+            title: title.isEmpty && Waiting.owns(track.id) ? '…' : title,
             titleColor: playing == PlayingState.NONE
                 ? null
                 : Theme.of(context).primaryColor,
-            subtitle: track.artistString,
+            subtitle: [
+              track.artistString ?? '',
+              if (isMissing) 'not found'.i18n,
+            ].where((s) => s.isNotEmpty).join(', '),
             badges: [
               if (PhoneLibrary.owns(track.id)) ...[
                 if (widget.showOrigin) const PhoneIcon(),
@@ -371,7 +426,9 @@ class _TrackTileState extends State<TrackTile> with LiveTrack {
             padding: widget.padding,
             onTap: isPlayable
                 ? widget.onTap
-                : () => tellNotPlayable(track.id),
+                : isMissing
+                    ? () => chooseVersion(context, track)
+                    : () => tellNotPlayable(track.id),
             onHold: widget.holdOpensMenu ? _openMenu : null,
             trailing: widget.trailing ?? _end(track),
           ),
@@ -427,7 +484,9 @@ class AlbumTile extends StatelessWidget {
       this.isLarge = false});
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => Awaited(album, builder: _build);
+
+  Widget _build(BuildContext context, Album album) => ListenableBuilder(
         listenable: offlineLibrary,
         builder: (context, _) => MediaRow(
           size: isLarge ? 56 : 48,
@@ -472,22 +531,24 @@ class PlaylistTile extends StatelessWidget {
 
   String get _subtitle {
     final String owner = playlist.user?.name ?? '';
-    final bool isMine =
-        owner.isEmpty || playlist.user?.id?.trim() == deezerAPI.userId;
     return [
-      if (MusicLibrary.isLocalPlaylist(playlist.id)) 'Not sent yet'.i18n,
       describeTracks(playlist.trackCount, playlist.tracks),
-      if (!isMine) owner,
+      owner,
     ].where((s) => s.isNotEmpty).join(', ');
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => CoverOf(playlist, builder: _build);
+
+  Widget _build(BuildContext context, ImageDetails? image) => ListenableBuilder(
         listenable: offlineLibrary,
         builder: (context, _) => MediaRow(
           size: isLarge ? 56 : 48,
           height: isLarge ? 72 : 66,
-          image: playlist.image,
+          image: image,
+          cover: MadeLists.owns(playlist.id)
+              ? MadeCover(playlist.id!, size: isLarge ? 56 : 48)
+              : null,
           title: playlist.title ?? '',
           subtitle: _subtitle,
           badges: [
@@ -503,6 +564,23 @@ class PlaylistTile extends StatelessWidget {
               () => MenuSheet().defaultPlaylistMenu(playlist, context: context),
         ),
       );
+}
+
+/// The cover of a playlist of the user is the one of its first track, which may
+/// still have to be found.
+class CoverOf extends StatelessWidget {
+  final Playlist playlist;
+  final Widget Function(BuildContext context, ImageDetails? image) builder;
+  const CoverOf(this.playlist, {required this.builder, super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final Track? first =
+        playlist.image?.full == null ? playlist.tracks?.firstOrNull : null;
+    return first == null
+        ? builder(context, playlist.image)
+        : Awaited(first, builder: (context, track) => builder(context, track.image));
+  }
 }
 
 class ArtistHorizontalTile extends StatelessWidget {
@@ -524,7 +602,9 @@ class ArtistHorizontalTile extends StatelessWidget {
       this.isLarge = false});
 
   @override
-  Widget build(BuildContext context) => MediaRow(
+  Widget build(BuildContext context) => Awaited(artist, builder: _build);
+
+  Widget _build(BuildContext context, Artist artist) => MediaRow(
         size: isLarge ? 56 : 48,
         height: isLarge ? 72 : 66,
         image: artist.image,
@@ -558,7 +638,9 @@ class ShowTile extends StatelessWidget {
       this.isLarge = false});
 
   @override
-  Widget build(BuildContext context) => MediaRow(
+  Widget build(BuildContext context) => Awaited(show, builder: _build);
+
+  Widget _build(BuildContext context, Show show) => MediaRow(
         size: isLarge ? 56 : 48,
         height: isLarge ? 72 : 66,
         image: show.image,
@@ -571,38 +653,15 @@ class ShowTile extends StatelessWidget {
       );
 }
 
-class NotificationTile extends StatelessWidget {
-  final DeezerNotification notification;
-  final VoidCallback? onTap;
-
-  const NotificationTile(this.notification, {this.onTap, super.key});
-
-  @override
-  Widget build(BuildContext context) => MediaRow(
-        image: notification.image,
-        title: notification.title ?? '',
-        subtitle: [notification.subtitle, notification.footer]
-            .where((s) => s?.isNotEmpty ?? false)
-            .join(', '),
-        trailing: notification.read ?? true
-            ? null
-            : const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12),
-                child: CircleAvatar(
-                  radius: 5,
-                  backgroundColor: AlchemyColors.gold,
-                ),
-              ),
-        onTap: onTap,
-      );
-}
-
 class ShowEpisodeTile extends StatefulWidget {
   final ShowEpisode episode;
   final VoidCallback? onTap;
   final VoidCallback? onHold;
   final Widget? trailing;
   final Show? show;
+
+  /// Away from its page: tells which podcast it is from, and leads there
+  final bool namesShow;
   final EdgeInsetsGeometry? padding;
 
   const ShowEpisodeTile(
@@ -612,6 +671,7 @@ class ShowEpisodeTile extends StatefulWidget {
     this.onHold,
     this.trailing,
     this.show,
+    this.namesShow = false,
     this.padding,
   });
 
@@ -668,11 +728,20 @@ class _ShowEpisodeTileState extends State<ShowEpisodeTile> with LiveTrack {
             _toggleDownload();
           },
         ),
+        if (widget.namesShow && widget.show != null)
+          GroupRow(
+            icon: LineIcons.podcast,
+            title: 'Go to the podcast'.i18n,
+            onTap: () {
+              Navigator.of(context).pop();
+              openItem(this.context, widget.show);
+            },
+          ),
         GroupRow(
           icon: LineIcons.share,
           title: 'Share'.i18n,
-          onTap: () => SharePlus.instance.share(ShareParams(
-              text: 'https://deezer.com/episode/${episode.id}')),
+          onTap: () => SharePlus.instance
+              .share(ShareParams(text: linkTo(episode))),
         ),
       ],
     );
@@ -681,6 +750,7 @@ class _ShowEpisodeTileState extends State<ShowEpisodeTile> with LiveTrack {
   String get _details => [
         _length,
         widget.episode.publishedDate,
+        if (widget.namesShow) widget.show?.name,
       ].where((s) => s?.isNotEmpty ?? false).join(', ');
 
   /// What is left to listen to matters more than the length once it is started
@@ -822,7 +892,13 @@ class SheetHeader extends StatelessWidget {
 
 class MediaCard extends StatelessWidget {
   final ImageDetails? image;
+
+  /// Takes the place of the image
+  final Widget? cover;
   final String title;
+
+  /// Episodes have long ones
+  final int titleLines;
   final String? subtitle;
   final bool isRound;
   final double size;
@@ -831,7 +907,9 @@ class MediaCard extends StatelessWidget {
 
   const MediaCard({
     required this.image,
+    this.cover,
     required this.title,
+    this.titleLines = 1,
     this.subtitle,
     this.isRound = false,
     this.size = 136,
@@ -841,8 +919,9 @@ class MediaCard extends StatelessWidget {
   });
 
   /// Height of a row of cards of this [size]
-  static double heightFor(double size, {bool hasSubtitle = true}) =>
-      size + (hasSubtitle ? 60 : 40);
+  static double heightFor(double size,
+          {bool hasSubtitle = true, int titleLines = 1}) =>
+      size + (hasSubtitle ? 60 : 40) + (titleLines - 1) * 18;
 
   @override
   Widget build(BuildContext context) => InkWell(
@@ -858,11 +937,11 @@ class MediaCard extends StatelessWidget {
                   ? CrossAxisAlignment.center
                   : CrossAxisAlignment.start,
               children: [
-                Cover(image, size: size, isRound: isRound),
+                cover ?? Cover(image, size: size, isRound: isRound),
                 const SizedBox(height: 9),
                 Text(
                   title,
-                  maxLines: 1,
+                  maxLines: titleLines,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: size >= 180 ? 16 : 14.5,
@@ -896,19 +975,22 @@ class CardList extends StatelessWidget {
   final int count;
   final double size;
   final bool hasSubtitle;
+  final int titleLines;
   final Widget Function(BuildContext context, int index) builder;
   const CardList({
     required this.count,
     required this.builder,
     this.size = 136,
     this.hasSubtitle = true,
+    this.titleLines = 1,
     super.key,
   });
 
   @override
   Widget build(BuildContext context) => SizedBox(
         height: MediaQuery.textScalerOf(context)
-                .scale(MediaCard.heightFor(size, hasSubtitle: hasSubtitle) -
+                .scale(MediaCard.heightFor(size,
+                        hasSubtitle: hasSubtitle, titleLines: titleLines) -
                     size) +
             size,
         child: ListView.builder(
@@ -926,7 +1008,9 @@ class AlbumCard extends StatelessWidget {
   const AlbumCard(this.album, {this.size = 136, super.key});
 
   @override
-  Widget build(BuildContext context) => MediaCard(
+  Widget build(BuildContext context) => Awaited(album, builder: _build);
+
+  Widget _build(BuildContext context, Album album) => MediaCard(
         image: album.image,
         title: album.title ?? '',
         subtitle: album.artistString,
@@ -943,8 +1027,13 @@ class PlaylistCard extends StatelessWidget {
   const PlaylistCard(this.playlist, {this.size = 136, this.onTap, super.key});
 
   @override
-  Widget build(BuildContext context) => MediaCard(
-        image: playlist.image,
+  Widget build(BuildContext context) => CoverOf(playlist, builder: _build);
+
+  Widget _build(BuildContext context, ImageDetails? image) => MediaCard(
+        image: image,
+        cover: MadeLists.owns(playlist.id)
+            ? MadeCover(playlist.id!, size: size)
+            : null,
         title: playlist.title ?? '',
         subtitle: [
           describeTracks(playlist.trackCount, playlist.tracks),
@@ -963,7 +1052,9 @@ class ArtistCard extends StatelessWidget {
   const ArtistCard(this.artist, {this.size = 136, super.key});
 
   @override
-  Widget build(BuildContext context) => MediaCard(
+  Widget build(BuildContext context) => Awaited(artist, builder: _build);
+
+  Widget _build(BuildContext context, Artist artist) => MediaCard(
         image: artist.image,
         title: artist.name ?? '',
         isRound: true,
@@ -979,7 +1070,9 @@ class ShowCard extends StatelessWidget {
   const ShowCard(this.show, {this.size = 136, super.key});
 
   @override
-  Widget build(BuildContext context) => MediaCard(
+  Widget build(BuildContext context) => Awaited(show, builder: _build);
+
+  Widget _build(BuildContext context, Show show) => MediaCard(
         image: show.image,
         title: show.name ?? '',
         subtitle: show.authors,
@@ -989,41 +1082,37 @@ class ShowCard extends StatelessWidget {
       );
 }
 
-class SmartTrackListTile extends StatelessWidget {
-  final SmartTrackList smartTrackList;
+class MixCard extends StatelessWidget {
+  final Mix mix;
   final VoidCallback? onTap;
   final double size;
-  const SmartTrackListTile(this.smartTrackList,
-      {super.key, this.onTap, this.size = 136});
+  const MixCard(this.mix, {super.key, this.onTap, this.size = 136});
 
   @override
-  Widget build(BuildContext context) => MediaCard(
-        image: smartTrackList.image,
-        title: smartTrackList.title ?? '',
-        subtitle: smartTrackList.subtitle,
+  Widget build(BuildContext context) {
+    // The track it starts from may still have to be found
+    final String? seed =
+        mix.image?.full == null ? Catalog.waitingSeedOf(mix.id) : null;
+    return seed == null
+        ? _build(context, mix.image)
+        : Awaited(
+            Track(id: seed),
+            builder: (context, track) => _build(context, track.image),
+          );
+  }
+
+  Widget _build(BuildContext context, ImageDetails? image) => MediaCard(
+        image: image,
+        title: mix.title ?? '',
+        subtitle: mix.subtitle,
         size: size,
-        onTap: onTap,
-      );
-}
-
-class FlowTrackListTile extends StatelessWidget {
-  final DeezerFlow deezerFlow;
-  final VoidCallback? onTap;
-  const FlowTrackListTile(this.deezerFlow, {super.key, this.onTap});
-
-  @override
-  Widget build(BuildContext context) => MediaCard(
-        image: deezerFlow.image,
-        title: deezerFlow.title ?? '',
-        isRound: true,
-        size: 96,
         onTap: onTap,
       );
 }
 
 /// Colored tile of a genre or a mood.
 class ChannelTile extends StatelessWidget {
-  final DeezerChannel channel;
+  final Channel channel;
   final VoidCallback? onTap;
 
   /// Fills its cell of a grid when null
@@ -1057,8 +1146,7 @@ class ChannelTile extends StatelessWidget {
                   bottom: -14,
                   child: ClipOval(
                     child: CachedImage(
-                      url: channel.backgroundImage!
-                          .customUrl('240', '240', quality: '80'),
+                      url: channel.backgroundImage?.thumb ?? '',
                       width: 74,
                       height: 74,
                     ),

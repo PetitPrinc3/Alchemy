@@ -21,4 +21,10 @@
     <string name="downloads_done_title">Downloads finished</string>
     <string name="downloads_pause">Pause</string>
     <string name="downloads_resume">Resume</string>
+    <string name="episodes_channel">New episodes</string>
+    <string name="episodes_channel_description">Of the podcasts that you chose</string>
+    <string name="episodes_play">Listen</string>
+    <string name="updates_channel">New versions of Alchemy</string>
+    <string name="updates_title">Alchemy %1$s is out</string>
+    <string name="updates_text">Tap to see what is new</string>
 </resources>

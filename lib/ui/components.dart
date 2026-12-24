@@ -2,9 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:i18n_extension/i18n_extension.dart';
 
 import '../api/definitions.dart';
-import '../api/music_library.dart';
 import '../fonts/line_icons.dart';
-import '../main.dart';
 import '../startup.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
@@ -1109,42 +1107,28 @@ class ChipRow<T> extends StatelessWidget {
 class OfflineStrip extends StatelessWidget {
   const OfflineStrip({super.key});
 
-  /// Nothing to say to someone who chose to do without an account
-  static bool get isVisible =>
-      network.isOffline && network.reason != OfflineReason.noAccount;
+  static bool get isVisible => network.isOffline;
 
-  static int get _pending => musicLibrary.pending.visibleLength;
-
-  (IconData, String, String?, VoidCallback?) _content() {
-    final String waiting = _pending == 0
-        ? ''
-        : ', ${'%s waiting'.i18n.replaceFirst('%s', '$_pending')}';
-    return switch (network.reason) {
+  (IconData, String, String?, VoidCallback?) _content() =>
+      switch (network.reason) {
       OfflineReason.forced => (
           LineIcons.offline,
-          '${'Offline mode'.i18n}$waiting',
+          'Offline mode'.i18n,
           'Turn off'.i18n,
           () => setOfflineMode(false),
         ),
-      OfflineReason.signedOut => (
-          LineIcons.lock,
-          'Session expired'.i18n,
-          'Log in'.i18n,
-          () => logOut(),
-        ),
       OfflineReason.unreachable => (
           LineIcons.offline,
-          '${'Deezer does not answer'.i18n}$waiting',
+          'The network does not answer'.i18n,
           'Try again'.i18n,
           network.check,
         ),
-      _ => (LineIcons.offline, '${'Offline'.i18n}$waiting', null, null),
+      _ => (LineIcons.offline, 'Offline'.i18n, null, null),
     };
-  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge([network, musicLibrary]),
+        listenable: network,
         builder: (context, _) {
           final bool isShown = isVisible;
           final AlchemyPalette palette = AlchemyPalette.of(context);

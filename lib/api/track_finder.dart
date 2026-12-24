@@ -1,30 +1,27 @@
 import '../utils/track_match.dart';
 
-/// Finds on Deezer what comes from another service.
-///
-/// Deezer used to answer to "which track has this ISRC?" on its public API. It
-/// closes in January 2027: the search of the app is used instead, then its
-/// results are compared with what is wanted, ISRC first.
+/// Finds on YouTube Music what comes from another service: searches for it, then
+/// compares the results with what is wanted.
 class TrackFinder {
   const TrackFinder({required this.tracks, required this.albums});
 
-  /// The results of a search, in the order of Deezer
+  /// The results of a search, in their order
   final Future<List<MusicMatch>> Function(String query) tracks;
   final Future<List<MusicMatch>> Function(String query) albums;
 
-  /// The id of the track, or null if Deezer does not have it.
-  Future<String?> findTrack(MusicMatch wanted) => _find(wanted, tracks);
+  /// Null if the track is not there.
+  Future<MusicMatch?> findTrack(MusicMatch wanted) => _find(wanted, tracks);
 
-  /// The id of the album, or null if Deezer does not have it.
-  Future<String?> findAlbum(MusicMatch wanted) => _find(wanted, albums);
+  /// Null if the album is not there.
+  Future<MusicMatch?> findAlbum(MusicMatch wanted) => _find(wanted, albums);
 
-  static Future<String?> _find(
+  static Future<MusicMatch?> _find(
     MusicMatch wanted,
     Future<List<MusicMatch>> Function(String query) search,
   ) async {
     for (final String query in queriesFor(wanted)) {
       final MusicMatch? match = bestMatch(wanted, await search(query));
-      if (match?.id != null) return match!.id;
+      if (match?.id != null) return match;
     }
     return null;
   }
@@ -37,6 +34,8 @@ class TrackFinder {
       // A remix is lost among the other versions without its author
       '$artist ${title.name} ${[...title.details, ...title.marks].join(' ')}'
           .trim(),
+      // YouTube Music knows the code of a recording, whatever its title there
+      ?wanted.isrc,
       '$artist ${title.name}'.trim(),
       title.name,
     }..remove('');

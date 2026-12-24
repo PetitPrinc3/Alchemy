@@ -68,7 +68,7 @@ class AlchemyPalette extends ThemeExtension<AlchemyPalette> {
     text: Color(0xFFF2F5FF),
     secondaryText: Color(0xFFA9B2DA),
   );
-  static const AlchemyPalette deezer = AlchemyPalette(
+  static const AlchemyPalette plum = AlchemyPalette(
     brightness: Brightness.dark,
     background: Color(0xFF0F0D13),
     surface: Color(0xFF1D1924),
@@ -76,7 +76,7 @@ class AlchemyPalette extends ThemeExtension<AlchemyPalette> {
     text: Color(0xFFF7F4FB),
     secondaryText: Color(0xFFB3ACBE),
   );
-  static const AlchemyPalette spotify = AlchemyPalette(
+  static const AlchemyPalette graphite = AlchemyPalette(
     brightness: Brightness.dark,
     background: Color(0xFF1B1B1E),
     surface: Color(0xFF28282D),

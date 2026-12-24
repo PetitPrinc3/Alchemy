@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
@@ -17,13 +16,16 @@ import 'package:alchemy/utils/connectivity.dart';
 import 'package:rxdart/rxdart.dart';
 
 import '../api/cache.dart';
-import '../api/deezer.dart';
+import '../api/catalog.dart';
 import '../api/episode_progress.dart';
 import '../api/definitions.dart';
 import '../api/lastfm.dart';
+import '../api/library_finder.dart';
+import '../api/listening.dart';
 import '../api/music_library.dart';
-import '../api/offline_library.dart';
 import '../api/phone_library.dart';
+import '../api/user_library.dart';
+import '../api/waiting.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../ui/android_auto.dart';
@@ -109,11 +111,14 @@ class AudioPlayerHandler extends BaseAudioHandler
 
     // Broadcast the current queue when just_audio sequence changes.
     // Only emit value when MediaItem list contents is different from previous queue
-    _player.sequenceStateStream
+    final StreamController<void> found = StreamController.broadcast();
+    waiting.addListener(() => found.add(null));
+    Rx.combineLatest2(_player.sequenceStateStream, found.stream.startWith(null),
+            (state, _) => state)
         .map((state) {
           try {
             return state.effectiveSequence
-                .map((source) => source.tag as MediaItem)
+                .map((source) => _asFound(source.tag as MediaItem))
                 .toList();
           } catch (e) {
             if (e is RangeError) {
@@ -182,16 +187,26 @@ class AudioPlayerHandler extends BaseAudioHandler
 
       if (queueLength - queueIndex == 1) {
         Logger.root.info('loaded last track of queue, adding more tracks');
-        unawaited(_onQueueEnd().catchError((Object e) {
-          Logger.root.warning('Could not extend the queue: $e');
-        }));
+        unawaited(_onQueueEnd());
       }
 
+      _lookAhead(queueIndex);
+      _followListening(item);
       _resumeEpisode(item);
       //Save queue
       _scheduleQueueSave();
       //Add to history
       _addToHistory(item);
+    });
+
+    // Some lists do not tell how long a track is: the player finds out
+    _player.durationStream.whereType<Duration>().listen((duration) {
+      final MediaItem? item = mediaItem.value;
+      if (item != null &&
+          item.id == _loadedItem?.id &&
+          (item.duration ?? Duration.zero) == Duration.zero) {
+        mediaItem.add(item.copyWith(duration: duration));
+      }
     });
 
     // Propagate all events from the audio player to AudioService clients.
@@ -210,6 +225,7 @@ class AudioPlayerHandler extends BaseAudioHandler
 
     // Every now and then too: Android may close the app without a warning
     _player.playingStream.distinct().listen((isPlaying) {
+      isPlaying ? _listened.start() : _listened.stop();
       _episodeTimer?.cancel();
       if (isPlaying) {
         _episodeTimer = Timer.periodic(
@@ -223,7 +239,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     _player.processingStateStream.listen((state) {
       if (state == ProcessingState.completed && _player.playing) {
         final MediaItem? last = _loadedItem;
-        if (last != null && isPodcast(last)) {
+        if (last != null && isPodcast(last) && !isListeningPrivately.value) {
           episodeProgress.finish(last.id, _player.duration ?? last.duration);
         }
         stop();
@@ -231,25 +247,6 @@ class AudioPlayerHandler extends BaseAudioHandler
       }
     });
 
-    // When 75% of item played, save loggedTrackId to cache & log listen (if enabled)
-    AudioService.position.listen((position) {
-      if (mediaItem.value == null || !playbackState.value.playing) {
-        return;
-      }
-      if (mediaItem.value!.id == '0') return; // Blind test
-
-      final Duration? duration = mediaItem.value!.duration;
-      if (duration != null && position.inSeconds > duration.inSeconds * 0.75) {
-        if (cache.loggedTrackId == mediaItem.value!.id) return;
-        cache.loggedTrackId = mediaItem.value!.id;
-        cache.save();
-
-        //Log to Deezer
-        if (settings.logListen && !PhoneLibrary.owns(mediaItem.value!.id)) {
-          musicLibrary.logListen(mediaItem.value!.id);
-        }
-      }
-    });
   }
 
   @override
@@ -325,7 +322,7 @@ class AudioPlayerHandler extends BaseAudioHandler
         final MediaItem? item = mediaItem.value;
         if (item == null || isPodcast(item)) return;
         final Track track = Track.fromMediaItem(item);
-        await musicLibrary.loveTrack(track, !cache.checkTrackFavorite(track));
+        await musicLibrary.loveTrack(track, !musicLibrary.isTrackLoved(track));
       case shuffleAction:
         await toggleShuffle();
       case backAction:
@@ -345,16 +342,64 @@ class AudioPlayerHandler extends BaseAudioHandler
     final int? index = _player.currentIndex;
     final List<IndexedAudioSource> sources = _player.sequence;
     if (index == null || index < 0 || index >= sources.length) return null;
-    return sources[index].tag as MediaItem?;
+    final Object? item = sources[index].tag;
+    return item is MediaItem ? _asFound(item) : null;
   }
+
+  // ---- Tracks of another service: found when their turn comes ----
+
+  final Map<String, MediaItem> _found = {};
+
+  /// What a track of another service turned out to be, once it is known.
+  MediaItem _asFound(MediaItem item) {
+    if (!Waiting.owns(item.id)) return item;
+    final Track? track = waiting.trackOf(item.id);
+    return track == null ? item : _found[item.id] ??= track.toMediaItem();
+  }
+
+  /// Finds this track and the next ones, so that nothing waits between them.
+  void _lookAhead(int index) {
+    if (network.isOffline) return;
+    for (final MediaItem item in queue.value.skip(max(0, index)).take(3)) {
+      if (Waiting.owns(item.id)) waiting.find(item.id).ignore();
+    }
+  }
+
+  // ---- What is listened to, for the mixes and the recap ----
+
+  final Stopwatch _listened = Stopwatch();
+  MediaItem? _listenedItem;
+
+  /// Null when it stops.
+  void _followListening(MediaItem? item) {
+    final MediaItem? previous = _listenedItem;
+    // The same one, under its real name now
+    final bool isSame = previous != null &&
+        item != null &&
+        (item.id == previous.id || waiting.idNow(previous.id) == item.id);
+    _listenedItem = item;
+    if (isSame) return;
+    if (previous != null && _isRemembered(previous)) {
+      listening.heard(Track.fromMediaItem(previous), _listened.elapsed);
+    }
+    _listened.reset();
+  }
+
+  /// Not podcasts, nor blind tests, nor what the user wants to keep for himself.
+  static bool _isRemembered(MediaItem item) =>
+      settings.keepHistory &&
+      !isListeningPrivately.value &&
+      item.id != '0' &&
+      !isPodcast(item);
 
   void _saveEpisode() {
     // While another queue is loading, the position belongs to nothing
     if (_requestedIndex != -1) return;
     final MediaItem? item = _loadedItem;
-    if (item == null || !isPodcast(item)) return;
+    if (item == null || !isPodcast(item) || isListeningPrivately.value) return;
     episodeProgress.save(
-        item.id, _player.position, _player.duration ?? item.duration);
+        item.id, _player.position, _player.duration ?? item.duration,
+        about: () => ShowEpisode.fromMediaItem(item));
   }
 
   /// The player went to this episode by itself, at its beginning.
@@ -437,45 +482,26 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (mediaItem.value?.id == item.id) mediaItem.add(_withLocalCover(item));
   }
 
-  /// Plays the extract of a question of a blind test, without its name.
-  ///
-  /// The official ones come with a [mediaToken]. For the others, a downloaded
-  /// track plays from the device, starting anywhere.
-  Future<void> playBlindTest({
-    String? mediaToken,
-    Track? track,
-    String? cover,
-  }) async {
+  /// Plays an extract of a track for a blind test, without its name. It starts
+  /// anywhere: the beginning is often too easy, or silent.
+  Future<void> playBlindTest(Track track, {String? cover}) async {
     const Duration length = Duration(seconds: 30);
-    final MediaItem item = MediaItem(
-      id: '0',
-      title: 'Blind test'.i18n,
-      duration: length,
-      artist: 'Alchemy',
-      artUri: cover == null ? null : Uri.parse(cover),
+    final int room = track.duration.inSeconds - length.inSeconds;
+    final Duration start =
+        Duration(seconds: room <= 20 ? 0 : 10 + Random().nextInt(room - 19));
+    final AudioSource source = ClippingAudioSource(
+      child: ProgressiveAudioSource(Uri.parse(
+          phoneLibrary.uriOf(track.id) ?? _streamUrl(track.id!))),
+      start: start,
+      end: start + length,
+      tag: MediaItem(
+        id: '0',
+        title: 'Blind test'.i18n,
+        duration: length,
+        artist: 'Alchemy',
+        artUri: cover == null ? null : Uri.parse(cover),
+      ),
     );
-
-    final AudioSource source;
-    if (mediaToken == null && musicLibrary.isOnDevice(track?.id)) {
-      final int room = track!.duration.inSeconds - length.inSeconds;
-      final Duration start = Duration(
-          seconds: room <= 20 ? 0 : 10 + Random().nextInt(room - 19));
-      source = ClippingAudioSource(
-        child: ProgressiveAudioSource(Uri.parse(phoneLibrary.uriOf(track.id) ??
-            'http://localhost:36958/?id=${track.id}')),
-        start: start,
-        end: start + length,
-        tag: item,
-      );
-    } else {
-      final String url = mediaToken != null
-          ? await deezerAPI.getMediaPreview(mediaToken)
-          : await deezerAPI.getTrackPreview(track?.id ?? '');
-      if (!url.startsWith('http')) {
-        throw Exception('No extract for ${track?.id ?? 'this question'}');
-      }
-      source = ProgressiveAudioSource(Uri.parse(url), tag: item);
-    }
 
     await _player.pause();
     await _playlist.clear();
@@ -494,6 +520,9 @@ class AudioPlayerHandler extends BaseAudioHandler
   Future<void> stop() async {
     Logger.root.info('stopping player');
     _saveEpisode();
+    _followListening(null);
+    await listening.flush();
+    await userLibrary.flush();
     await episodeProgress.flush();
     await _player.stop();
     await super.stop();
@@ -621,12 +650,13 @@ class AudioPlayerHandler extends BaseAudioHandler
   Future<void> seek(Duration position) async {
     final MediaItem? item = _loadedItem;
     await _player.seek(position);
-    if (item == null || !isPodcast(item)) return;
+    if (item == null || !isPodcast(item) || isListeningPrivately.value) return;
     // Back to the beginning, on purpose this time
     position < const Duration(seconds: 10)
         ? episodeProgress.restart(item.id)
         : episodeProgress.save(
-            item.id, position, _player.duration ?? item.duration);
+            item.id, position, _player.duration ?? item.duration,
+            about: () => ShowEpisode.fromMediaItem(item));
   }
 
   @override
@@ -739,7 +769,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     final bool isEpisode = item != null && isPodcast(item);
     final bool isLoved = item != null &&
         !isEpisode &&
-        cache.checkTrackFavorite(Track(id: item.id));
+        musicLibrary.isLoved(LibraryKind.tracks, item.id);
     final bool isShuffled = _player.shuffleModeEnabled;
 
     playbackState.add(
@@ -825,7 +855,7 @@ class AudioPlayerHandler extends BaseAudioHandler
     // The same for the whole queue: asking the platform again for every track
     // made long playlists slow to start.
     final String offlineDirectory = await _getOfflineDirectory();
-    final int quality = await getStreamQuality();
+    final AudioQuality quality = await getStreamQuality();
     final sources = await Future.wait(mediaItems.map((mi) => _itemToSource(mi,
         offlineDirectory: offlineDirectory, quality: quality)));
     return sources.whereType<AudioSource>().toList();
@@ -836,7 +866,9 @@ class AudioPlayerHandler extends BaseAudioHandler
       p.join((await getExternalStorageDirectory())!.path, 'offline/');
 
   Future<AudioSource?> _itemToSource(MediaItem mi,
-      {String? offlineDirectory, int? quality}) async {
+      {String? offlineDirectory, AudioQuality? quality}) async {
+    // Tells who it is: the player will ask for it by its id
+    if (Waiting.owns(mi.id)) waiting.now(Track.fromMediaItem(mi));
     final String? url = await _getTrackUrl(
       mi,
       offlineDirectory ?? await _getOfflineDirectory(),
@@ -849,58 +881,36 @@ class AudioPlayerHandler extends BaseAudioHandler
     return AudioSource.uri(Uri.parse(url), tag: mi);
   }
 
-  Future<String?> _getTrackUrl(
-      MediaItem mediaItem, String offlineDirectory, int quality) async {
+  /// Address of a track on the server of the app, which finds its audio: the
+  /// download if there is one, YouTube otherwise.
+  static String _streamUrl(String id, {bool isLow = false}) =>
+      'http://127.0.0.1:36958/?id=${Uri.encodeQueryComponent(id)}'
+      '${isLow ? '&q=low' : ''}';
+
+  Future<String?> _getTrackUrl(MediaItem mediaItem, String offlineDirectory,
+      AudioQuality quality) async {
     // A file of the phone, played as it is. Its address was saved with the queue
     // for when the files are not listed yet.
     if (PhoneLibrary.owns(mediaItem.id)) {
-      final Object? saved =
-          jsonDecode(mediaItem.extras?['playbackDetails'] ?? 'null');
       return phoneLibrary.uriOf(mediaItem.id) ??
-          (saved is List ? saved.firstOrNull as String? : null);
+          mediaItem.extras?['uri'] as String?;
     }
-
-    //Check if offline
-    File f = File(p.join(offlineDirectory, mediaItem.id));
-    if (await f.exists()) {
-      //return f.path;
-      //Stream server URL
-      return 'http://localhost:36958/?id=${mediaItem.id}';
+    // A podcast comes straight from who makes it, unless it is downloaded
+    final String? episode = mediaItem.extras?['showUrl'] as String?;
+    if (episode != null &&
+        !await File(p.join(offlineDirectory, mediaItem.id)).exists()) {
+      return episode;
     }
-
-    //Show episode direct link
-    if (mediaItem.extras?['showUrl'] != null) {
-      return mediaItem.extras?['showUrl'];
-    }
-
-    //Due to current limitations of just_audio, quality fallback moved to DeezerDataSource in ExoPlayer
-    //This just returns fake url that contains metadata
-    List? streamPlaybackDetails =
-        jsonDecode(mediaItem.extras?['playbackDetails'] ?? 'null');
-    String streamItemId = mediaItem.id;
-
-    //If Deezer provided a FALLBACK track, use the playbackDetails and id from the fallback track
-    //for streaming (original stream unavailable)
-    if (mediaItem.extras?['fallbackId'] != null) {
-      streamItemId = mediaItem.extras?['fallbackId'];
-      streamPlaybackDetails =
-          jsonDecode(mediaItem.extras?['playbackDetailsFallback'] ?? 'null');
-    }
-
-    if ((streamPlaybackDetails ?? []).length < 3) return null;
-    String url =
-        'http://localhost:36958/?q=$quality&id=${mediaItem.id}&streamTrackId=$streamItemId&trackToken=${streamPlaybackDetails?[2]}&mv=${streamPlaybackDetails?[1]}&md5origin=${streamPlaybackDetails?[0]}';
-    return url;
+    return _streamUrl(mediaItem.id, isLow: quality == AudioQuality.LOW);
   }
 
-  /// Get requested stream quality based on connection and settings.
-  Future<int> getStreamQuality() async {
-    int quality = settings.getQualityInt(settings.mobileQuality);
-    List<ConnectivityResult> conn = await Connectivity().checkConnectivity();
-    if (conn.contains(ConnectivityResult.wifi)) {
-      quality = settings.getQualityInt(settings.wifiQuality);
-    }
-    return quality;
+  /// What was asked for on this kind of network.
+  Future<AudioQuality> getStreamQuality() async {
+    final List<ConnectivityResult> networks =
+        await Connectivity().checkConnectivity();
+    return networks.contains(ConnectivityResult.wifi)
+        ? settings.wifiQuality
+        : settings.mobileQuality;
   }
 
   /// Load new queue of MediaItems to just_audio & seek to given index & position
@@ -943,57 +953,70 @@ class AudioPlayerHandler extends BaseAudioHandler
     _requestedIndex = -1;
   }
 
-  /// Attempt to load more tracks when queue ends
-  Future _onQueueEnd() async {
-    //Flow
-    if (queueSource == null || PhoneLibrary.owns(queueSource?.id)) return;
+  bool _isExtending = false;
 
-    List<Track> tracks = [];
-    if (network.isOffline) {
-      // Endless sources go on with what is on the device
-      switch (queueSource?.source) {
-        case 'flow' || 'smartradio' || 'libraryshuffle' || 'mix':
+  /// The last track of the queue is there: adds what comes next, if anything.
+  Future<void> _onQueueEnd() async {
+    final QueueSource? source = queueSource;
+    if (source == null || PhoneLibrary.owns(source.id) || _isExtending) return;
+    _isExtending = true;
+    try {
+      List<Track> tracks = const [];
+      if (network.isOffline) {
+        // Endless sources go on with what is on the device
+        if (const {'flow', 'smartradio', 'libraryshuffle', 'mix', 'mixlist'}
+            .contains(source.source)) {
           tracks = await musicLibrary.offlineFlow(length: 50);
+        }
+      } else {
+        tracks = await _moreTracks(source);
       }
-      await _extendQueue(tracks);
-      return;
+      // Something else was started meanwhile
+      if (identical(source, queueSource)) await _extendQueue(tracks);
+    } catch (e) {
+      Logger.root.info('Queue not extended: $e');
+    } finally {
+      _isExtending = false;
     }
-    switch (queueSource?.source) {
-      case 'flow':
-        tracks = await deezerAPI.flow();
-        break;
-      //SmartRadio/Artist radio
-      case 'smartradio':
-        tracks = await deezerAPI.smartRadio(queueSource!.id ?? '');
-        break;
-      //Library shuffle
-      case 'libraryshuffle':
-        tracks = await deezerAPI.libraryShuffle(start: queue.value.length);
-        break;
-      case 'mix':
-        tracks = await deezerAPI.playMix(queueSource!.id ?? '');
-        break;
-      case 'playlist':
-        // Get current position
-        int pos = queue.value.length;
-        // Load 25 more tracks from playlist
-        tracks =
-            await deezerAPI.playlistTracksPage(queueSource!.id!, pos, nb: 25);
-        break;
-      default:
-        Logger.root.info('Reached end of queue source: ${queueSource?.source}');
-        break;
-    }
-
-    await _extendQueue(tracks);
   }
+
+  /// What comes after the end of an endless queue, or of a cut one.
+  Future<List<Track>> _moreTracks(QueueSource source) async {
+    switch (source.source) {
+      case 'flow':
+        return catalog.flow(mood: _moodOf(source.id));
+      case 'smartradio':
+        return catalog.artistMix(source.id ?? '');
+      case 'libraryshuffle':
+        return (userLibrary.lovedTracks..shuffle()).take(100).toList();
+      case 'mix' || 'mixlist':
+        // From where it went, rather than the same mix again
+        final MediaItem? last = queue.value.lastOrNull;
+        if (last == null || PhoneLibrary.owns(last.id)) return const [];
+        final Track? seed = await waiting.findTrack(Track.fromMediaItem(last));
+        return seed == null ? const [] : catalog.radio(seed.id!);
+      case 'playlist':
+        final Playlist whole =
+            await musicLibrary.playlist(source.id ?? '').last;
+        return (whole.tracks ?? const [])
+            .skip(queue.value.length)
+            .take(100)
+            .toList();
+      default:
+        return const [];
+    }
+  }
+
+  static FlowMood? _moodOf(String? id) =>
+      id == null || id == 'flow' ? null : FlowMood(target: id);
 
   Future<void> _extendQueue(List<Track> tracks) async {
     // Deduplicate tracks already in queue with the same id
     final Set<String> queueIds = queue.value.map((mi) => mi.id).toSet();
-    tracks.removeWhere((track) => queueIds.contains(track.id));
-    List<MediaItem> extraTracks =
-        tracks.map<MediaItem>((t) => t.toMediaItem()).toList();
+    final List<MediaItem> extraTracks = [
+      for (final Track track in tracks)
+        if (!queueIds.contains(track.id)) track.toMediaItem(),
+    ];
     if (extraTracks.isNotEmpty) await addQueueItems(extraTracks);
   }
 
@@ -1074,8 +1097,11 @@ class AudioPlayerHandler extends BaseAudioHandler
     // Id = '0' is a blindtestpreview track which should not be logged to history
     if (!_player.playing || item.id == '0') return;
     if (item.extras?['showUrl'] != null) return;
+    // It comes again once it is found
+    if (Waiting.owns(item.id)) return;
 
     _failures = 0;
+    if (isListeningPrivately.value) return;
 
     // Scrobble to LastFM, later if there is no network
     if (settings.lastFMPassword != null && _loggedTrackId != item.id) {
@@ -1087,6 +1113,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       }));
     }
 
+    if (!settings.keepHistory) return;
     if (cache.history.isNotEmpty && cache.history.last.id == item.id) return;
     Logger.root.info('adding track ${item.id} to recently played history');
     cache.history.add(Track.fromMediaItem(item));
@@ -1189,7 +1216,7 @@ class AudioPlayerHandler extends BaseAudioHandler
   Future authorizeLastFM() async {
     if (settings.lastFMPassword == null) return;
     // Signs in when there is something to send
-    musicLibrary.scrobbler = (data, date) async {
+    musicLibrary.scrobbles.send = (data, date) async {
       _lastFm ??= await LastFm.loginWithHash(
         username: settings.lastFMUsername ?? '',
         passwordHash: settings.lastFMPassword ?? '',
@@ -1205,7 +1232,7 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   Future<void> disableLastFM() async {
     _lastFm = null;
-    musicLibrary.scrobbler = null;
+    musicLibrary.scrobbles.send = null;
   }
 
   Future toggleShuffle() async {
@@ -1254,26 +1281,27 @@ class AudioPlayerHandler extends BaseAudioHandler
         QueueSource(id: album.id, text: album.title, source: 'album'));
   }
 
-  //Play mix by track
-  Future playMix(String trackId, String trackTitle) async {
-    List<Track> tracks;
-    if (await isConnected()) {
-      tracks = await deezerAPI.playMix(trackId);
-    } else {
-      final Track? track = await offlineLibrary.track(trackId);
-      final Artist? artist = track?.artists?.firstOrNull;
+  /// Plays a track at once, then what goes with it.
+  Future<void> playMix(Track track) async {
+    List<Track> tracks = [track];
+    if (network.isOffline) {
+      final Artist? artist = track.artists?.firstOrNull;
       tracks = artist == null
           ? await musicLibrary.offlineFlow()
           : await musicLibrary.offlineMixAround(artist);
+      if (tracks.isEmpty) return _tellNothingOffline();
     }
-    if (tracks.isEmpty) return _tellNothingOffline();
     await playFromTrackList(
-        tracks,
-        tracks[0].id ?? '',
-        QueueSource(
-            id: trackId,
-            text: 'Mix based on'.i18n + ' $trackTitle',
-            source: 'mix'));
+      tracks,
+      tracks.first.id ?? '',
+      QueueSource(
+        id: track.id,
+        text: '${'Mix based on'.i18n} ${track.title ?? ''}',
+        source: 'mix',
+      ),
+    );
+    // Not left to the change of track: it may be the one already playing
+    await _onQueueEnd();
   }
 
   //Play from artist top tracks
@@ -1332,6 +1360,9 @@ class AudioPlayerHandler extends BaseAudioHandler
   //Load tracks as queue, play track id, set queue source
   Future playFromTrackList(
       List<Track> tracks, String trackId, QueueSource trackQueueSource) async {
+    // Some of them may have been found since the list was read
+    tracks = [for (final Track track in tracks) waiting.now(track)];
+    trackId = waiting.idNow(trackId) ?? trackId;
     // Without a network, only what is on the device
     if (network.isOffline) {
       final List<Track> available =
@@ -1357,29 +1388,38 @@ class AudioPlayerHandler extends BaseAudioHandler
         max(0, trackQueue.indexWhere((m) => m.id == trackId)));
   }
 
-  //Load smart track list as queue, start from beginning
-  Future playFromSmartTrackList(SmartTrackList stl) async {
-    //Load from API if no tracks
-    if ((stl.tracks?.length ?? 0) == 0) {
+  /// Plays a mix from its beginning: Flow, one of its moods, or a list that has
+  /// no page of its own.
+  Future<void> playFromMix(Mix mix) async {
+    final bool isFlow = mix.id == 'flow';
+    List<Track> tracks = mix.tracks ?? const [];
+    if (tracks.isEmpty) {
       if (!await isConnected()) {
         // Flow made on the device
-        stl.tracks = await musicLibrary.offlineFlow();
-        if (stl.tracks!.isEmpty) return _tellNothingOffline();
-      } else if (stl.id == 'flow') {
-        //Flow songs cannot be accessed by smart track list call
-        stl.tracks = await deezerAPI.flow(type: stl.flowType);
+        tracks = await musicLibrary.offlineFlow();
+        if (tracks.isEmpty) return _tellNothingOffline();
       } else {
-        stl = await deezerAPI.smartTrackList(stl.id ?? '') ?? SmartTrackList();
+        try {
+          tracks = isFlow
+              ? await catalog.flow(mood: _moodOf(mix.flowType))
+              : await catalog.mix(mix.id ?? '');
+        } catch (e) {
+          Logger.root.warning('Mix ${mix.id} not loaded: $e');
+        }
+        if (tracks.isEmpty) {
+          return _showError("This can't be played right now.".i18n);
+        }
       }
     }
-    QueueSource queueSource = QueueSource(
-        id: stl.id,
-        source: (stl.id == 'flow') ? 'flow' : 'smarttracklist',
-        text: stl.title ??
-            ((stl.id == 'flow') ? 'Flow'.i18n : 'Smart track list'.i18n));
-    if (stl.tracks?.isEmpty ?? true) return;
     await playFromTrackList(
-        stl.tracks!, stl.tracks!.first.id ?? '', queueSource);
+      tracks,
+      tracks.first.id ?? '',
+      QueueSource(
+        id: isFlow ? mix.flowType : mix.id,
+        source: isFlow ? 'flow' : 'mixlist',
+        text: mix.title ?? (isFlow ? 'Flow' : 'Mix'.i18n),
+      ),
+    );
   }
 
   void _tellNothingOffline() => _showError(

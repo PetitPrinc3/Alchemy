@@ -11,7 +11,6 @@ import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import 'api/cache.dart';
-import 'api/deezer.dart';
 import 'api/download.dart';
 import 'api/episode_progress.dart';
 import 'api/music_library.dart';
@@ -122,16 +121,10 @@ Future<bool> askForPhoneMusic() async {
   return canAsk;
 }
 
-/// Connects to the account. Called again after logging in.
+/// Starts what plays the music, then watches the network.
 Future<void> startSession() async {
-  if (settings.arl == null) {
-    if (settings.withoutAccount) network.startWithoutAccount();
-    return;
-  }
-  deezerAPI.keyBag.arl = settings.arl;
   // Reads downloaded files too: needed even without a network
-  await surfaces.startServer(settings.arl);
-  network.forgetSession();
+  await surfaces.startServer();
   await network.start(forced: settings.forceOffline);
 }
 

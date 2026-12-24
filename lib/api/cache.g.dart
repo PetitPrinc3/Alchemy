@@ -7,30 +7,7 @@ part of 'cache.dart';
 // **************************************************************************
 
 Cache _$CacheFromJson(Map<String, dynamic> json) =>
-    Cache(
-        libraryTracks: (json['libraryTracks'] as List<dynamic>?)
-            ?.map((e) => e as String)
-            .toList(),
-      )
-      ..favoritesPlaylistId = json['favoritesPlaylistId'] as String? ?? ''
-      ..topTracks =
-          (json['topTracks'] as List<dynamic>?)
-              ?.map((e) => Track.fromJson(e as Map<String, dynamic>))
-              .toList() ??
-          []
-      ..favoritePlaylists =
-          (json['favoritePlaylists'] as List<dynamic>?)
-              ?.map((e) => Playlist.fromJson(e as Map<String, dynamic>))
-              .toList() ??
-          []
-      ..favortirePlaylist = json['favortirePlaylist'] == null
-          ? null
-          : Playlist.fromJson(json['favortirePlaylist'] as Map<String, dynamic>)
-      ..userName = json['userName'] as String? ?? ''
-      ..userEmail = json['userEmail'] as String? ?? ''
-      ..userSex = json['userSex'] as String? ?? ''
-      ..userPicture = json['userPicture'] as Map<String, dynamic>? ?? {}
-      ..userColor = (json['userColor'] as num?)?.toInt()
+    Cache()
       ..recognitionHistory =
           (json['recognitionHistory'] as List<dynamic>?)
               ?.map((e) => Track.fromJson(e as Map<String, dynamic>))
@@ -59,28 +36,20 @@ Cache _$CacheFromJson(Map<String, dynamic> json) =>
               ?.map((e) => HomePageSection.fromJson(e as Map<String, dynamic>))
               .toList() ??
           []
-      ..threadsWarning = json['threadsWarning'] as bool? ?? false
-      ..lastUpdateCheck = (json['lastUpdateCheck'] as num?)?.toInt() ?? 0;
+      ..lastUpdateCheck = (json['lastUpdateCheck'] as num?)?.toInt()
+      ..latestVersion = json['latestVersion'] as String?
+      ..threadsWarning = json['threadsWarning'] as bool? ?? false;
 
 Map<String, dynamic> _$CacheToJson(Cache instance) => <String, dynamic>{
-  'favoritesPlaylistId': instance.favoritesPlaylistId,
-  'topTracks': instance.topTracks,
-  'favoritePlaylists': instance.favoritePlaylists,
-  'favortirePlaylist': instance.favortirePlaylist,
-  'userName': instance.userName,
-  'userEmail': instance.userEmail,
-  'userSex': instance.userSex,
-  'userPicture': instance.userPicture,
-  'userColor': instance.userColor,
-  'libraryTracks': instance.libraryTracks,
   'recognitionHistory': instance.recognitionHistory,
   'history': instance.history,
   'blindTestScores': instance.blindTestScores,
   'sorts': instance.sorts,
   'searchHistory2': Cache._searchHistoryToJson(instance.searchHistory),
   'searchSections': instance.searchSections,
-  'threadsWarning': instance.threadsWarning,
   'lastUpdateCheck': instance.lastUpdateCheck,
+  'latestVersion': instance.latestVersion,
+  'threadsWarning': instance.threadsWarning,
 };
 
 SearchHistoryItem _$SearchHistoryItemFromJson(Map<String, dynamic> json) =>

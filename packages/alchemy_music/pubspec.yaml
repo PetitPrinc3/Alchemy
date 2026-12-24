@@ -1,0 +1,19 @@
+name: alchemy_music
+description: The pages of YouTube Music, read by InnerTubeX - search, albums, artists, playlists, home and mixes.
+version: 1.0.0
+publish_to: none
+
+environment:
+  sdk: ">=3.8.0 <4.0.0"
+  flutter: ">=3.32.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: io.github.petitprinc3.alchemy.music
+        pluginClass: MusicPlugin

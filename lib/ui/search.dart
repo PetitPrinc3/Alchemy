@@ -5,25 +5,39 @@ import 'package:get_it/get_it.dart';
 import 'package:logging/logging.dart';
 
 import '../api/cache.dart';
-import '../api/deezer.dart';
+import '../api/catalog.dart';
 import '../api/definitions.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
 import '../api/phone_library.dart';
-import '../api/page_cache.dart';
+import '../api/music_pages.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
+import '../settings.dart';
 import '../utils/connectivity.dart';
-import '../utils/network.dart';
+import '../utils/text_search.dart';
+import '../utils/service_keys.dart';
 import 'catcher_screen.dart';
 import 'components.dart';
 import 'elements.dart';
 import 'home_screen.dart';
 import 'item_lists.dart';
+import 'podcast_rows.dart';
+import 'links.dart';
 import 'phone_screen.dart';
 import 'theme.dart';
 import 'tiles.dart';
+
+/// What the results are narrowed to. Only who has it is asked for it.
+enum _Scope {
+  all,
+  music,
+  podcasts;
+
+  bool get hasMusic => this != podcasts;
+  bool get hasPodcasts => this != music;
+}
 
 class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key});
@@ -39,21 +53,38 @@ class _SearchScreenState extends State<SearchScreen> {
   String _query = '';
   bool _isSearching = false;
   bool _hasFailed = false;
-  InstantSearchResults? _results;
+  SearchResults? _results;
+
+  /// They come after the music, from somewhere else
+  SearchResults _podcasts = SearchResults();
+  bool _isSearchingPodcasts = false;
+  bool _havePodcastsFailed = false;
+
+  /// What each was last asked for
+  String _musicFor = '';
+  String _podcastsFor = '';
+
+  _Scope _chosenScope = _Scope.all;
+
+  /// The device has everything it has to say at once
+  bool get _canChoose =>
+      network.isOnline && !_staysHere && !_query.startsWith('https://');
+  _Scope get _scope => _canChoose ? _chosenScope : _Scope.all;
 
   /// Found among the files of the phone, whatever the network
-  InstantSearchResults _phone = InstantSearchResults();
+  SearchResults _phone = SearchResults();
 
   /// Results found on the device only
   bool _isLocal = false;
+
+  /// Typed, and not sent to YouTube Music before the user says so
+  bool _staysHere = false;
   List<HomePageSection> _sections = cache.searchSections;
 
   @override
   void initState() {
     super.initState();
     _loadSections();
-    _loadHistory();
-    _loadForgotten();
     network.addListener(_onNetwork);
     _focus.addListener(() => setState(() {}));
   }
@@ -79,31 +110,13 @@ class _SearchScreenState extends State<SearchScreen> {
     if (!await isConnected()) return;
     try {
       final List<HomePageSection> sections =
-          await deezerAPI.getUserSearchPage();
+          await catalog.explorePage();
       if (sections.isEmpty) return;
       cache.searchSections = sections;
       await cache.save();
       if (mounted) setState(() => _sections = sections);
     } catch (e) {
       Logger.root.info('Search page not loaded: $e');
-    }
-  }
-
-  Future<void> _loadHistory() async {
-    if (!await isConnected()) return;
-    try {
-      final List<SearchHistoryItem> history = await deezerAPI.getUserHistory();
-      if (history.isEmpty) return;
-      // The last one comes first there, and last here
-      cache.searchHistory = [
-        ...history.reversed,
-        // Deezer does not know about these
-        ...?cache.searchHistory?.where((i) => PhoneLibrary.owns(i.data?.id)),
-      ];
-      await cache.save();
-      if (mounted) setState(() {});
-    } catch (e) {
-      Logger.root.info('Search history not loaded: $e');
     }
   }
 
@@ -114,6 +127,7 @@ class _SearchScreenState extends State<SearchScreen> {
   void _onTyped(String text) {
     _debounce?.cancel();
     final String query = text.trim();
+    _suggest(query);
     if (query.isEmpty) {
       _searchId++;
       setState(() {
@@ -121,65 +135,146 @@ class _SearchScreenState extends State<SearchScreen> {
         _results = null;
         _isSearching = false;
         _hasFailed = false;
+        _podcasts = SearchResults();
+        _isSearchingPodcasts = false;
+        _musicFor = _podcastsFor = '';
       });
       return;
     }
     // The device answers at once: no need to wait for the end of the word
+    final bool isHere = network.isOffline || !settings.searchSuggestions;
     _debounce = Timer(
-      Duration(milliseconds: network.isOffline ? 60 : 280),
-      () => _search(query),
+      Duration(milliseconds: isHere ? 60 : 280),
+      () => _search(query, isTyped: true),
     );
   }
 
-  Future<void> _search(String query) async {
+  /// What others search for that begins like this
+  List<String> _suggestions = const [];
+  String _suggestedFor = '';
+
+  Future<void> _suggest(String query) async {
+    _suggestedFor = query;
+    if (query.length < 2 ||
+        network.isOffline ||
+        !settings.searchSuggestions ||
+        query.startsWith('http')) {
+      if (_suggestions.isNotEmpty) setState(() => _suggestions = const []);
+      return;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    if (query != _suggestedFor) return;
+    try {
+      final List<String> found = await catalog.music.suggestions(query);
+      if (!mounted || query != _suggestedFor) return;
+      setState(() => _suggestions = found);
+    } catch (e) {
+      Logger.root.info('No suggestions: $e');
+    }
+  }
+
+  void _take(String suggestion) {
+    _controller.text = suggestion;
+    _focus.unfocus();
+    _search(suggestion);
+  }
+
+  /// [isTyped] when it may not be over: unless the user agrees, nothing leaves
+  /// the phone before that.
+  Future<void> _search(String query, {bool isTyped = false}) async {
+    final bool staysHere = isTyped && !settings.searchSuggestions;
     _debounce?.cancel();
     final int id = ++_searchId;
     setState(() {
+      _staysHere = staysHere;
       _query = query;
       _isSearching = true;
       _hasFailed = false;
+      _isSearchingPodcasts = false;
+      _musicFor = _podcastsFor = '';
     });
 
     bool isCurrent() => mounted && id == _searchId;
-    if (query.startsWith('https://') && network.isOnline) {
+    if (query.startsWith('https://') && network.isOnline && !staysHere) {
+      _podcasts = SearchResults();
       return _openLink(query, isCurrent);
     }
-    _phone = phoneLibrary.search(query, limit: 50);
+    _phone = musicLibrary.searchPhone(query, limit: 50);
     // What is on the device first, then replaced by the answer of the server
-    final InstantSearchResults local = await offlineLibrary.search(query);
+    final SearchResults local = await offlineLibrary.search(query);
     if (!isCurrent()) return;
-    if (network.isOffline || !local.empty) {
+    final bool isOver = network.isOffline || staysHere;
+    if (isOver || !_scope.hasMusic || !local.empty) {
       setState(() {
         _results = local;
         _isLocal = true;
       });
     }
-    if (network.isOffline) {
-      setState(() => _isSearching = false);
+    if (isOver || !_scope.hasMusic) setState(() => _isSearching = false);
+    if (isOver) {
+      // Those on the device are among the others
+      setState(() => _podcasts = SearchResults());
       return;
     }
+    await Future.wait([
+      // Unless a filter was touched meanwhile
+      if (_scope.hasMusic && _musicFor != query) _searchMusic(query, id),
+      if (_scope.hasPodcasts && _podcastsFor != query)
+        _searchPodcasts(query, id, isTyped: isTyped),
+    ]);
+  }
 
-    InstantSearchResults? results;
+  /// The part that was not asked for yet comes now.
+  void _choose(_Scope scope) {
+    _focus.unfocus();
+    setState(() => _chosenScope = scope);
+    if (scope.hasMusic && _musicFor != _query) {
+      _searchMusic(_query, _searchId);
+    }
+    if (scope.hasPodcasts && _podcastsFor != _query) {
+      _searchPodcasts(_query, _searchId);
+    }
+  }
+
+  Future<void> _searchPodcasts(String query, int id,
+      {bool isTyped = false}) async {
+    setState(() {
+      _podcastsFor = query;
+      _isSearchingPodcasts = true;
+      _havePodcastsFailed = false;
+      // Next to the music of a search, not the podcasts of another
+      if (_scope == _Scope.all) _podcasts = SearchResults();
+    });
+    // Apple counts the requests: not one for each letter
+    if (isTyped) await Future<void>.delayed(const Duration(milliseconds: 450));
+    if (!mounted || id != _searchId) return;
+    SearchResults? found;
     try {
-      results = await deezerAPI.instantSearch(
-        query,
-        includeBestResult: true,
-        count: 5,
-        includeTracks: true,
-        includeAlbums: true,
-        includeArtists: true,
-        includePlaylists: true,
-        includeUsers: true,
-        includeFlowConfigs: true,
-        includeLivestreams: true,
-        includePodcasts: true,
-        includePodcastEpisodes: true,
-        includeChannels: true,
-      );
+      found = await catalog.searchPodcasts(query);
+    } catch (e) {
+      Logger.root.info('No podcasts: $e');
+    }
+    if (!mounted || id != _searchId) return;
+    setState(() {
+      _isSearchingPodcasts = false;
+      _havePodcastsFailed = found == null;
+      _podcasts = found ?? SearchResults();
+    });
+  }
+
+  Future<void> _searchMusic(String query, int id) async {
+    setState(() {
+      _musicFor = query;
+      _isSearching = true;
+      _hasFailed = false;
+    });
+    SearchResults? results;
+    try {
+      results = await catalog.search(query);
     } catch (e) {
       Logger.root.warning('Search failed: $e');
     }
-    if (!isCurrent()) return;
+    if (!mounted || id != _searchId) return;
     setState(() {
       _isSearching = false;
       if (results != null) {
@@ -191,12 +286,13 @@ class _SearchScreenState extends State<SearchScreen> {
     });
   }
 
-  /// Opens the link of a track, an album... of Deezer or Spotify.
+  /// Opens the link of a track, an album... of YouTube or Spotify, or of a
+  /// podcast.
   Future<void> _openLink(String link, bool Function() isCurrent) async {
     bool isOpen = false;
     bool hasFailed = false;
     try {
-      isOpen = await openScreenByURL(link);
+      isOpen = await openLink(link);
     } catch (e) {
       Logger.root.info('Link not opened: $e');
       hasFailed = true;
@@ -210,31 +306,18 @@ class _SearchScreenState extends State<SearchScreen> {
     setState(() {
       _isSearching = false;
       _hasFailed = hasFailed;
-      _phone = InstantSearchResults();
-      _results = InstantSearchResults();
+      _phone = SearchResults();
+      _results = SearchResults();
       _isLocal = false;
     });
   }
 
   /// Remembers what was found: it comes back in the recent searches.
   void _remember(Object item) {
-    cache.addToSearchHistory(item);
-    final SearchHistoryItem? added = cache.searchHistory?.lastOrNull;
-    if (added != null && _forgotten.remove(_idOf(added))) {
-      pageCache.write(_forgottenKey, _forgotten.toList());
-    }
-    if (network.isOnline && !_isFile(item)) {
-      deezerAPI.logSuccessfullSearchResult(item).catchError((Object _) {});
+    if (settings.keepSearches && !isListeningPrivately.value) {
+      cache.addToSearchHistory(item);
     }
   }
-
-  static bool _isFile(Object item) => PhoneLibrary.owns(switch (item) {
-        Track(:final id) => id,
-        Album(:final id) => id,
-        Artist(:final id) => id,
-        Playlist(:final id) => id,
-        _ => null,
-      });
 
   void _open(Object item) {
     _remember(item);
@@ -243,19 +326,25 @@ class _SearchScreenState extends State<SearchScreen> {
 
   Future<void> _playTrack(Track track) async {
     _remember(track);
-    Track complete = track;
-    // Search results do not have what is needed to play them
-    if (network.isOnline && !musicLibrary.isOnDevice(track.id)) {
-      complete = await deezerAPI.track(track.id ?? '');
+    // Goes on with what sounds like it, rather than stopping there
+    if (network.isOnline && !PhoneLibrary.owns(track.id)) {
+      return GetIt.I<AudioPlayerHandler>()
+          .playMix(track);
     }
     await GetIt.I<AudioPlayerHandler>().playFromTrackList(
-      [complete],
-      complete.id ?? '',
-      QueueSource(id: complete.id, text: 'Search'.i18n, source: 'track'),
+      [track],
+      track.id ?? '',
+      QueueSource(id: track.id, text: 'Search'.i18n, source: 'track'),
     );
   }
 
   Future<void> _playEpisode(ShowEpisode episode) async {
+    if (!musicLibrary.isPlayable(episode.id)) return tellNotDownloaded();
+    _remember(episode);
+    if (episode.show case final Show show
+        when network.isOnline && show.name != null) {
+      return playEpisode(episode, show);
+    }
     final Show show = await musicLibrary
         .show(episode.show?.id ?? '')
         .firstWhere((s) => s.episodes?.isNotEmpty ?? false);
@@ -278,17 +367,15 @@ class _SearchScreenState extends State<SearchScreen> {
               SearchField(
                 controller: _controller,
                 focusNode: _focus,
-                hint: network.reason == OfflineReason.noAccount
-                    ? 'Search in my files'.i18n
-                    : network.isOffline
-                        ? 'Search in my downloads'.i18n
-                        : 'Title, artist, album'.i18nOr('Search'),
+                hint: network.isOffline
+                    ? 'Search in my downloads'.i18n
+                    : 'Title, artist, podcast'.i18nOr('Search'),
                 onChanged: _onTyped,
                 onSubmitted: (text) {
                   if (text.trim().isNotEmpty) _search(text.trim());
                 },
                 onClear: _focus.unfocus,
-                action: network.isOffline
+                action: network.isOffline || !ServiceKey.canRecognizeSongs
                     ? null
                     : CircleButton(
                         icon: LineIcons.song_catcher,
@@ -305,7 +392,8 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
               SizedBox(
                 height: 12,
-                child: _isSearching
+                child: _isSearching ||
+                        (_isSearchingPodcasts && _scope == _Scope.podcasts)
                     ? const Padding(
                         padding: EdgeInsets.fromLTRB(36, 6, 36, 4),
                         child: LinearProgressIndicator(
@@ -323,12 +411,45 @@ class _SearchScreenState extends State<SearchScreen> {
       );
 
   List<Widget> _content() {
-    if (_query.isNotEmpty) return _resultRows();
-    final List<SearchHistoryItem> history = [
-      for (final SearchHistoryItem item
-          in (cache.searchHistory ?? const []).reversed)
-        if (!_forgotten.contains(_idOf(item))) item,
-    ];
+    if (_query.isNotEmpty) {
+      return [
+        if (_canChoose)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: ChipRow<_Scope>(
+              selected: _scope,
+              onSelected: _choose,
+              labels: {
+                _Scope.all: 'All'.i18n,
+                _Scope.music: 'Music'.i18nOr('Tracks'),
+                _Scope.podcasts: 'Podcasts'.i18n,
+              },
+            ),
+          ),
+        if (_focus.hasFocus)
+          for (final String text in _suggestions.take(4))
+            if (text != _query)
+              GroupRow(
+                icon: LineIcons.search,
+                title: text,
+                trailing: const SizedBox.shrink(),
+                onTap: () => _take(text),
+              ),
+        if (_staysHere && network.isOnline)
+          GroupRow(
+            icon: LineIcons.search,
+            iconColor: Theme.of(context).primaryColor,
+            title: 'Search online'.i18n,
+            onTap: () {
+              _focus.unfocus();
+              _search(_query);
+            },
+          ),
+        ..._resultRows(),
+      ];
+    }
+    final List<SearchHistoryItem> history =
+        (cache.searchHistory ?? const []).reversed.toList();
     if (_focus.hasFocus && history.isNotEmpty) {
       return _historyRows(history.take(12), isWhole: true);
     }
@@ -339,9 +460,7 @@ class _SearchScreenState extends State<SearchScreen> {
       else if (network.isOffline)
         StatusView(
           icon: LineIcons.offline,
-          title: network.reason == OfflineReason.noAccount
-              ? 'Search in my files'.i18n
-              : 'Search your downloads'.i18n,
+          title: 'Search your downloads'.i18n,
           message:
               'Offline, the search looks through what is on this device.'.i18n,
         ),
@@ -353,32 +472,12 @@ class _SearchScreenState extends State<SearchScreen> {
   static String _idOf(SearchHistoryItem item) =>
       '${item.type.name} ${item.data?.id}';
 
-  /// Deezer can only erase its whole history: what is removed one by one is
-  /// remembered here, until it is searched again.
-  Set<String> _forgotten = {};
-  static const String _forgottenKey = 'search_forgotten';
-
-  Future<void> _loadForgotten() async {
-    final Object? ids = await pageCache.read(_forgottenKey);
-    if (ids is List && mounted) {
-      setState(() => _forgotten = ids.whereType<String>().toSet());
-    }
-  }
-
   void _forget(SearchHistoryItem item) {
-    setState(() => _forgotten.add(_idOf(item)));
-    pageCache.write(_forgottenKey, _forgotten.toList());
+    setState(() => cache.searchHistory?.remove(item));
+    cache.save();
   }
 
   void _clearHistory() {
-    if (network.isOnline) {
-      deezerAPI.callPipeApi(params: {
-        'operationName': 'ClearSearchSuccessResult',
-        'variables': {},
-        'query':
-            'mutation ClearSearchSuccessResult { clearSearchSuccessResult { __typename status } }'
-      }).catchError((Object _) => <String, dynamic>{});
-    }
     cache.searchHistory = [];
     cache.save();
     setState(() {});
@@ -422,6 +521,8 @@ class _SearchScreenState extends State<SearchScreen> {
       onTap: () {
         if (data is Track) {
           _playTrack(data);
+        } else if (data is ShowEpisode) {
+          _playEpisode(data);
         } else if (data != null) {
           _open(data);
         }
@@ -447,6 +548,7 @@ class _SearchScreenState extends State<SearchScreen> {
         ShowEpisode() => ShowEpisodeTile(
             item,
             show: item.show,
+            namesShow: item.show?.name != null,
             onTap: () => _playEpisode(item),
           ),
         _ => const SizedBox.shrink(),
@@ -486,22 +588,20 @@ class _SearchScreenState extends State<SearchScreen> {
   }
 
   List<Widget> _resultRows() {
-    final InstantSearchResults? results = _results;
-    if (results == null) {
+    final List<Widget> found = _foundRows();
+    if (found.isEmpty) {
+      final bool isPending = _scope.hasMusic && _isSearching ||
+          _scope.hasPodcasts && _isSearchingPodcasts;
+      final bool hasFailed = _scope.hasMusic && _hasFailed ||
+          _scope.hasPodcasts && _havePodcastsFailed;
       return [
-        ..._phoneRows(),
-        if (_hasFailed)
-          StatusView.unavailable(onRetry: () => _search(_query))
-        else
-          const LoadingRows(count: 6),
-      ];
-    }
-    if (results.empty) {
-      return [
-        ..._phoneRows(),
-        if (_isSearching)
+        if (_scope.hasMusic) ..._phoneRows(),
+        if (isPending)
           const LoadingRows(count: 6)
-        else if (_phone.empty)
+        else if (hasFailed)
+          StatusView.unavailable(onRetry: () => _search(_query))
+        else if ((_phone.empty || !_scope.hasMusic) &&
+            !(_staysHere && network.isOnline))
           StatusView(
             icon: LineIcons.search,
             title: 'Nothing found'.i18n,
@@ -513,18 +613,74 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
       ];
     }
-    final Object? best = results.bestResult;
     return [
-      if (_isLocal && network.isOnline)
+      if (_isLocal && network.isOnline && _scope.hasMusic)
         Padding(
-          padding: const EdgeInsets.fromLTRB(pageMargin, 6, pageMargin, 0),
+          padding: const EdgeInsets.fromLTRB(pageMargin, 12, pageMargin, 0),
           child: Text(
             _hasFailed
-                ? 'Deezer does not answer: here is what is on this device.'.i18n
+                ? 'No answer from the network: here is what is on this device.'.i18n
                 : 'On this device'.i18n,
             style: TextStyle(color: AlchemyPalette.of(context).secondaryText),
           ),
         ),
+      ...found,
+    ];
+  }
+
+  /// Every section that has something. Without what is on the phone: it never
+  /// makes up for what the network did not give.
+  List<Widget> _foundRows() {
+    final SearchResults results = _results ?? SearchResults();
+    // Those of the device until the others come, or if they never do
+    final bool isLocal = _podcasts.empty && _isLocal;
+    final SearchResults podcasts = !_scope.hasPodcasts
+        ? SearchResults()
+        : isLocal
+            ? results
+            : _podcasts;
+    final List<Show>? shows = podcasts.shows;
+    final List<ShowEpisode>? episodes = podcasts.episodes;
+    final bool isAlone = _scope == _Scope.podcasts;
+    final List<Widget> podcastRows = _section<Show>(
+      'Podcasts'.i18n,
+      shows,
+      isLocal
+          ? null
+          : () => ItemListScreen<Show>(
+                title: 'Podcasts'.i18n,
+                items: shows!,
+                load: () => catalog.podcasts.search(_query, limit: 50),
+                builder: (context, items, i) => _itemRow(items[i]),
+              ),
+      count: isLocal ? 6 : 4,
+    );
+    final List<Widget> episodeRows = _section<ShowEpisode>(
+      'Episodes'.i18n,
+      episodes,
+      isLocal
+          ? null
+          : () => ItemListScreen<ShowEpisode>(
+                title: 'Episodes'.i18n,
+                items: episodes!,
+                load: () => catalog.podcasts.searchEpisodes(_query, limit: 100),
+                builder: (context, items, i) => _itemRow(items[i]),
+              ),
+      count: isAlone ? 20 : (isLocal ? 6 : 4),
+    );
+    if (isAlone) return [...podcastRows, ...episodeRows];
+
+    // Asked for by its name: not under all the music that looks like it
+    final String plain = normalizeText(_query);
+    bool isNamed(String? name) =>
+        matchScore(plain, normalizeText(name ?? '')) >= 90;
+    final bool isPodcast = shows?.take(4).any((s) => isNamed(s.name)) ?? false;
+    // A title of one or two words could be the one of any song
+    final bool isEpisode = plain.split(' ').length > 2 &&
+        (episodes?.take(4).any((e) => isNamed(e.title)) ?? false);
+    final Object? best = results.bestResult;
+    Widget Function()? more(Widget Function() all) => _isLocal ? null : all;
+    final List<Widget> first = [
       if (best != null && best is! ShowEpisode) ...[
         SectionTitle('Top result'.i18n),
         _BestResult(
@@ -535,82 +691,65 @@ class _SearchScreenState extends State<SearchScreen> {
       ..._section<Track>(
         'Tracks'.i18n,
         results.tracks,
-        () => TrackListScreen(
-          results.tracks!,
-          queueSource: QueueSource(
-              id: _query, source: 'track', text: 'Search'.i18n),
-          load: () async => deezerAPI.completeTracks((await deezerAPI
-                      .instantSearch(_query, includeTracks: true, count: 100))
-                  .tracks ??
-              const []),
-        ),
+        more(() => TrackListScreen(
+              results.tracks!,
+              queueSource: QueueSource(
+                  id: _query, source: 'track', text: 'Search'.i18n),
+              load: () =>
+                  catalog.searchOnly<Track>(_query, MusicFilter.songs),
+            )),
       ),
-      ..._phoneRows(),
+      if (isPodcast) ...podcastRows,
+      if (isEpisode) ...episodeRows,
+    ];
+    final List<Widget> others = [
       ..._section<Artist>(
         'Artists'.i18n,
         results.artists,
-        () => _all('Artists'.i18n, results.artists!,
-            () => deezerAPI.instantSearch(_query, includeArtists: true, count: 50),
-            (r) => r.artists),
+        more(() =>
+            _all('Artists'.i18n, results.artists!, MusicFilter.artists)),
       ),
       ..._section<Album>(
         'Albums'.i18n,
         results.albums,
-        () => _all('Albums'.i18n, results.albums!,
-            () => deezerAPI.instantSearch(_query, includeAlbums: true, count: 50),
-            (r) => r.albums),
+        more(
+            () => _all('Albums'.i18n, results.albums!, MusicFilter.albums)),
       ),
       ..._section<Playlist>(
         'Playlists'.i18n,
         results.playlists,
-        () => _all(
-            'Playlists'.i18n,
-            results.playlists!,
-            () => deezerAPI.instantSearch(_query,
-                includePlaylists: true, count: 50),
-            (r) => r.playlists),
+        more(() => _all(
+            'Playlists'.i18n, results.playlists!, MusicFilter.playlists)),
       ),
-      ..._section<Show>(
-        'Podcasts'.i18n,
-        results.shows,
-        () => _all('Podcasts'.i18n, results.shows!,
-            () => deezerAPI.instantSearch(_query, includePodcasts: true, count: 50),
-            (r) => r.shows),
-      ),
-      ..._section<ShowEpisode>(
-        'Episodes'.i18n,
-        results.episodes,
-        () => _all(
-            'Episodes'.i18n,
-            results.episodes!,
-            () => deezerAPI.instantSearch(_query,
-                includePodcastEpisodes: true, count: 50),
-            (r) => r.episodes),
-      ),
+      if (!isPodcast) ...podcastRows,
+      if (!isEpisode) ...episodeRows,
     ];
+    return first.isEmpty && others.isEmpty
+        ? const []
+        : [...first, ..._phoneRows(), ...others];
   }
 
   Widget _all<T extends Object>(
-          String title,
-          List<T> items,
-          Future<InstantSearchResults> Function() load,
-          List<T>? Function(InstantSearchResults results) pick) =>
+          String title, List<T> items, MusicFilter filter) =>
       ItemListScreen<T>(
         title: title,
         items: items,
-        load: () async => pick(await load()) ?? const [],
+        load: () => catalog.searchOnly<T>(_query, filter),
         builder: (context, items, i) => _itemRow(items[i]),
       );
 
   List<Widget> _section<T extends Object>(
-      String title, List<T>? items, Widget Function() all) {
+      String title, List<T>? items, Widget Function()? all,
+      {int? count}) {
     if (items == null || items.isEmpty) return const [];
     return [
       SectionTitle(
         title,
-        onTap: items.length > 3 ? () => push(context, all()) : null,
+        // There may be more, whatever is shown here
+        onTap: all == null ? null : () => push(context, all()),
       ),
-      for (final T item in items.take(_isLocal ? 6 : 4)) _itemRow(item),
+      for (final T item in items.take(count ?? (_isLocal ? 6 : 4)))
+        _itemRow(item),
     ];
   }
 }
@@ -634,6 +773,11 @@ class _SearchScreenState extends State<SearchScreen> {
       Artist(:final image, :final name) => (image, name, 'Artist'.i18n),
       Playlist(:final image, :final title) => (image, title, 'Playlist'.i18n),
       Show(:final image, :final name) => (image, name, 'Podcast'.i18n),
+      ShowEpisode(:final image, :final title, :final show) => (
+          image ?? show?.image,
+          title,
+          show?.name ?? 'Podcast'.i18n,
+        ),
       _ => (null, '', ''),
     };
 

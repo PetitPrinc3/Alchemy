@@ -10,14 +10,12 @@ import '../startup.dart';
 import '../translations.i18n.dart';
 import '../utils/text_search.dart';
 import 'components.dart';
-import 'detail_page.dart';
 import 'elements.dart';
 import 'item_lists.dart';
-import 'menu.dart';
 import 'theme.dart';
 import 'tiles.dart';
 
-enum _Kind { tracks, albums, artists, folders, playlists }
+enum _Kind { tracks, albums, artists, folders }
 
 enum _Order { title, artist, added }
 
@@ -37,7 +35,7 @@ Future<void> playPhoneTracks(List<Track> tracks, Track first,
       QueueSource(text: title ?? 'On this phone'.i18n, source: 'phone'),
     );
 
-/// The music files of the phone, without Deezer.
+/// The music files of the phone.
 class PhoneScreen extends StatefulWidget {
   const PhoneScreen({super.key});
 
@@ -109,7 +107,6 @@ class _PhoneScreenState extends State<PhoneScreen> {
         Album() => '${item.title} ${item.artistString}',
         Artist() => item.name ?? '',
         PhoneFolder() => item.name,
-        Playlist() => item.title ?? '',
         _ => '',
       };
 
@@ -119,7 +116,6 @@ class _PhoneScreenState extends State<PhoneScreen> {
       _Kind.albums => phoneLibrary.albums,
       _Kind.artists => phoneLibrary.artists,
       _Kind.folders => phoneLibrary.folders,
-      _Kind.playlists => phoneLibrary.playlists,
     };
     final String filter = normalizeText(_filter.text);
     return filter.isEmpty
@@ -212,7 +208,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
         icon: LineIcons.phone,
         title: 'Your own music'.i18n,
         message: _canAsk
-            ? 'Alchemy can also play the music files of this phone, next to Deezer. The files never leave it.'
+            ? 'Alchemy can also play the music files of this phone, next to the rest. The files never leave it.'
                 .i18n
             : 'Android no longer asks for this permission. Allow access to music in the settings of the app.'
                 .i18n,
@@ -225,7 +221,7 @@ class _PhoneScreenState extends State<PhoneScreen> {
       );
 
   Widget _list() {
-    if (phoneLibrary.isEmpty && phoneLibrary.playlists.isEmpty) {
+    if (phoneLibrary.isEmpty) {
       return Refreshable(
         refreshPhoneMusic,
         child: ListView(
@@ -255,18 +251,10 @@ class _PhoneScreenState extends State<PhoneScreen> {
             if (i <= shown.length) return _row(shown[i - 1], shown);
             return Column(children: [
               if (shown.isEmpty)
-                _kind == _Kind.playlists && _filter.text.isEmpty
-                    ? StatusView(
-                        icon: LineIcons.note_list,
-                        title: 'No playlists yet'.i18n,
-                        message:
-                            'Those made here stay on this phone. They can mix your files and tracks from Deezer.'
-                                .i18n,
-                      )
-                    : StatusView(
-                        icon: LineIcons.search,
-                        title: 'Nothing found'.i18n,
-                      ),
+                StatusView(
+                  icon: LineIcons.search,
+                  title: 'Nothing found'.i18n,
+                ),
               const MiniBarSpace(),
             ]);
           },
@@ -322,27 +310,9 @@ class _PhoneScreenState extends State<PhoneScreen> {
               _Kind.albums: 'Albums'.i18n,
               _Kind.artists: 'Artists'.i18n,
               _Kind.folders: 'Folders'.i18n,
-              _Kind.playlists: 'Playlists'.i18n,
             },
           ),
           const SizedBox(height: 10),
-          if (_kind == _Kind.playlists && _filter.text.isEmpty) ...[
-            GroupRow(
-              icon: LineIcons.plus,
-              title: 'Create new playlist'.i18n,
-              trailing: const SizedBox.shrink(),
-              onTap: () =>
-                  MenuSheet().createPlaylist(context, isOnPhone: true),
-            ),
-            MediaRow(
-              image: null,
-              cover: const LovedCover(size: 48),
-              title: 'Favorites'.i18n,
-              subtitle:
-                  describeTracks(phoneLibrary.favorites.trackCount, null),
-              onTap: () => openItem(context, phoneLibrary.favorites),
-            ),
-          ],
         ],
       );
 
@@ -355,7 +325,6 @@ class _PhoneScreenState extends State<PhoneScreen> {
           ),
         Album() => AlbumTile(item, key: ValueKey(item.id)),
         Artist() => ArtistHorizontalTile(item, key: ValueKey(item.id)),
-        Playlist() => PlaylistTile(item, key: ValueKey(item.id)),
         PhoneFolder() => MediaRow(
             key: ValueKey(item.path),
             image: null,

@@ -1,0 +1,204 @@
+package io.github.petitprinc3.alchemy;
+
+import android.util.Log;
+
+import io.github.petitprinc3.alchemy.surfaces.SurfacesPlugin;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.RandomAccessFile;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import fi.iki.elonen.NanoHTTPD;
+
+/**
+ * The address that the player reads from: {@code http://127.0.0.1:36958/?id=...}. It gives the
+ * downloaded file if there is one, the audio from the network otherwise. The player does not have to
+ * know: a download works at once, and an expired address is replaced without it noticing.
+ */
+public class StreamServer {
+    private static final String TAG = "StreamServer";
+    private static final int PORT = 36958;
+    private static final String TEXT = "text/plain";
+    /** Of a track that comes from another service, and still has to be found. */
+    private static final String WAITING = "find_";
+
+    /** What is being played, to show it. */
+    static final class StreamInfo {
+        final String format;
+        final int kbps;
+        final long size;
+        final boolean isOffline;
+        /** Why it cannot be played, or null */
+        final String error;
+
+        StreamInfo(String format, int kbps, long size, boolean isOffline, String error) {
+            this.format = format;
+            this.kbps = kbps;
+            this.size = size;
+            this.isOffline = isOffline;
+            this.error = error;
+        }
+
+        HashMap<String, Object> toMap() {
+            HashMap<String, Object> map = new HashMap<>();
+            map.put("format", format);
+            map.put("kbps", kbps);
+            map.put("size", size);
+            map.put("isOffline", isOffline);
+            map.put("error", error);
+            return map;
+        }
+    }
+
+    final Map<String, StreamInfo> streams = new ConcurrentHashMap<>();
+    private final File offline;
+    private WebServer server;
+
+    StreamServer(File offline) {
+        this.offline = offline;
+    }
+
+    void start() {
+        try {
+            server = new WebServer();
+            server.start();
+        } catch (IOException e) {
+            Log.e(TAG, "Server not started", e);
+        }
+    }
+
+    void stop() {
+        if (server != null) server.stop();
+    }
+
+    private class WebServer extends NanoHTTPD {
+        WebServer() {
+            super("127.0.0.1", PORT);
+        }
+
+        @Override
+        public Response serve(IHTTPSession session) {
+            if (session.getMethod() != Method.GET && session.getMethod() != Method.HEAD) {
+                return newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, TEXT, "GET only");
+            }
+            String id = parameter(session, "id");
+            // Also the name of a file: nothing that could lead out of its folder
+            if (id == null || !id.matches("[\\w.=-]+") || id.contains("..")) {
+                return newFixedLengthResponse(Response.Status.BAD_REQUEST, TEXT, "Which track?");
+            }
+            if (id.startsWith(WAITING)) {
+                try {
+                    id = SurfacesPlugin.findTrack(id);
+                } catch (IOException e) {
+                    Log.w(TAG, "Not looked for: " + id, e);
+                    return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, TEXT, "network");
+                }
+                if (id == null) {
+                    return newFixedLengthResponse(Response.Status.NOT_FOUND, TEXT, "missing");
+                }
+            }
+            long start = 0;
+            long end = -1;
+            String range = session.getHeaders().get("range");
+            boolean isPartial = range != null && range.startsWith("bytes=");
+            if (isPartial) {
+                String[] ends = range.substring(6).split(",")[0].trim().split("-", 2);
+                try {
+                    start = ends[0].isEmpty() ? 0 : Long.parseLong(ends[0].trim());
+                    if (ends.length > 1 && !ends[1].trim().isEmpty()) {
+                        end = Long.parseLong(ends[1].trim());
+                    }
+                } catch (NumberFormatException e) {
+                    isPartial = false;
+                }
+            }
+            File file = new File(offline, id);
+            try {
+                return file.isFile()
+                        ? fromDevice(id, file, start, end, isPartial)
+                        : fromNetwork(id, "low".equals(parameter(session, "q")), start, end, isPartial);
+            } catch (MusicSource.Unavailable e) {
+                Log.w(TAG, "No audio for " + id + ": " + e.getMessage());
+                streams.put(id, new StreamInfo(null, 0, 0, false, e.reason));
+                return newFixedLengthResponse(Response.Status.NOT_FOUND, TEXT, e.reason);
+            } catch (IOException e) {
+                Log.w(TAG, "Could not read " + id, e);
+                streams.put(id, new StreamInfo(null, 0, 0, false, "network"));
+                return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, TEXT, "network");
+            }
+        }
+
+        private String parameter(IHTTPSession session, String name) {
+            List<String> values = session.getParameters().get(name);
+            return values == null || values.isEmpty() ? null : values.get(0);
+        }
+
+        private Response fromDevice(String id, File file, long start, long end, boolean isPartial)
+                throws IOException {
+            long size = file.length();
+            if (start >= size) return outOfRange(size);
+            String mimeType = AudioFiles.mimeTypeOf(file);
+            long last = end < 0 || end >= size ? size - 1 : end;
+            streams.put(id, new StreamInfo(AudioFiles.nameOf(mimeType), 0, size, true, null));
+            return answer(new FilePart(file, start), mimeType, start, last, size, isPartial);
+        }
+
+        private Response fromNetwork(String id, boolean isLow, long start, long end,
+                                     boolean isPartial) throws IOException, MusicSource.Unavailable {
+            RemoteAudio audio = new RemoteAudio(id,
+                    isLow ? MusicSource.Quality.LOW : MusicSource.Quality.HIGH, start, end);
+            streams.put(id, new StreamInfo(audio.audio().format, audio.audio().kbps, audio.total(),
+                    false, null));
+            return answer(audio, audio.audio().mimeType, start, audio.end(), audio.total(),
+                    isPartial);
+        }
+
+        private Response answer(InputStream data, String mimeType, long start, long last,
+                                long total, boolean isPartial) {
+            Response response = newFixedLengthResponse(
+                    isPartial ? Response.Status.PARTIAL_CONTENT : Response.Status.OK,
+                    mimeType, data, last - start + 1);
+            if (isPartial) {
+                response.addHeader("Content-Range", "bytes " + start + "-" + last + "/" + total);
+            }
+            response.addHeader("Accept-Ranges", "bytes");
+            return response;
+        }
+
+        private Response outOfRange(long size) {
+            Response response = newFixedLengthResponse(
+                    Response.Status.RANGE_NOT_SATISFIABLE, TEXT, "");
+            response.addHeader("Content-Range", "bytes */" + size);
+            return response;
+        }
+    }
+
+    private static final class FilePart extends InputStream {
+        private final RandomAccessFile file;
+
+        FilePart(File source, long start) throws IOException {
+            file = new RandomAccessFile(source, "r");
+            file.seek(start);
+        }
+
+        @Override
+        public int read() throws IOException {
+            return file.read();
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            return file.read(buffer, offset, length);
+        }
+
+        @Override
+        public void close() throws IOException {
+            file.close();
+        }
+    }
+}

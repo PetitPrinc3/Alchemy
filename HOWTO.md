@@ -19,8 +19,7 @@
 # :hammer_and_wrench: Getting Started: Compilation Guide
 
 > [!TIP]
-> While individual commits should compile and produce working APKs, it is highly recommended to use releases.
-> They come as source code: get the [latest one](https://github.com/PetitPrinc3/Alchemy/releases/latest), or run `git checkout 2.0.0` in your clone.
+> Alchemy is built by those who use it: versions are published as source code.
 
 ## Quick start
 
@@ -32,24 +31,23 @@ cd Alchemy
 ./tool/setup.sh          # Windows: powershell -ExecutionPolicy Bypass -File tool\setup.ps1
 ```
 
-The script creates `lib/.env`, fetches every dependency (forks included) and generates the code. Fill in `lib/.env`, run the script again, then:
+The script fetches every dependency (forks included) and generates the code. Then:
 
 ```bash
 flutter run              # on a connected device or an emulator
 ```
 
 > [!NOTE]
-> Run the script again whenever you change `lib/.env` or a class annotated with `@JsonSerializable`.
+> Run the script again whenever you change a class annotated with `@JsonSerializable`.
 
-## Providing API Keys
+## API keys: none needed
 
-`lib/.env` is created from [`lib/.env.example`](./lib/.env.example) and is never committed:
+Music, podcasts and lyrics work without any key. Two services ask for one, and each user can type theirs in the settings of the app:
 
-*   Deezer: the full gateway API key and the Mobile Key (required for authentication)
-*   Last.fm: [https://www.last.fm/api](https://www.last.fm/api) (optional, for scrobbling)
-*   ACRCloud: [https://console.acrcloud.com/](https://console.acrcloud.com/) (optional, for song or humming recognition)
+*   Last.fm, for scrobbling: [https://www.last.fm/api](https://www.last.fm/api)
+*   ACRCloud, for song or humming recognition: [https://console.acrcloud.com/](https://console.acrcloud.com/)
 
-The project compiles with empty keys, which is what the continuous integration does.
+To have them in the app that you build, copy [`lib/.env.example`](./lib/.env.example) to `lib/.env`, fill it in, and add `--dart-define-from-file=lib/.env` to `flutter run` or `flutter build`. The file is never committed, but the keys can be read in the APK: do not publish an APK built with keys that you want to keep for yourself.
 
 ## Creating Signing Keys
 
@@ -86,17 +84,59 @@ adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 
 ## Updating the version
 
-Android compares build numbers, the part after the `+` of `version` in `pubspec.yaml`, and refuses a lower one. Add 10000 to it for each release: `2.0.0+10000`, then `2.0.1+20000`. With `--split-per-abi`, Flutter adds 1000 (armeabi-v7a), 2000 (arm64-v8a) or 4000 (x86_64) to it, so the steps have to be larger than that.
+Android compares build numbers, the part after the `+` of `version` in `pubspec.yaml`, and refuses a lower one. Add 10000 to it for each release: `3.0.0+30000`, then `3.0.1+40000`. With `--split-per-abi`, Flutter adds 1000 (armeabi-v7a), 2000 (arm64-v8a) or 4000 (x86_64) to it, so the steps have to be larger than that.
+
+The app looks for the latest release of the repository once a day, and compares its tag, `v3.0.1` for instance, with its own version. It shows the notes of the release and a link to it. If an APK is attached to the release, it also downloads and installs it: keep the names that Flutter gives them, as `app-arm64-v8a-release.apk`, and sign them with the same key as the installed app, or Android refuses them. Releases are looked for where `lib/utils/project.dart` says: change it in a fork.
+
+## The name of the app for Android
+
+Android knows version 3 as `ceci.nest.pas.une.pipe`, and version 2 as `definitely.not.deezer`: both can be installed side by side. It is `applicationId` in `android/app/build.gradle`, the only place to change it. Do it before you start to use the app: under another name it is another app, with an empty library. *Settings > Copy and transfer* moves what you have from one to the other.
 
 ## How the project is organized
 
-*   `lib/api`: Deezer, and everything that works without it. `music_library.dart` is what the screens talk to: it answers from the device first, then from the network. `offline_library.dart` is the database of the downloads, `phone_library.dart` holds the music files of the phone and the playlists kept by Alchemy, `pending_actions.dart` keeps the changes made offline.
-*   `lib/utils/network.dart`: whether Deezer can be reached, and why not.
+*   `lib/api`: where everything comes from. `music_library.dart` is what the screens talk to: it answers from the device first, then from `catalog.dart`.
+    *   `music_pages.dart` says what a page of YouTube Music gives. `innertube_pages.dart` gets it from InnerTubeX, through `packages/alchemy_music`; `youtube_music.dart` and `youtube_parser.dart` are its backup.
+    *   `podcasts.dart` and `lyrics_finder.dart` do the same for podcasts and lyrics.
+    *   `podcast_news.dart` keeps the last episodes of the podcasts in the library, `episode_progress.dart` where each one was left: the home screen shows both. `episode_alerts.dart` holds which ones tell about their new episodes, and `EpisodeCheck.java` looks for them while the app is closed.
+    *   `user_library.dart` holds the favorites and the playlists, `offline_library.dart` is the database of the downloads, `phone_library.dart` holds the music files of the phone.
+    *   `importer.dart` adds the library of another service at once. `waiting.dart` finds each of its tracks on YouTube Music later, when it is on the screen or about to play.
+    *   `listening.dart` sums up what is listened to, `tastes.dart` works out what the user likes, `made_lists.dart` makes playlists of it.
+    *   `backup.dart` puts everything in one file, `library_csv.dart` makes one for other apps.
+*   `lib/exports`: reads the files that Deezer, Spotify, Apple and Google give to their users. `export_reader.dart` recognizes them by what they hold. The names of their columns come from people who published them: if yours is refused, that is where to look.
+*   `android/app/src/main/java`: `MusicSource.java` gets the address of the audio from NewPipe Extractor, `StreamServer.java` hands it to the player, `DownloadService.java` downloads it. `EpisodeCheck.java` is started by Android from time to time: `FeedReader.java` reads feeds as `rss_feed.dart` does, and has to give the same dates and ids.
+*   `lib/utils/network.dart`: whether the network answers, and why not.
 *   `lib/service`: the player and its notification. `startup.dart` starts them without any screen, for Android Auto and the widgets.
 *   `lib/ui`: the screens. They are all made of `components.dart` and `tiles.dart`.
+*   `packages/alchemy_music`: the Android side of InnerTubeX. It gives plain names to what the library finds, and nothing else.
 *   `packages/alchemy_surfaces`: the Android side of the widgets, the wallpaper, the covers of Android Auto and the music files of the phone.
 
-`flutter test` runs the tests of the offline library, the network, the search and the pending changes on your computer.
+`flutter test` runs the tests on your computer, without a network: `test/data` has pages of YouTube Music as they were in 2026.
+
+## When YouTube changes
+
+Nothing has to be watched. The day something stops working, one command takes the latest versions of the two libraries that follow YouTube, builds the app with them, and brings the previous ones back if they do not fit:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tool\update.ps1 -Install   # Windows
+```
+```bash
+tool/update.sh --install                                           # Linux, macOS
+```
+
+`-Install` puts the app on the connected phone. The two versions are in `android/gradle.properties`:
+
+| Library | What it does in Alchemy | Followed by |
+| --- | --- | --- |
+| [NewPipe Extractor](https://github.com/TeamNewPipe/NewPipeExtractor/releases) | Finds the audio to play and to download | The NewPipe team |
+| [InnerTubeX](https://github.com/MetrolistGroup/innertubex/blob/main/CHANGELOG.md) | Reads the search, albums, artists, playlists, home, moods and mixes | The Metrolist team |
+
+`lib/api/youtube_music.dart` reads the same pages as InnerTubeX, and answers when it cannot. The credits, in the settings of the app, tell when that happens.
+
+If the build says that a dependency "requires libraries and applications that depend on it to compile against version 38" (or higher), write that number instead of 37 in `android/build.gradle`, `android/app/build.gradle` and `packages/alchemy_music/android/build.gradle`, then start again.
+
+If the build fails with the new versions, their code changed in a way that the app has to follow: `packages/alchemy_music` for InnerTubeX, `MusicSource.java` for NewPipe Extractor. If it works but a page stays empty, the libraries are not ready yet: try again a few days later.
+
+`flutter test test_live` asks the real services, without InnerTubeX, and tells which ones changed.
 
 ## Build tools
 
@@ -116,7 +156,7 @@ These versions go together. After a Flutter upgrade, take the new ones from the 
 *   **`cannot find symbol` `BAKLAVA`, `threadId()` or `of(String,String,String)` in sqflite**: `compileSdk` is lower than 36. Do not edit the package, check `androidApiVersion` in `android/build.gradle`.
 *   **`INSTALL_FAILED_VERSION_DOWNGRADE`**: the build number is lower than the one of the installed app, see [Updating the version](#updating-the-version). Build again after changing it: `flutter install` installs the last APK as it is.
 *   **`INSTALL_FAILED_UPDATE_INCOMPATIBLE`**: the installed app was signed with another key. Uninstalling it also removes its downloads and settings, so look for the right `android/key.properties` first.
-*   **`env.g.dart` or `*.g.dart` not found**: run `tool/setup` again.
+*   **`*.g.dart` not found**: run `tool/setup` again.
 *   **A dependency changed after a `git pull`**: run `flutter pub get`. Versions are locked by `pubspec.lock`, commit it when you upgrade a package on purpose.
 
 ---

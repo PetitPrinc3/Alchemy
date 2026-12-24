@@ -1,10 +1,10 @@
-group = 'definitely.not.deezer.surfaces'
+group = 'io.github.petitprinc3.alchemy.surfaces'
 version = '1.0'
 
 apply plugin: 'com.android.library'
 
 android {
-    namespace 'definitely.not.deezer.surfaces'
+    namespace 'io.github.petitprinc3.alchemy.surfaces'
     compileSdk 36
 
     compileOptions {

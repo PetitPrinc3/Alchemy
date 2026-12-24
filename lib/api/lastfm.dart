@@ -4,7 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 import 'http_client.dart';
-import '../utils/env.dart';
+import '../utils/service_keys.dart';
 
 /// Minimal Last.fm client: log in and scrobble, which is all Alchemy needs.
 /// https://www.last.fm/api
@@ -30,8 +30,8 @@ class LastFm {
         'method': 'auth.getMobileSession',
         'username': username,
         'authToken': _md5(username + passwordHash),
-        'api_key': Env.lastFmApiKey,
-      }, Env.lastFmApiSecret),
+        'api_key': ServiceKey.lastFmApiKey.value,
+      }, ServiceKey.lastFmApiSecret.value),
     );
     final Map<String, dynamic> body = _check(await httpClient.get(uri));
     return LastFm._(username, passwordHash, body['session']['key'] as String);
@@ -49,9 +49,9 @@ class LastFm {
       'track': track,
       if (album != null && album.isNotEmpty) 'album': album,
       'timestamp': '${(date ?? DateTime.now()).millisecondsSinceEpoch ~/ 1000}',
-      'api_key': Env.lastFmApiKey,
+      'api_key': ServiceKey.lastFmApiKey.value,
       'sk': _sessionKey,
-    }, Env.lastFmApiSecret);
+    }, ServiceKey.lastFmApiSecret.value);
     _check(await httpClient.post(_uri(), body: {...params, 'format': 'json'}));
   }
 

@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:alchemy/utils/spotify_page.dart';
+import 'package:alchemy/exports/spotify_page.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 String page(Map<String, dynamic> entity) => '''

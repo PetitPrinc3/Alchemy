@@ -200,14 +200,8 @@ class _LyricsScreenState extends State<LyricsScreen> {
       );
 
   String _source(Lyrics lyrics) {
-    final String? name = switch (lyrics.provider) {
-      LyricsProvider.DEEZER => 'Deezer',
-      LyricsProvider.LRCLIB => 'LRCLib',
-      LyricsProvider.LYRICFIND => 'LyricFind',
-      _ => null,
-    };
     return [
-      if (name != null) 'Lyrics from %s'.i18n.replaceFirst('%s', name),
+      'Lyrics from %s'.i18n.replaceFirst('%s', 'LRCLIB'),
       if (lyrics.writers?.isNotEmpty ?? false) lyrics.writers!,
     ].join('\n');
   }

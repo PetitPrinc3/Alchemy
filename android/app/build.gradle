@@ -28,8 +28,9 @@ if (flutterVersionName == null) {
 }
 
 android {
-    namespace 'definitely.not.deezer'
-    compileSdk 36
+    namespace 'io.github.petitprinc3.alchemy'
+    // The one of InnerTubeX, or a higher one
+    compileSdk 37
     // No native code is built here: the NDK only strips prebuilt .so files, so
     // use the one Flutter already installs instead of a second multi-GB download.
     ndkVersion flutter.ndkVersion
@@ -46,7 +47,10 @@ android {
     defaultConfig {
         // You can update the following values to match your application needs.
         // For more information, see: https://docs.flutter.dev/deployment/android#reviewing-the-gradle-build-configuration.
-        applicationId "definitely.not.deezer"
+        // The name of the app for Android. Version 2 was "definitely.not.deezer": this one plays
+        // from YouTube the way NewPipe does, and is not a pipe either. With another name, it
+        // would be another app, which starts with an empty library.
+        applicationId "ceci.nest.pas.une.pipe"
         minSdk flutter.minSdkVersion
         targetSdk 35
         versionCode flutterVersionCode.toInteger()
@@ -85,6 +89,18 @@ android {
         disable 'InvalidPackage'
     }
 
+    packaging {
+        resources {
+            // Notes of the Java libraries, which several of them carry under the same name
+            excludes += [
+                'META-INF/versions/9/OSGI-INF/MANIFEST.MF',
+                'META-INF/{AL2.0,LGPL2.1}',
+                'META-INF/DEPENDENCIES',
+                'META-INF/INDEX.LIST',
+            ]
+        }
+    }
+
     sourceSets {
         main.jniLibs.srcDirs = ['libs']
     }
@@ -99,7 +115,11 @@ dependencies {
     implementation 'net.jthink:jaudiotagger:2.2.5'
     implementation 'org.nanohttpd:nanohttpd:2.3.1'
     implementation 'androidx.documentfile:documentfile:1.0.1'
-    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
+    // Finds the audio on YouTube, as in the NewPipe app. GPL-3.0-or-later.
+    // Its version is in android/gradle.properties, with the one of InnerTubeX.
+    implementation "com.github.TeamNewPipe:NewPipeExtractor:$newPipeExtractorVersion"
+    // The extractor needs java.nio on Android 12 and older
+    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.5'
 }
 
 flutter {

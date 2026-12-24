@@ -15,17 +15,9 @@ enum OfflineReason {
   /// Airplane mode, no signal...
   noNetwork,
 
-  /// Connected to something, but Deezer does not answer: hotel Wi-Fi, tunnel...
+  /// Connected to something, but nothing answers: hotel Wi-Fi, tunnel...
   unreachable,
-
-  /// The network works, but the session was refused
-  signedOut,
-
-  /// Used without an account, for the music of the phone
-  noAccount,
 }
-
-enum SignInResult { success, refused, failed }
 
 /// Request made while offline: refused at once instead of waiting for a timeout.
 class OfflineException implements Exception {
@@ -35,7 +27,7 @@ class OfflineException implements Exception {
   String toString() => 'The app is offline';
 }
 
-/// Knows at any time whether the account can be reached.
+/// Knows at any time whether the network works.
 ///
 /// It used to be decided once, at startup: losing the network left every screen
 /// waiting for a timeout, and getting it back changed nothing until the next
@@ -45,7 +37,6 @@ class NetworkMonitor extends ChangeNotifier {
   NetworkMonitor({
     required this.hasInterface,
     required this.canReach,
-    required this.signIn,
     this.interfaceChanges = const Stream.empty(),
     this.firstRetry = const Duration(seconds: 5),
     this.lastRetry = const Duration(minutes: 2),
@@ -56,18 +47,16 @@ class NetworkMonitor extends ChangeNotifier {
 
   /// Whether the server answers, checked with a short timeout
   final Future<bool> Function() canReach;
-  final Future<SignInResult> Function() signIn;
   final Stream<void> interfaceChanges;
   final Duration firstRetry;
   final Duration lastRetry;
 
-  /// Called each time the account becomes reachable, first time included
+  /// Called each time the network is back, first time included
   final List<FutureOr<void> Function()> onOnline = [];
 
   bool? _isOnline;
   bool _isForced = false;
   bool _isStarted = false;
-  bool _isSignedIn = false;
   OfflineReason _reason = OfflineReason.none;
   StreamSubscription<void>? _changes;
   Timer? _retry;
@@ -93,32 +82,10 @@ class NetworkMonitor extends ChangeNotifier {
     return check();
   }
 
-  /// Nobody to connect to: only what is on the device, until [start].
-  void startWithoutAccount() {
-    _isStarted = false;
-    _set(OfflineReason.noAccount);
-  }
-
   /// Turns the offline mode on or off by hand.
   Future<void> setForced(bool value) {
     _isForced = value;
     return check();
-  }
-
-  /// The session was replaced: sign in again at the next check.
-  void forgetSession() => _isSignedIn = false;
-
-  /// The user logged out: nothing is known, and nothing is tried, until
-  /// [start].
-  void reset() {
-    _retry?.cancel();
-    _isStarted = false;
-    _isForced = false;
-    _isSignedIn = false;
-    _isOnline = null;
-    _reason = OfflineReason.none;
-    _attempts = 0;
-    notifyListeners();
   }
 
   /// A request failed for a network reason. Tells a real outage from a hiccup.
@@ -154,17 +121,7 @@ class NetworkMonitor extends ChangeNotifier {
   Future<OfflineReason> _findReason() async {
     if (_isForced) return OfflineReason.forced;
     if (!await hasInterface()) return OfflineReason.noNetwork;
-    if (!await canReach()) return OfflineReason.unreachable;
-    if (_isSignedIn) return OfflineReason.none;
-    switch (await signIn()) {
-      case SignInResult.success:
-        _isSignedIn = true;
-        return OfflineReason.none;
-      case SignInResult.refused:
-        return OfflineReason.signedOut;
-      case SignInResult.failed:
-        return OfflineReason.unreachable;
-    }
+    return await canReach() ? OfflineReason.none : OfflineReason.unreachable;
   }
 
   void _set(OfflineReason reason) {

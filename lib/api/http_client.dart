@@ -22,6 +22,13 @@ final http.Client httpClient = _AppClient(
   const Duration(seconds: 25),
 );
 
+/// Nothing was reached. Asking again, or someone else, would not help.
+bool isNetworkFailure(Object e) =>
+    e is TimeoutException ||
+    e is IOException ||
+    e is http.ClientException ||
+    e is OfflineException;
+
 class _AppClient extends http.BaseClient {
   _AppClient(this._inner, this._timeout);
 
@@ -34,9 +41,7 @@ class _AppClient extends http.BaseClient {
     try {
       return await _inner.send(request).timeout(_timeout);
     } catch (e) {
-      if (e is TimeoutException || e is IOException || e is http.ClientException) {
-        onRequestFailed?.call();
-      }
+      if (isNetworkFailure(e)) onRequestFailed?.call();
       rethrow;
     }
   }

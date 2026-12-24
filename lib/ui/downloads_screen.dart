@@ -78,7 +78,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   static const Set<DownloadState> _failedStates = {
     DownloadState.ERROR,
-    DownloadState.DEEZER_ERROR,
+    DownloadState.UNAVAILABLE,
   };
 
   @override
@@ -208,11 +208,11 @@ class DownloadTile extends StatelessWidget {
 
   String get _subtitle => switch (download.state) {
         DownloadState.DOWNLOADING =>
-          '${formatSize(download.received ?? 0)} / ${formatSize(download.filesize ?? 0)}',
+          '${formatSize(download.received)} / ${formatSize(download.size)}',
         DownloadState.POST => 'Post processing...'.i18n,
-        DownloadState.DEEZER_ERROR => 'Not available on Deezer'.i18n,
+        DownloadState.UNAVAILABLE => 'No longer available'.i18n,
         DownloadState.ERROR => 'Failed'.i18n,
-        _ => (download.private ?? false) ? 'Offline'.i18n : 'External'.i18n,
+        _ => download.isPrivate ? 'Offline'.i18n : 'External'.i18n,
       };
 
   Future<void> _remove(BuildContext context) async {
@@ -230,7 +230,7 @@ class DownloadTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool hasFailed = download.state == DownloadState.ERROR ||
-        download.state == DownloadState.DEEZER_ERROR;
+        download.state == DownloadState.UNAVAILABLE;
     return MediaRow(
       image: ImageDetails(fullUrl: download.image),
       title: download.title ?? '',
@@ -257,7 +257,7 @@ class DownloadTile extends StatelessWidget {
                 size: 20,
                 color: Theme.of(context).primaryColor,
               ),
-            DownloadState.ERROR || DownloadState.DEEZER_ERROR => Icon(
+            DownloadState.ERROR || DownloadState.UNAVAILABLE => Icon(
                 LineIcons.warning,
                 size: 20,
                 color: Theme.of(context).colorScheme.error,

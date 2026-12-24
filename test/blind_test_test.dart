@@ -16,11 +16,11 @@ void main() {
     for (final BlindTestSubType type in BlindTestSubType.values) {
       final questions = makeBlindQuestions(tracks, type, Random(3));
       expect(questions.length, 10);
-      expect(questions.map((q) => q.track!.id).toSet().length, 10);
+      expect(questions.map((q) => q.track.id).toSet().length, 10);
       for (final BlindQuestion q in questions) {
         expect(q.choices.length, 4);
         expect(q.choices.map((t) => t.id).toSet().length, 4);
-        expect(q.choices.any((t) => t.id == q.track!.id), true);
+        expect(q.choices.any((t) => t.id == q.track.id), true);
       }
     }
   });

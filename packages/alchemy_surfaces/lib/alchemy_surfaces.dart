@@ -63,10 +63,14 @@ class AlchemySurfaces {
   /// `next`, `love`, `loved` or `flow`. What is asked to the assistant comes as
   /// `search:` followed by the words.
   ///
+  /// [onFind] when the player reaches a track of another service: gives its id on
+  /// YouTube Music, or null if it is not there.
+  ///
   /// Call it once the player can answer: what was tapped before comes then.
   Future<void> listen({
     required void Function(String screen) onOpen,
     required Future<void> Function(String command) onCommand,
+    required Future<String?> Function(String id) onFind,
   }) async {
     _channel.setMethodCallHandler((call) async {
       switch (call.method) {
@@ -74,6 +78,8 @@ class AlchemySurfaces {
           onOpen(call.arguments as String);
         case 'command':
           await onCommand(call.arguments as String);
+        case 'find':
+          return await onFind(call.arguments as String);
       }
     });
     final String? first = await _channel.invokeMethod<String>('ready');
@@ -85,8 +91,7 @@ class AlchemySurfaces {
       _channel.invokeMethod('update', snapshot?._toMap());
 
   /// Local server that the player reads from.
-  Future<void> startServer(String? account) =>
-      _channel.invokeMethod('startServer', account);
+  Future<void> startServer() => _channel.invokeMethod('startServer');
 
   /// Asks the launcher to add a widget: `player` or `shortcuts`. False if the
   /// launcher cannot, in which case the user adds it by hand.

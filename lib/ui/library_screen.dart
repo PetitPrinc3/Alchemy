@@ -2,29 +2,32 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
-import 'package:logging/logging.dart';
 
-import '../api/cache.dart';
-import '../api/deezer.dart';
 import '../api/definitions.dart';
+import '../api/library_finder.dart';
+import '../api/listening.dart';
+import '../api/made_lists.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
 import '../api/phone_library.dart';
+import '../api/user_library.dart';
 import '../fonts/line_icons.dart';
 import '../main.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
-import '../utils/network.dart';
 import 'components.dart';
 import 'details_screens.dart';
 import 'downloaded_screen.dart';
 import 'elements.dart';
 import 'library.dart';
+import 'made_cover.dart';
 import 'menu.dart';
 import 'phone_screen.dart';
+import 'recap_screen.dart';
 import 'theme.dart';
 import 'tiles.dart';
+import 'versions_screen.dart';
 
 class LibraryScreen extends StatefulWidget {
   const LibraryScreen({super.key});
@@ -40,7 +43,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   _Kind _kind = _Kind.playlists;
   bool _isSearching = false;
-  List<Track> _topTracks = cache.topTracks;
+  List<Track> _topTracks = musicLibrary.topTracks();
   DateTime _lastLoad = DateTime.now();
 
   /// Changes to read the current list again
@@ -53,7 +56,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
     selectedTab.addListener(_onTabSelected);
     network.addListener(_refreshLater);
     musicLibrary.addListener(_refreshLater);
-    _loadTopTracks();
   }
 
   @override
@@ -67,22 +69,11 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   Future<void> _refresh() async {
     _lastLoad = DateTime.now();
-    if (mounted) setState(() => _version++);
-    await _loadTopTracks();
-    await cache.save();
-  }
-
-  Future<void> _loadTopTracks() async {
-    if (!await isConnected()) return;
-    try {
-      final List<Track>? tracks = await deezerAPI.userTracks();
-      if (tracks == null || tracks.isEmpty) return;
-      final List<Track> complete = await deezerAPI.completeTracks(tracks);
-      cache.topTracks = complete;
-      if (mounted) setState(() => _topTracks = complete);
-    } catch (e) {
-      Logger.root.info('Top tracks not loaded: $e');
-    }
+    if (!mounted) return;
+    setState(() {
+      _version++;
+      _topTracks = musicLibrary.topTracks();
+    });
   }
 
   /// Something was loved or created elsewhere: catch up, without rush.
@@ -106,8 +97,6 @@ class _LibraryScreenState extends State<LibraryScreen> {
       _refresh();
     }
   }
-
-  static bool get _hasAccount => network.reason != OfflineReason.noAccount;
 
   Future<void> _shuffleLoved() async {
     try {
@@ -173,15 +162,10 @@ class _LibraryScreenState extends State<LibraryScreen> {
                           sign: LineIcons.heart_fill,
                           title: 'Favorites'.i18n,
                           subtitle: describeTracks(
-                              _hasAccount
-                                  ? cache.libraryTracks?.length ?? 0
-                                  : phoneLibrary.favorites.trackCount,
-                              null),
+                              userLibrary.count(LibraryKind.tracks), null),
                           onTap: () => push(
                             context,
-                            PlaylistDetails(_hasAccount
-                                ? Playlist(id: cache.favoritesPlaylistId)
-                                : phoneLibrary.favorites),
+                            PlaylistDetails(userLibrary.favorites),
                           ),
                           onShuffle: _shuffleLoved,
                         ),
@@ -260,7 +244,38 @@ class _LibraryScreenState extends State<LibraryScreen> {
             onTap: () => push(context, const PhoneScreen()),
           ),
         ),
-        if (_topTracks.isNotEmpty)
+        ListenableBuilder(
+          listenable: waiting,
+          builder: (context, _) {
+            final int missing = userLibrary.missingIds.length;
+            return missing == 0
+                ? const SizedBox.shrink()
+                : MediaRow(
+                    image: null,
+                    size: 56,
+                    height: 72,
+                    cover: SignCover(
+                      icon: LineIcons.search,
+                      color: AlchemyPalette.of(context).raised,
+                      iconColor: AlchemyPalette.of(context).text,
+                    ),
+                    title: 'Tracks not found'.i18n,
+                    subtitle: describeTracks(missing, null),
+                    onTap: () => push(context, const MissingTracksScreen()),
+                  );
+          },
+        ),
+        if (listening.years.isNotEmpty)
+          MediaRow(
+            image: null,
+            size: 56,
+            height: 72,
+            cover: MadeCover(MadeLists.topOf(listening.years.first), size: 56),
+            title: 'My year in music'.i18n,
+            subtitle: 'Hours, artists, tracks'.i18n,
+            onTap: () => push(context, const RecapScreen()),
+          )
+        else if (_topTracks.isNotEmpty)
           MediaRow(
             image: null,
             size: 56,

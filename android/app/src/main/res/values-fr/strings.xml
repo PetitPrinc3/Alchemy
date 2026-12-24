@@ -23,4 +23,10 @@
     <string name="downloads_done_title">Téléchargements terminés</string>
     <string name="downloads_pause">Pause</string>
     <string name="downloads_resume">Reprendre</string>
+    <string name="episodes_channel">Nouveaux épisodes</string>
+    <string name="episodes_channel_description">Des podcasts que vous avez choisis</string>
+    <string name="episodes_play">Écouter</string>
+    <string name="updates_channel">Nouvelles versions d’Alchemy</string>
+    <string name="updates_title">Alchemy %1$s est sortie</string>
+    <string name="updates_text">Touchez pour voir les nouveautés</string>
 </resources>

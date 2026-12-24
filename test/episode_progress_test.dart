@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:alchemy/api/definitions.dart';
 import 'package:alchemy/api/episode_progress.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -107,5 +108,43 @@ void main() {
     final EpisodeProgress next = open();
     await next.ready;
     expect(next.startOf('a'), Duration.zero);
+  });
+
+  test('those left unfinished can be shown, the last one first', () async {
+    ShowEpisode episode(String id) => ShowEpisode(
+      id: id,
+      title: 'Episode $id',
+      description: 'long ' * 1000,
+      url: 'https://pod.example/$id.mp3',
+      show: Show(id: 'pod_1', name: 'Grand Angle', feed: 'https://f'),
+    );
+    for (final String id in ['a', 'b', 'c']) {
+      progress.save(id, const Duration(minutes: 5), hour,
+          about: () => episode(id));
+      await Future<void>.delayed(const Duration(milliseconds: 3));
+    }
+    progress.save('a', const Duration(minutes: 9), hour,
+        about: () => throw StateError('already known'));
+    progress.finish('b', hour);
+    expect([for (final (e, _) in progress.started()) e.id], ['a', 'c']);
+
+    // From before the app remembered what they are
+    await Future<void>.delayed(const Duration(milliseconds: 3));
+    progress.save('d', const Duration(minutes: 5), hour);
+    expect(progress.started().length, 2);
+    progress.describe(episode('d'), episode('d').show!);
+    progress.describe(episode('never opened'), Show(id: 'pod_1'));
+    await progress.flush();
+
+    final EpisodeProgress next = open();
+    await next.ready;
+    expect([for (final (e, _) in next.started()) e.title],
+        ['Episode d', 'Episode a', 'Episode c']);
+    final (ShowEpisode first, Show show) = next.started().first;
+    expect(show.name, 'Grand Angle');
+    expect(first.url, 'https://pod.example/d.mp3');
+    expect(first.description!.length < 1600, true);
+    next.restart('d');
+    expect(next.started().length, 2);
   });
 }

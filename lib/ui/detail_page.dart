@@ -128,6 +128,9 @@ class PanelColors {
 /// stays on the left and only the list scrolls.
 class DetailPage extends StatefulWidget {
   final ImageDetails? image;
+
+  /// Takes the place of the image, at the size it is given
+  final Widget Function(double size)? cover;
   final bool isRound;
 
   /// The favorites: gold, with a heart as a cover
@@ -161,6 +164,7 @@ class DetailPage extends StatefulWidget {
     required this.onMore,
     required this.onRefresh,
     required this.slivers,
+    this.cover,
     this.isRound = false,
     this.isLoved = false,
     this.subtitle,
@@ -303,6 +307,9 @@ class _DetailPageState extends State<DetailPage> {
 
   Widget _coverImage(double size) {
     if (widget.isLoved) return LovedCover(size: size);
+    if (widget.cover case final Widget Function(double) cover) {
+      return cover(size);
+    }
     return GestureDetector(
       onTap: widget.image?.full == null
           ? null

@@ -10,7 +10,7 @@ Show _podcast(int count) => Show(
       name: 'Grand Angle',
       authors: 'Radio',
       description: 'About sounds. ' * 40,
-      image: ImageDetails.fromPrivateString('hash', type: 'talk'),
+      image: ImageDetails(fullUrl: 'https://example.com/cover.jpg'),
       episodes: [
         for (int i = 0; i < count; i++)
           ShowEpisode(

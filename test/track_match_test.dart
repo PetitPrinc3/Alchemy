@@ -115,7 +115,7 @@ void main() {
     expect(asked,
         ['Beyoncé Halo radio edit', 'Beyoncé Halo', 'Halo']);
     asked.clear();
-    expect(await finder.findTrack(song('Halo (Remastered)', 'Beyoncé')), '42');
+    expect((await finder.findTrack(song('Halo (Remastered)', 'Beyoncé')))?.id, '42');
     expect(asked, ['Beyoncé Halo', 'Halo']);
     expect(await finder.findAlbum(song('Halo', 'Beyoncé')), null);
   });

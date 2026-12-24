@@ -12,7 +12,7 @@ void main() {
 
   late Directory directory;
   late OfflineLibrary library;
-  String database() => '${directory.path}/offline2.db';
+  String database() => '${directory.path}/offline.db';
 
   Track track(String id, String title,
           {String album = '1', List<String> artists = const ['27']}) =>
@@ -20,11 +20,12 @@ void main() {
         id: id,
         title: title,
         duration: const Duration(seconds: 200),
-        trackNumber: int.parse(id) % 100,
+        trackNumber: int.parse(id.substring(id.length - 2)),
         album: Album(id: album, title: 'Album $album', tracks: [Track(id: id)]),
         artists: [for (final a in artists) Artist(id: a, name: 'Artist $a')],
-        image: ImageDetails.fromPrivateString('hash$album'),
-        lyrics: LyricsFull(id: 'l$id', unsyncedLyrics: 'La la la'),
+        image: ImageDetails(
+            fullUrl: 'https://lh3.googleusercontent.com/$album=w1000-h1000'),
+        lyrics: Lyrics(id: 'l$id', unsyncedLyrics: 'La la la'),
       );
 
   void file(String id) => File('${directory.path}/$id').writeAsStringSync('x');
@@ -50,7 +51,8 @@ void main() {
     expect(saved.title, 'Halo');
     expect(saved.album?.title, 'Album 1');
     expect(saved.artistString, 'Artist 27, Artist 312');
-    expect(saved.image?.imageHash, 'hash1');
+    expect(saved.image?.full, endsWith('/1=w1000-h1000'));
+    expect(saved.image?.thumb, endsWith('/1=w180-h180'));
     expect(saved.lyrics, null); // Not loaded with the list
     expect((await library.lyrics('101'))?.unsyncedLyrics, 'La la la');
     expect(library.hasTrack('101'), true);
@@ -128,18 +130,36 @@ void main() {
   });
 
   test('repairs itself from the files', () async {
-    await save(track('101', 'Gone'));
-    await save(track('102', 'Here'));
-    File('${directory.path}/101').deleteSync();
-    file('555'); // Downloaded while the app was closed
+    await save(track('dQw4w9WgX01', 'Gone'));
+    await save(track('_-w4w9WgX02', 'Here'));
+    File('${directory.path}/dQw4w9WgX01').deleteSync();
+    // Downloaded while the app was closed
+    file('abcdefghi55');
+    file('ep_0123456789abcdef0123');
+    // Something else
+    file('12.part');
     file('download.log');
-    expect(await library.reconcile(), ['555']);
-    expect(library.hasTrack('101'), false);
-    expect(library.hasTrack('102'), true);
+    expect((await library.reconcile()).toSet(),
+        {'abcdefghi55', 'ep_0123456789abcdef0123'});
+    expect(library.hasTrack('dQw4w9WgX01'), false);
+    expect(library.hasTrack('_-w4w9WgX02'), true);
     // The file comes back, for instance with the SD card
-    file('101');
-    expect(await library.reconcile(), ['555']);
-    expect(library.hasTrack('101'), true);
+    file('dQw4w9WgX01');
+    expect((await library.reconcile()).length, 2);
+    expect(library.hasTrack('dQw4w9WgX01'), true);
+  });
+
+  test('an artist without a page keeps their name', () async {
+    await save(Track(
+      id: 'abcdefghi01',
+      title: 'Alone',
+      album: Album(id: '1', title: 'Album'),
+      artists: [Artist(name: 'Nobody, really')],
+    ));
+    final Track saved = (await library.tracks()).single;
+    expect(saved.artistString, 'Nobody, really');
+    expect((await library.artist(saved.artists!.single.id!))?.topTracks.length,
+        1);
   });
 
   test('podcasts keep their show, cover included', () async {
@@ -155,35 +175,6 @@ void main() {
     await library.removeEpisodes(['77']);
     expect(await library.shows(), isEmpty);
     expect(hasFile('77'), false);
-  });
-
-  test('opens the database of the previous version', () async {
-    await library.close();
-    final Database old = await openDatabase('${directory.path}/old.db',
-        version: 1, onCreate: (db, _) async {
-      await db.execute(
-          'CREATE TABLE Tracks (id TEXT PRIMARY KEY, title TEXT, album TEXT, artists TEXT, duration INTEGER, image TEXT, trackNumber INTEGER, offline INTEGER, lyrics TEXT, favorite INTEGER, diskNumber INTEGER, explicit INTEGER, fallback INTEGER)');
-      await db.execute(
-          'CREATE TABLE Albums (id TEXT PRIMARY KEY, title TEXT, artists TEXT, tracks TEXT, image TEXT, fans INTEGER, offline INTEGER, library INTEGER, type INTEGER, releaseDate TEXT)');
-      await db.execute(
-          'CREATE TABLE Artists (id TEXT PRIMARY KEY, name TEXT, albums TEXT, topTracks TEXT, image TEXT, fans INTEGER, hasNextPage INTEGER, offline INTEGER, library INTEGER, radio INTEGER)');
-      await db.execute(
-          'CREATE TABLE Playlists (id TEXT PRIMARY KEY, title TEXT, tracks TEXT, image TEXT, duration INTEGER, userId TEXT, userName TEXT, fans INTEGER, library INTEGER, description TEXT)');
-      await db.execute('CREATE TABLE Shows (id TEXT PRIMARY KEY, name TEXT)');
-      await db.execute('CREATE TABLE Episodes (id TEXT PRIMARY KEY, showId TEXT)');
-      await db.insert('Tracks', {'id': '1', 'title': 'Old', 'offline': 1,
-          'album': '3', 'artists': '27', 'lyrics': 'null', 'duration': 10});
-      await db.insert('Albums', {'id': '3', 'title': 'Old album', 'artists': '',
-          'tracks': '', 'type': -1, 'offline': 0});
-    });
-    await old.close();
-    library = OfflineLibrary();
-    await library.open('${directory.path}/old.db', directory.path);
-    final Track saved = (await library.tracks()).single;
-    expect(saved.album?.title, 'Old album');
-    expect(await library.lyrics('1'), null);
-    expect((await library.albums(withPartial: true)).single.type,
-        AlbumType.ALBUM);
   });
 
   test('a large library is quick to read and search', () async {

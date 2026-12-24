@@ -7,13 +7,9 @@ import 'package:logging/logging.dart';
 
 import '../api/blind_questions.dart';
 import '../api/blind_test.dart';
-import '../api/cache.dart';
-import '../api/deezer.dart';
 import '../api/definitions.dart';
-import '../api/phone_library.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
-import '../settings.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
 import 'components.dart';
@@ -117,42 +113,18 @@ class BlindTestChoiceScreen extends StatefulWidget {
 }
 
 class _BlindTestChoiceScreenState extends State<BlindTestChoiceScreen> {
-  BlindTestRanking? _ranking;
-
   @override
   void initState() {
     super.initState();
     GetIt.I<AudioPlayerHandler>().pause();
-    _loadRanking();
-  }
-
-  bool get _isOfficial =>
-      settings.blindTestType == BlindTestType.DEEZER &&
-      !network.isOffline &&
-      !PhoneLibrary.owns(widget.playlist.id);
-
-  Future<void> _loadRanking() async {
-    if (!_isOfficial) return;
-    try {
-      final BlindTestRanking? ranking =
-          await BlindTestGame.of(widget.playlist, BlindTestSubType.TRACKS)
-              .ranking();
-      if (mounted) setState(() => _ranking = ranking);
-    } catch (e) {
-      Logger.root.info('Ranking not loaded: $e');
-    }
   }
 
   void _start(BlindTestSubType type) =>
       Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
           builder: (context) => BlindTestScreen(type, widget.playlist)));
 
-  int _bestOnDevice(BlindTestSubType type) =>
-      cache.blindTestScores['${widget.playlist.id}_${type.name}'] ?? 0;
-
   String? _bestOf(BlindTestSubType type) {
-    if (_isOfficial) return null;
-    final int best = _bestOnDevice(type);
+    final int best = BlindTestGame.bestScore(widget.playlist, type);
     return best == 0 ? null : '${'Best score'.i18n} : $best';
   }
 
@@ -164,20 +136,6 @@ class _BlindTestChoiceScreenState extends State<BlindTestChoiceScreen> {
           children: [
             const Spacer(),
             Cover(widget.playlist.image, size: 200),
-            if (_ranking != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 20),
-                child: Text(
-                  [
-                    '${'Best score'.i18n} : ${_ranking!.best}',
-                    if (_ranking!.rank != null) '#${_ranking!.rank}',
-                  ].join('   '),
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
             const Spacer(),
             Text('Choose your game'.i18n, style: displayStyle(19)),
             const SizedBox(height: 4),
@@ -227,7 +185,7 @@ class BlindTestScreen extends StatefulWidget {
 class _BlindTestScreenState extends State<BlindTestScreen>
     with WidgetsBindingObserver {
   final AudioPlayerHandler _player = GetIt.I<AudioPlayerHandler>();
-  late final BlindTestGame _game = BlindTestGame.of(widget.playlist, widget.type);
+  late final BlindTestGame _game = BlindTestGame(widget.playlist, widget.type);
   int _index = 0;
   bool _isReady = false;
   String? _error;
@@ -340,16 +298,9 @@ class _BlindTestScreenState extends State<BlindTestScreen>
     _clock?.cancel();
     setState(() => _given = id);
     HapticFeedback.selectionClick();
-    try {
-      final String good = await _game.answer(_question, id, left);
-      if (!mounted) return;
-      setState(() => _good = good);
-      await Future<void>.delayed(const Duration(milliseconds: 1300));
-      if (mounted) await _next();
-    } catch (e) {
-      Logger.root.warning('Answer refused: $e');
-      _fail('Please check your connection and try again later...'.i18n);
-    }
+    setState(() => _good = _game.answer(_question, id, left));
+    await Future<void>.delayed(const Duration(milliseconds: 1300));
+    if (mounted) await _next();
   }
 
   Future<void> _next() async {
@@ -493,7 +444,7 @@ class _BlindTestScreenState extends State<BlindTestScreen>
         padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 10),
         child: Column(
           children: [
-            Cover(artist?.image, size: 88, isRound: true),
+            Cover(artist?.image ?? choice.image, size: 88, isRound: true),
             const SizedBox(height: 10),
             Text(
               artist?.name ?? '',
@@ -521,10 +472,10 @@ class BlindTestResults extends StatefulWidget {
 }
 
 class _BlindTestResultsState extends State<BlindTestResults> {
-  BlindTestRanking? _ranking;
-  late List<Track> _tracks = [
+  late int _best = BlindTestGame.bestScore(_game.playlist, _game.type);
+  late final List<Track> _tracks = [
     for (final BlindQuestion question in widget.game.questions)
-      if (question.track != null) question.track!,
+      question.track,
   ];
 
   BlindTestGame get _game => widget.game;
@@ -532,34 +483,13 @@ class _BlindTestResultsState extends State<BlindTestResults> {
   @override
   void initState() {
     super.initState();
-    _finish();
-    _completeTracks();
-  }
-
-  Future<void> _finish() async {
-    try {
-      final BlindTestRanking ranking = await _game.finish();
-      if (mounted) setState(() => _ranking = ranking);
-    } catch (e) {
-      Logger.root.warning('Score not saved: $e');
-    }
-  }
-
-  /// The official game only gives names, which is not enough to play them.
-  Future<void> _completeTracks() async {
-    if (_game is LocalGame || !await isConnected()) return;
-    try {
-      final List<Track> tracks = await deezerAPI.completeTracks(_tracks);
-      if (mounted && tracks.isNotEmpty) setState(() => _tracks = tracks);
-    } catch (e) {
-      Logger.root.info('Played tracks not completed: $e');
-    }
+    _game.finish().then((best) {
+      if (mounted) setState(() => _best = best);
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final AlchemyPalette palette = AlchemyPalette.of(context);
-    final BlindTestRanking? ranking = _ranking;
     final int most = _game.questions.length * maxBlindPoints;
     return _GamePage(
       title: _game.playlist.title ?? '',
@@ -582,40 +512,11 @@ class _BlindTestResultsState extends State<BlindTestResults> {
           Text(
             [
               'points'.i18n,
-              if (ranking != null && ranking.best > 0)
-                '${'Best score'.i18n} : ${ranking.best}',
+              if (_best > 0) '${'Best score'.i18n} : $_best',
             ].join('   '),
             textAlign: TextAlign.center,
             style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
           ),
-          if (ranking?.top.isNotEmpty ?? false)
-            Group(
-              title: 'Leaderboard'.i18n,
-              note: ranking!.rank == null
-                  ? null
-                  : 'You are number %s out of %s.'
-                      .i18n
-                      .replaceFirst('%s', '${ranking.rank}')
-                      .replaceFirst('%s', '${ranking.players ?? '?'}'),
-              children: [
-                for (final (int i, (String name, int score))
-                    in ranking.top.indexed)
-                  GroupRow(
-                    leading: SizedBox(
-                      width: 28,
-                      child: Text(
-                        '${i + 1}',
-                        style: displayStyle(
-                          16,
-                          color: i == 0 ? AlchemyColors.gold : palette.text,
-                        ),
-                      ),
-                    ),
-                    title: name,
-                    value: '$score',
-                  ),
-              ],
-            ),
           SectionTitle('Played tracks'.i18n),
           for (final (int i, Track track) in _tracks.indexed)
             TrackTile(

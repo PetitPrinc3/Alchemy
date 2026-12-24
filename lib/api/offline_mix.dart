@@ -2,19 +2,23 @@ import 'dart:math';
 
 import 'definitions.dart';
 
-/// Makes mixes out of what is on the device.
+/// Makes mixes out of what is on the device, or of what YouTube Music gives.
 ///
-/// Not a plain shuffle: tracks you love or used to play come up more often, those
-/// just heard wait their turn, and an artist never plays twice in a row unless
-/// there is nothing else.
+/// Not a plain shuffle: tracks you love or used to play come up more often, and
+/// so do the artists you like. Those just heard wait their turn, and an artist
+/// never plays twice in a row unless there is nothing else.
 class OfflineMix {
   OfflineMix({
     required this.isLoved,
+    this.taste,
     this.history = const [],
     Random? random,
   }) : _random = random ?? Random();
 
   final bool Function(Track track) isLoved;
+
+  /// How much its artists are liked, between 0 and 1
+  final double Function(Track track)? taste;
 
   /// Ids of the tracks played, latest last
   final List<String> history;
@@ -45,7 +49,10 @@ class OfflineMix {
   }
 
   double _weight(Track track, int plays, bool isRecent) =>
-      (1 + (isLoved(track) ? 1.5 : 0) + min(plays, 10) * 0.2) *
+      (1 +
+          (isLoved(track) ? 1.5 : 0) +
+          min(plays, 10) * 0.2 +
+          (taste?.call(track) ?? 0) * 4) *
       (isRecent ? 0.15 : 1);
 
   /// Tracks of the same artist, then of the artists they play with, then others
@@ -93,5 +100,6 @@ class OfflineMix {
     return out;
   }
 
-  static String? _artistOf(Track track) => track.artists?.firstOrNull?.id;
+  static String? _artistOf(Track track) =>
+      track.artists?.firstOrNull?.name ?? track.artists?.firstOrNull?.id;
 }

@@ -88,9 +88,9 @@ class _DownloadsSettingsState extends State<DownloadsSettings> {
       title: 'Track cover resolution'.i18n,
       selected: settings.albumArtResolution,
       choices: [
-        for (final int i in [400, 800, 1000, 1200, 1400, 1600, 1800])
+        for (final int i in [400, 600, 800, 1000, 1200])
           Choice(i, '$i × $i',
-              subtitle: i > 1200 ? 'Not always available'.i18n : null),
+              subtitle: i > 800 ? 'Not always available'.i18n : null),
       ],
     );
     if (size != null) await _change(() => settings.albumArtResolution = size);
@@ -352,14 +352,8 @@ class _TagSelectionScreenState extends State<TagSelectionScreen> {
     'disc': 'Disc number',
     'albumArtist': 'Album artist',
     'date': 'Date/Year',
-    'label': 'Label',
-    'isrc': 'ISRC',
-    'upc': 'UPC',
     'trackTotal': 'Track total',
-    'bpm': 'BPM',
     'lyrics': 'Unsynchronized lyrics',
-    'genre': 'Genre',
-    'contributors': 'Contributors',
     'art': 'Album art',
   };
 

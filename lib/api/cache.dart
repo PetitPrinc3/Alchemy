@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:json_annotation/json_annotation.dart';
 import 'package:logging/logging.dart';
@@ -6,7 +7,6 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../api/definitions.dart';
-import '../api/phone_library.dart';
 import '../utils/json_file.dart';
 
 part 'cache.g.dart';
@@ -16,41 +16,6 @@ late Cache cache;
 //Cache for miscellaneous things
 @JsonSerializable()
 class Cache {
-  @JsonKey(defaultValue: '')
-  String favoritesPlaylistId = '';
-
-  @JsonKey(defaultValue: [])
-  List<Track> topTracks = [];
-
-  @JsonKey(defaultValue: [])
-  List<Playlist> favoritePlaylists = [];
-
-  @JsonKey(defaultValue: null)
-  Playlist? favortirePlaylist;
-
-  @JsonKey(defaultValue: '')
-  String userName = '';
-
-  @JsonKey(defaultValue: '')
-  String userEmail = '';
-
-  @JsonKey(defaultValue: '')
-  String userSex = '';
-
-  @JsonKey(defaultValue: {})
-  Map<String, dynamic> userPicture = ImageDetails().toJson();
-
-  @JsonKey(defaultValue: null)
-  int? userColor;
-
-  //ID's of tracks that are in library
-  List<String>? libraryTracks = [];
-
-  //Track ID of logged track, to prevent duplicates
-  @JsonKey(includeFromJson: false)
-  @JsonKey(includeToJson: false)
-  String? loggedTrackId;
-
   @JsonKey(defaultValue: [])
   List<Track> recognitionHistory = [];
 
@@ -83,47 +48,21 @@ class Cache {
   @JsonKey(defaultValue: [])
   List<HomePageSection> searchSections = [];
 
+  /// When a new version of the app was last looked for, in milliseconds
+  int? lastUpdateCheck;
+
+  /// The last one that was found
+  String? latestVersion;
+
   //If download threads warning was shown
   @JsonKey(defaultValue: false)
   bool threadsWarning = false;
-
-  //Last time update check
-  @JsonKey(defaultValue: 0)
-  int? lastUpdateCheck;
 
   @JsonKey(includeFromJson: false)
   @JsonKey(includeToJson: false)
   bool wakelock = false;
 
-  Cache({this.libraryTracks});
-
-  //Wrapper to test if track is favorite against cache
-  bool checkTrackFavorite(Track t) =>
-      PhoneLibrary.owns(t.id)
-          ? phoneLibrary.isLoved(t.id)
-          : (t.favorite ?? false) || _libraryIds.contains(t.id);
-
-  void setTrackFavorite(String id, bool isFavorite) {
-    final List<String> ids = libraryTracks ??= [];
-    ids.remove(id);
-    if (isFavorite) ids.add(id);
-  }
-
-  Set<String> _ids = const {};
-  List<String>? _idsSource;
-  int _idsLength = -1;
-
-  /// Asked for each row of every list: not something to search in a list of
-  /// thousands.
-  Set<String> get _libraryIds {
-    final List<String>? source = libraryTracks;
-    if (!identical(source, _idsSource) || source?.length != _idsLength) {
-      _idsSource = source;
-      _idsLength = source?.length ?? -1;
-      _ids = {...?source};
-    }
-    return _ids;
-  }
+  Cache();
 
   //Add to history
   void addToSearchHistory(dynamic item) async {
@@ -147,6 +86,14 @@ class Cache {
     if (item is Playlist) {
       searchHistory!
           .add(SearchHistoryItem(item, SearchHistoryItemType.PLAYLIST));
+    }
+    if (item is Show) {
+      // Without its episodes: there can be thousands
+      final Show show = Show.fromJson(jsonDecode(item.toLightJson()));
+      searchHistory!.add(SearchHistoryItem(show, SearchHistoryItemType.SHOW));
+    }
+    if (item is ShowEpisode) {
+      searchHistory!.add(SearchHistoryItem(item, SearchHistoryItemType.EPISODE));
     }
 
     if (searchHistory!.length > 50) {
@@ -183,8 +130,7 @@ class Cache {
   Future<void> save() => _pendingSave ??=
           Future<void>.delayed(const Duration(milliseconds: 400)).then((_) {
         _pendingSave = null;
-        // `cache` rather than `this`: it is replaced when the user logs out
-        return _file?.write(cache.toJson());
+        return _file?.write(toJson());
       });
 
   //JSON

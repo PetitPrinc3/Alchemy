@@ -14,8 +14,8 @@ String themeName(Themes theme) => switch (theme) {
       Themes.Alchemy => 'Alchemy',
       Themes.Light => 'Light'.i18n,
       Themes.Black => 'Black (AMOLED)'.i18n,
-      Themes.Deezer => 'Deezer',
-      Themes.Spotify => 'Spotify',
+      Themes.Plum => 'Plum'.i18n,
+      Themes.Graphite => 'Graphite'.i18n,
     };
 
 /// The theme is applied at once: the sheet itself shows it.
@@ -270,7 +270,7 @@ class _FontScreenState extends State<FontScreen> {
               itemBuilder: (context, i) => i == shown.length
                   ? const MiniBarSpace()
                   : GroupRow(
-                      title: shown[i] == 'Deezer' ? 'Alchemy' : shown[i],
+                      title: shown[i] == Settings.defaultFont ? 'Alchemy' : shown[i],
                       onTap: () => _choose(shown[i]),
                       trailing: Icon(
                         LineIcons.check,

@@ -6,12 +6,14 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../../api/definitions.dart';
+import '../../api/download.dart';
 import '../../api/offline_library.dart';
 import '../../fonts/line_icons.dart';
 import '../../settings.dart';
 import '../../translations.i18n.dart';
 import '../../utils/export_names.dart';
 import '../components.dart';
+import '../downloads_screen.dart';
 
 /// Copies the downloads to the folder of the user.
 class ExportScreen extends StatefulWidget {
@@ -25,12 +27,11 @@ class _ExportScreenState extends State<ExportScreen> {
   double? _progress;
   String? _result;
 
+  /// What is kept for the offline mode has no tags, in a format that few players
+  /// read: the files of the user are downloaded as such.
   Future<void> _exportTracks() async {
-    final List<Track> tracks = await offlineLibrary.tracks();
-    await _copy([
-      for (final Track track in tracks)
-        (track.id ?? '', () => generateFilename(track)),
-    ]);
+    await downloadManager.exportTracks(await offlineLibrary.tracks());
+    if (mounted) await push(context, const DownloadsScreen());
   }
 
   Future<void> _exportPodcasts() async {

@@ -15,5 +15,5 @@ flutter:
   plugin:
     platforms:
       android:
-        package: definitely.not.deezer.surfaces
+        package: io.github.petitprinc3.alchemy.surfaces
         pluginClass: SurfacesPlugin

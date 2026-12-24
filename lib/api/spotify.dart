@@ -6,11 +6,11 @@ import 'package:logging/logging.dart';
 import 'package:spotify/spotify.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../api/deezer.dart';
+import '../api/catalog.dart';
 import '../api/http_client.dart';
-import '../api/importer.dart';
 import '../settings.dart';
-import '../utils/spotify_page.dart';
+import '../exports/foreign_library.dart';
+import '../exports/spotify_page.dart';
 import '../utils/track_match.dart';
 
 /// Reads Spotify without an account.
@@ -39,40 +39,26 @@ class SpotifyScrapper {
     return SpotifyPage.parse(utf8.decode(response.bodyBytes));
   }
 
-  /// The same track on Deezer, or null if it is not there.
-  static Future<String?> convertTrack(String id) async =>
-      deezerAPI.finder.findTrack((await page('track', id)).main);
-
-  /// The same album on Deezer, or null if it is not there.
-  static Future<String?> convertAlbum(String id) async =>
-      deezerAPI.finder.findAlbum((await page('album', id)).main);
-}
-
-/// A playlist of Spotify, ready to be imported.
-class SpotifyPlaylist {
-  const SpotifyPlaylist(this.title, this.description, this.tracks,
-      {this.isCut = false});
-
-  final String title;
-  final String description;
-  final List<ImporterTrack> tracks;
-
-  /// Whether Spotify may have kept the end of it
-  final bool isCut;
-
   /// Any public playlist, but only its first tracks.
-  static Future<SpotifyPlaylist> public(String id) async {
-    final SpotifyPage page = await SpotifyScrapper.page('playlist', id);
-    return SpotifyPlaylist(
-      page.main.title,
-      page.description ?? '',
-      [
-        for (final MusicMatch t in page.tracks)
-          ImporterTrack(t.title, t.artists, duration: t.duration)
-      ],
-      isCut: page.tracks.length >= SpotifyPage.limit,
+  static Future<ForeignPlaylist> playlist(String id) async {
+    final SpotifyPage list = await page('playlist', id);
+    return ForeignPlaylist(
+      list.main.title,
+      list.tracks,
+      // Spotify does not tell how many there are, only stops there
+      total: list.tracks.length >= SpotifyPage.limit
+          ? list.tracks.length + 1
+          : null,
     );
   }
+
+  /// The same track here, or null if it is not there.
+  static Future<String?> convertTrack(String id) async =>
+      (await catalog.finder.findTrack((await page('track', id)).main))?.id;
+
+  /// The same album here, or null if it is not there.
+  static Future<String?> convertAlbum(String id) async =>
+      (await catalog.finder.findAlbum((await page('album', id)).main))?.id;
 }
 
 class SpotifyAPIWrapper {
@@ -162,31 +148,27 @@ class SpotifyAPIWrapper {
 
   /// A playlist with all its tracks. Spotify only gives those of the user:
   /// any other one comes from its public page, cut after 100 tracks.
-  Future<SpotifyPlaylist> playlist(String id) async {
+  Future<ForeignPlaylist> playlist(String id) async {
     try {
       final Map<dynamic, dynamic> about =
           await _get(Uri.https('api.spotify.com', '/v1/playlists/$id'));
-      final List<ImporterTrack>? tracks =
+      final List<MusicMatch>? tracks =
           await _tracks(id, 'items') ?? await _tracks(id, 'tracks');
       if (tracks != null) {
-        return SpotifyPlaylist(
-          about['name']?.toString() ?? '',
-          about['description']?.toString() ?? '',
-          tracks,
-        );
+        return ForeignPlaylist(about['name']?.toString() ?? '', tracks);
       }
     } on HttpException catch (e) {
       Logger.root.info('Spotify kept the playlist $id: $e');
     }
-    return SpotifyPlaylist.public(id);
+    return SpotifyScrapper.playlist(id);
   }
 
   /// The tracks of a playlist, or null if Spotify refuses to give them.
   ///
   /// "items" replaced "tracks" in February 2026. The package only knows the
   /// old one, which the keys created since then cannot use.
-  Future<List<ImporterTrack>?> _tracks(String id, String endpoint) async {
-    final List<ImporterTrack> tracks = [];
+  Future<List<MusicMatch>?> _tracks(String id, String endpoint) async {
+    final List<MusicMatch> tracks = [];
     Uri? next = Uri.https('api.spotify.com', '/v1/playlists/$id/$endpoint',
         {'limit': '50', 'additional_types': 'track'});
     while (next != null) {
@@ -202,9 +184,9 @@ class SpotifyAPIWrapper {
         final dynamic track = item?['item'] ?? item?['track'];
         if (track is! Map || track['name'] == null) continue;
         if (track['type'] == 'episode') continue;
-        tracks.add(ImporterTrack(
-          track['name'].toString(),
-          [
+        tracks.add(MusicMatch(
+          title: track['name'].toString(),
+          artists: [
             for (final dynamic artist in track['artists'] ?? const [])
               artist['name']?.toString() ?? ''
           ],

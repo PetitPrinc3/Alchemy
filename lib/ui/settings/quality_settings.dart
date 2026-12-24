@@ -6,10 +6,8 @@ import '../../translations.i18n.dart';
 import '../components.dart';
 
 String qualityName(AudioQuality quality) => switch (quality) {
-      AudioQuality.MP3_128 => 'MP3 128',
-      AudioQuality.MP3_320 => 'MP3 320',
-      AudioQuality.FLAC => 'FLAC',
-      AudioQuality.ASK => 'Ask each time'.i18n,
+      AudioQuality.HIGH => 'High'.i18n,
+      AudioQuality.LOW => 'Data saver'.i18n,
     };
 
 class QualitySettings extends StatefulWidget {
@@ -24,7 +22,6 @@ class _QualitySettingsState extends State<QualitySettings> {
     required String title,
     required AudioQuality current,
     required void Function(AudioQuality quality) onChosen,
-    bool canAsk = false,
     bool isStreaming = false,
   }) async {
     final AudioQuality? quality = await chooseOne<AudioQuality>(
@@ -32,13 +29,10 @@ class _QualitySettingsState extends State<QualitySettings> {
       title: title,
       selected: current,
       choices: [
-        Choice(AudioQuality.MP3_128, 'MP3 128 kbps',
-            subtitle: 'About 1 MB per minute'.i18n),
-        Choice(AudioQuality.MP3_320, 'MP3 320 kbps',
-            subtitle: 'About 2.4 MB per minute'.i18n),
-        Choice(AudioQuality.FLAC, 'FLAC',
-            subtitle: 'Lossless, about 7 MB per minute'.i18n),
-        if (canAsk) Choice(AudioQuality.ASK, 'Ask each time'.i18n),
+        Choice(AudioQuality.HIGH, 'High'.i18n,
+            subtitle: 'The best there is, about 1.1 MB per minute'.i18n),
+        Choice(AudioQuality.LOW, 'Data saver'.i18n,
+            subtitle: 'About 0.5 MB per minute'.i18n),
       ],
     );
     if (quality == null) return;
@@ -80,6 +74,9 @@ class _QualitySettingsState extends State<QualitySettings> {
           ),
           Group(
             title: 'Downloads'.i18n,
+            note:
+                'Files saved to a folder are always in AAC, which every player can read.'
+                    .i18n,
             children: [
               GroupRow(
                 icon: LineIcons.offline,
@@ -89,17 +86,6 @@ class _QualitySettingsState extends State<QualitySettings> {
                   title: 'For offline listening'.i18n,
                   current: settings.offlineQuality,
                   onChosen: (q) => settings.offlineQuality = q,
-                ),
-              ),
-              GroupRow(
-                icon: LineIcons.download,
-                title: 'To a folder'.i18n,
-                value: qualityName(settings.downloadQuality),
-                onTap: () => _choose(
-                  title: 'To a folder'.i18n,
-                  current: settings.downloadQuality,
-                  onChosen: (q) => settings.downloadQuality = q,
-                  canAsk: true,
                 ),
               ),
             ],

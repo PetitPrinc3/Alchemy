@@ -13,10 +13,10 @@ import 'package:rxdart/rxdart.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:visibility_detector/visibility_detector.dart';
 
-import '../api/cache.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
 import '../api/music_library.dart';
+import '../api/music_links.dart';
 import '../api/phone_library.dart';
 import '../service/audio_service.dart';
 import '../translations.i18n.dart';
@@ -344,7 +344,7 @@ class FavoriteButton extends StatefulWidget {
 }
 
 class _FavoriteButtonState extends State<FavoriteButton> {
-  bool get _isLoved => cache.checkTrackFavorite(widget.track);
+  bool get _isLoved => musicLibrary.isTrackLoved(widget.track);
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -687,7 +687,7 @@ class LyricsButton extends StatefulWidget {
 
 class _LyricsButtonState extends State<LyricsButton> {
   late final Track _track = Track.fromMediaItem(widget.item);
-  LyricsFull? _lyrics;
+  Lyrics? _lyrics;
 
   @override
   void initState() {
@@ -699,7 +699,7 @@ class _LyricsButtonState extends State<LyricsButton> {
     // Skipping quickly through tracks must not request lyrics for each
     await Future<void>.delayed(const Duration(milliseconds: 400));
     if (!mounted) return;
-    final LyricsFull? lyrics = await musicLibrary.lyrics(_track);
+    final Lyrics? lyrics = await musicLibrary.lyrics(_track);
     if (mounted && lyrics != null) setState(() => _lyrics = lyrics);
   }
 
@@ -737,7 +737,7 @@ class ActionControls extends StatelessWidget {
             semanticLabel: 'Share'.i18n,
           ),
           onPressed: () => SharePlus.instance.share(
-            ShareParams(text: 'https://deezer.com/track/${track.id}'),
+            ShareParams(text: linkTo(track)),
           ),
         ),
         const SizedBox(width: 24),
@@ -794,13 +794,14 @@ class _QualityInfoWidgetState extends State<QualityInfoWidget> {
       return;
     }
     //Update
-    StreamQualityInfo info = StreamQualityInfo.fromJson(data);
-    if (mounted) {
-      setState(() {
-        value =
-            '${info.format} ${info.bitrate(audioHandler.mediaItem.value!.duration ?? const Duration(seconds: 0))} kbps';
-      });
-    }
+    final String? format = data['format'] as String?;
+    final int size = data['size'] as int? ?? 0;
+    final int seconds = audioHandler.mediaItem.value?.duration?.inSeconds ?? 0;
+    int kbps = data['kbps'] as int? ?? 0;
+    // Not known for a download: its size tells
+    if (kbps == 0 && seconds > 0) kbps = (size * 8 / 1000 / seconds).round();
+    setState(() => value =
+        format == null ? '' : '$format${kbps > 0 ? ' $kbps kbps' : ''}');
   }
 
   @override
@@ -835,7 +836,7 @@ class _QualityInfoWidgetState extends State<QualityInfoWidget> {
         ),
         child: Text(value),
         onPressed: () {
-          // What is chosen there only applies to Deezer
+          // Nothing to choose for a file of the phone
           if (PhoneLibrary.owns(audioHandler.mediaItem.value?.id)) return;
           Navigator.of(context).push(
             MaterialPageRoute(builder: (context) => const QualitySettings()),
@@ -1035,6 +1036,7 @@ class _QueueScreenState extends State<QueueScreen> {
       child: TrackTile(
         Track.fromMediaItem(item),
         holdOpensMenu: false,
+        padding: const EdgeInsets.fromLTRB(pageMargin, 0, 9, 0),
         onTap: () => audioHandler.skipToQueueItem(index),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,

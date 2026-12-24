@@ -1,0 +1,39 @@
+group = 'io.github.petitprinc3.alchemy.music'
+version = '1.0'
+
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+android {
+    namespace 'io.github.petitprinc3.alchemy.music'
+    // The one of InnerTubeX, or a higher one
+    compileSdk 37
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets {
+        main.java.srcDirs += 'src/main/kotlin'
+    }
+
+    defaultConfig {
+        minSdk 24
+    }
+}
+
+kotlin {
+    compilerOptions {
+        // InnerTubeX follows the latest Kotlin more closely than this project
+        freeCompilerArgs.add('-Xskip-metadata-version-check')
+    }
+}
+
+dependencies {
+    // Follows the pages of YouTube Music. GPL-3.0. Its version is in
+    // android/gradle.properties, with the one of NewPipe Extractor.
+    implementation "com.github.MetrolistGroup.innertubex:innertubex:$innerTubeXVersion"
+    // At least this version: android/build.gradle takes the one of InnerTubeX
+    implementation 'io.ktor:ktor-client-okhttp:3.6.2'
+}

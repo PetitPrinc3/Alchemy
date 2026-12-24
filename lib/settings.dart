@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ui';
 
-import 'package:alchemy/api/definitions.dart';
 import 'package:external_path/external_path.dart';
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
@@ -13,15 +12,21 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'api/download.dart';
+import 'api/episode_alerts.dart';
 import 'main.dart';
 import 'service/audio_service.dart';
 import 'ui/cached_image.dart';
 import 'ui/theme.dart';
 import 'utils/json_file.dart';
+import 'utils/service_keys.dart';
 
 part 'settings.g.dart';
 
 late Settings settings;
+
+/// Nothing is remembered while it is on. Until the app is closed, never longer:
+/// forgotten there, it would empty the mixes without a word.
+final ValueNotifier<bool> isListeningPrivately = ValueNotifier(false);
 
 @JsonSerializable()
 class Settings {
@@ -33,30 +38,50 @@ class Settings {
   @JsonKey(defaultValue: false)
   late bool ignoreInterruptions;
 
-  //Account
-  String? arl;
-
   /// Offline mode chosen by the user. For the actual state, see `network`.
   @JsonKey(defaultValue: false)
   bool forceOffline = false;
 
-  /// Used for the music of the phone only
+  /// The first screen was seen
   @JsonKey(defaultValue: false)
-  bool withoutAccount = false;
+  bool isWelcomed = false;
 
   /// The wave of the wallpaper follows the sound
   @JsonKey(defaultValue: false)
   bool reactiveWave = false;
 
+  /// New episodes of the podcasts
+  @JsonKey(defaultValue: EpisodeAlerts.new)
+  EpisodeAlerts episodeAlerts = const EpisodeAlerts();
+
+  /// Looks for a new version of the app, once a day
+  @JsonKey(defaultValue: true)
+  bool checkUpdates = true;
+
+  //Privacy
+  /// What is typed in the search is sent before it is over
+  @JsonKey(defaultValue: true)
+  bool searchSuggestions = true;
+
+  /// Lyrics are asked to LRCLIB, with the title and the artist
+  @JsonKey(defaultValue: true)
+  bool showLyrics = true;
+
+  /// For the mixes, the recap and the last tracks played
+  @JsonKey(defaultValue: true)
+  bool keepHistory = true;
+
+  /// The history of the search
+  @JsonKey(defaultValue: true)
+  bool keepSearches = true;
+
   //Quality
-  @JsonKey(defaultValue: AudioQuality.MP3_320)
+  @JsonKey(defaultValue: AudioQuality.HIGH)
   late AudioQuality wifiQuality;
-  @JsonKey(defaultValue: AudioQuality.MP3_128)
+  @JsonKey(defaultValue: AudioQuality.HIGH)
   late AudioQuality mobileQuality;
-  @JsonKey(defaultValue: AudioQuality.FLAC)
+  @JsonKey(defaultValue: AudioQuality.HIGH)
   late AudioQuality offlineQuality;
-  @JsonKey(defaultValue: AudioQuality.FLAC)
-  late AudioQuality downloadQuality;
 
   //Download options
   String? downloadPath;
@@ -67,8 +92,6 @@ class Settings {
   late bool albumFolder;
   @JsonKey(defaultValue: true)
   late bool artistFolder;
-  @JsonKey(defaultValue: false)
-  late bool albumDiscFolder;
   @JsonKey(defaultValue: false)
   late bool overwriteDownload;
   @JsonKey(defaultValue: 2)
@@ -87,9 +110,7 @@ class Settings {
   late bool nomediaFiles;
   @JsonKey(defaultValue: ', ')
   late String artistSeparator;
-  @JsonKey(defaultValue: '%artist% - %title%')
-  late String singletonFilename;
-  @JsonKey(defaultValue: 1400)
+  @JsonKey(defaultValue: 1000)
   late int albumArtResolution;
   @JsonKey(
     defaultValue: [
@@ -100,14 +121,8 @@ class Settings {
       'disc',
       'albumArtist',
       'date',
-      'label',
-      'isrc',
-      'upc',
       'trackTotal',
-      'bpm',
       'lyrics',
-      'genre',
-      'contributors',
       'art',
     ],
   )
@@ -122,7 +137,7 @@ class Settings {
   late bool colorGradientBackground;
   @JsonKey(defaultValue: false)
   late bool blurPlayerBackground;
-  @JsonKey(defaultValue: 'Deezer')
+  @JsonKey(defaultValue: defaultFont)
   late String font;
   @JsonKey(defaultValue: false)
   late bool lyricsVisualizer;
@@ -143,26 +158,13 @@ class Settings {
   bool useArtColor = false;
   StreamSubscription? _useArtColorSub;
 
-  //Deezer
-  @JsonKey(defaultValue: 'en')
-  late String deezerLanguage;
-  @JsonKey(defaultValue: 'US')
-  late String deezerCountry;
-  @JsonKey(defaultValue: false)
-  late bool logListen;
+  /// Of the charts and the new releases. Null for the country of the phone.
   @JsonKey(defaultValue: null)
-  String? proxyAddress;
-  @JsonKey(defaultValue: BlindTestType.DEEZER)
-  BlindTestType blindTestType = BlindTestType.DEEZER;
+  String? country;
 
-  @JsonKey(defaultValue: ['DEEZER', 'LRCLIB', 'LYRICFIND'])
-  List<String> lyricsProviders = ['DEEZER', 'LRCLIB', 'LYRICFIND'];
-
-  @JsonKey(defaultValue: false)
-  bool advancedLRCLib = false;
-
-  @JsonKey(defaultValue: '')
-  String? lyricfindKey;
+  /// Keys typed in the app, by name. See [ServiceKey].
+  @JsonKey(defaultValue: {})
+  Map<String, String> keys = {};
 
   //LastFM
   @JsonKey(defaultValue: null)
@@ -178,7 +180,7 @@ class Settings {
   @JsonKey(defaultValue: null)
   SpotifyCredentialsSave? spotifyCredentials;
 
-  Settings({this.downloadPath, this.arl});
+  Settings({this.downloadPath});
 
   /// Null to follow the system
   Locale? get locale {
@@ -197,15 +199,28 @@ class Settings {
     return theme == Themes.Light ? Themes.Alchemy : theme;
   }
 
-  //Get all available fonts
-  List<String> get fonts {
-    return ['Deezer', ...GoogleFonts.asMap().keys];
-  }
+  /// The one that comes with the app
+  static const String defaultFont = 'Figtree';
 
-  //JSON to forward into download service
-  Map getServiceSettings() {
-    return {'json': jsonEncode(toJson())};
-  }
+  //Get all available fonts
+  List<String> get fonts => [
+        defaultFont,
+        ...GoogleFonts.asMap().keys.where((name) => name != defaultFont),
+      ];
+
+  /// What the download service needs, and nothing else.
+  Map<String, String> getServiceSettings() => {
+        'json': jsonEncode({
+          'downloadThreads': downloadThreads,
+          'overwriteDownload': overwriteDownload,
+          'downloadLyrics': downloadLyrics,
+          'trackCover': trackCover,
+          'albumCover': albumCover,
+          'nomediaFiles': nomediaFiles,
+          'offlineQuality': offlineQuality.name,
+          'tags': tags,
+        }),
+      };
 
   void updateUseArtColor(bool v) {
     useArtColor = v;
@@ -232,11 +247,14 @@ class Settings {
     final Object? saved = await (await _file()).read();
     if (saved is Map<String, dynamic>) {
       try {
-        return Settings.fromJson(saved);
+        return Settings.fromJson(saved).._useKeys();
       } catch (e, st) {
         Logger.root.severe('Settings lost', e, st);
-        // The account is what matters most, above all without a network
-        return Settings.fromJson({'arl': saved['arl']});
+        // Set by the user, and nowhere else
+        return Settings.fromJson({
+          'keys': saved['keys'],
+          'downloadPath': saved['downloadPath'],
+        }).._useKeys();
       }
     }
     Settings s = Settings.fromJson({});
@@ -248,7 +266,10 @@ class Settings {
     return s;
   }
 
+  void _useKeys() => ServiceKey.typed = keys;
+
   Future save() async {
+    _useKeys();
     await (await _file()).write(toJson());
     try {
       await downloadManager.updateServiceSettings();
@@ -268,25 +289,10 @@ class Settings {
     //    'updateQuality', {'mobileQuality': getQualityInt(mobileQuality), 'wifiQuality': getQualityInt(wifiQuality)});
   }
 
-  //AudioQuality to deezer int
-  int getQualityInt(AudioQuality q) {
-    switch (q) {
-      case AudioQuality.MP3_128:
-        return 1;
-      case AudioQuality.MP3_320:
-        return 3;
-      case AudioQuality.FLAC:
-        return 9;
-      //Deezer default
-      default:
-        return 8;
-    }
-  }
-
   static const Map<Themes, AlchemyPalette> _palettes = {
     Themes.Alchemy: AlchemyPalette.alchemy,
-    Themes.Deezer: AlchemyPalette.deezer,
-    Themes.Spotify: AlchemyPalette.spotify,
+    Themes.Plum: AlchemyPalette.plum,
+    Themes.Graphite: AlchemyPalette.graphite,
     Themes.Light: AlchemyPalette.light,
     Themes.Black: AlchemyPalette.black,
   };
@@ -308,14 +314,14 @@ class Settings {
     final AlchemyPalette palette = _palettes[theme]!;
     // Google Fonts drops a font from time to time: back to the default one then
     final bool isDefaultFont =
-        font == 'Deezer' || !GoogleFonts.asMap().containsKey(font);
+        font == defaultFont || !GoogleFonts.asMap().containsKey(font);
     final ThemeData base = palette.brightness == Brightness.dark
         ? ThemeData.dark()
         : ThemeData.light();
     return buildAlchemyTheme(
       palette,
       primaryColor: primaryColor,
-      fontFamily: isDefaultFont ? 'Figtree' : null,
+      fontFamily: isDefaultFont ? defaultFont : null,
       textTheme:
           isDefaultFont ? null : GoogleFonts.getTextTheme(font, base.textTheme),
     );
@@ -333,9 +339,15 @@ class Settings {
   Map<String, dynamic> toJson() => _$SettingsToJson(this);
 }
 
-enum AudioQuality { MP3_128, MP3_320, FLAC, ASK }
+enum AudioQuality {
+  /// The best there is: Opus at 130 to 160 kbps
+  HIGH,
 
-enum Themes { Alchemy, Deezer, Spotify, Light, Black }
+  /// Half the data, still fine for music
+  LOW,
+}
+
+enum Themes { Alchemy, Plum, Graphite, Light, Black }
 
 @JsonSerializable()
 class SpotifyCredentialsSave {

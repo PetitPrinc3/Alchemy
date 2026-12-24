@@ -1,119 +1,97 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 
-import '../api/deezer.dart';
-import '../api/definitions.dart';
-import '../api/download.dart';
-import '../utils/track_match.dart';
+import '../exports/foreign_library.dart';
+import 'definitions.dart';
+import 'download.dart';
+import 'library_finder.dart';
+import 'listening.dart';
+import 'user_library.dart';
+import 'waiting.dart';
 
-Importer importer = Importer();
+final Importer importer = Importer();
 
-class Importer {
-  //Options
+/// Brings a library from another service. It is there at once: each track is
+/// looked for when it is needed, see [Waiting]. Unless the user wants to download
+/// everything, which takes all of them.
+class Importer extends ChangeNotifier {
+  /// Asked for by the user, before they start
   bool download = false;
 
-  late String title;
-  late String description;
-  late List<ImporterTrack> tracks;
-  late String playlistId;
-  Playlist? playlist;
+  /// What was imported last, or null
+  ForeignLibrary? library;
 
-  bool done = false;
-  bool busy = false;
+  /// The playlists made
+  List<String> _playlists = const [];
+  List<Playlist> get playlists => [
+    for (final String id in _playlists) ?userLibrary.playlist(id),
+  ];
 
-  late StreamController _streamController;
+  /// Being added to the library
+  bool isAdding = false;
 
-  Stream get updateStream => _streamController.stream;
-  int get ok =>
-      tracks.fold(0, (v, t) => (t.state == TrackImportState.OK) ? v + 1 : v);
-  int get error =>
-      tracks.fold(0, (v, t) => (t.state == TrackImportState.ERROR) ? v + 1 : v);
+  /// While all of them are looked for, or null
+  int? done;
+  int total = 0;
+  bool _isStopped = false;
 
-  Importer();
+  bool get isBusy => isAdding || done != null;
 
-  //Start importing wrapper
-  Future<void> start(
-      String title, String? description, List<ImporterTrack> tracks) async {
-    //Save variables
-    playlist = null;
-    this.title = title;
-    this.description = description ?? '';
-    this.tracks = tracks.map((t) {
-      t.state = TrackImportState.NONE;
-      return t;
-    }).toList();
-
-    //Create playlist
-    playlistId = await deezerAPI.createPlaylist(title: title);
-
-    busy = true;
-    done = false;
-    _streamController = StreamController.broadcast();
-    _start();
+  Future<void> start(ForeignLibrary from) async {
+    if (isBusy) return;
+    library = from;
+    isAdding = true;
+    notifyListeners();
+    // A failure must not leave the import running for ever
+    try {
+      _playlists = await userLibrary.addForeign(from);
+      if (from.listens case final Listens listens when !listens.isEmpty) {
+        await listening.addForeign(from.service, listens);
+      }
+    } catch (e, st) {
+      Logger.root.severe('Import stopped', e, st);
+    }
+    isAdding = false;
+    notifyListeners();
+    if (download) unawaited(findAll(thenDownload: true));
   }
 
-  //Start importer
-  Future _start() async {
-    for (int i = 0; i < tracks.length; i++) {
-      try {
-        String? id = await _searchTrack(tracks[i]);
-        //Not found
-        if (id == null) {
-          tracks[i].state = TrackImportState.ERROR;
-          _streamController.add(tracks[i]);
-          continue;
-        }
-        //Add to playlist
-        await deezerAPI.addToPlaylist(id, playlistId.toString());
-        tracks[i].state = TrackImportState.OK;
-      } catch (_) {
-        //Error occurred, mark as error
-        tracks[i].state = TrackImportState.ERROR;
-      }
-      _streamController.add(tracks[i]);
-    }
-    // A failure here must not leave the import running for ever
+  /// Looks for everything now. Works on its own once started: the app can do
+  /// something else meanwhile. What is left when it stops is found later.
+  Future<void> findAll({bool thenDownload = false}) async {
+    if (done != null) return;
+    final List<Track> tracks = [
+      ...userLibrary.lovedTracks,
+      for (final Playlist list in userLibrary.playlists) ...?list.tracks,
+    ].where((t) => Waiting.owns(t.id) && !waiting.isMissing(t.id)).toList();
+    final Map<String?, Track> once = {for (final Track t in tracks) t.id: t};
+    done = 0;
+    total = once.length;
+    _isStopped = false;
+    notifyListeners();
     try {
-      //Get full playlist
-      playlist = await deezerAPI.playlist(playlistId, nb: 10000);
-      playlist?.library = true;
-
-      //Download
-      if (download) {
-        await downloadManager.addOfflinePlaylist(playlist!, private: false);
+      await waiting.findAll(
+        once.values.toList(),
+        onProgress: (count) {
+          done = count;
+          notifyListeners();
+        },
+        isStopped: () => _isStopped,
+      );
+      if (thenDownload && !_isStopped) {
+        for (final Playlist list in playlists) {
+          await downloadManager.addOfflinePlaylist(list);
+        }
       }
     } catch (e) {
-      Logger.root.warning('Imported playlist not loaded: $e');
+      Logger.root.info('Not everything was looked for: $e');
     }
-
-    //Mark as done
-    done = true;
-    busy = false;
-    //To update UI
-    _streamController.add(null);
-    _streamController.close();
+    await userLibrary.flush();
+    done = null;
+    notifyListeners();
   }
 
-  //Find track on Deezer servers
-  Future<String?> _searchTrack(ImporterTrack track) =>
-      deezerAPI.finder.findTrack(MusicMatch(
-        title: track.title,
-        artists: track.artists,
-        isrc: track.isrc,
-        duration: track.duration,
-      ));
+  void stop() => _isStopped = true;
 }
-
-class ImporterTrack {
-  String title;
-  List<String> artists;
-  String? isrc;
-  Duration? duration;
-  TrackImportState state;
-
-  ImporterTrack(this.title, this.artists,
-      {this.isrc, this.duration, this.state = TrackImportState.NONE});
-}
-
-enum TrackImportState { NONE, ERROR, OK }

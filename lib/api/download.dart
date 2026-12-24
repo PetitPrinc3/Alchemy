@@ -1,37 +1,44 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
-import 'package:http/http.dart' as http;
 
-//import 'package:disk_space_plus/disk_space_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:fluttertoast/fluttertoast.dart';
+import 'package:http/http.dart' as http;
 import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart' show getDatabasesPath;
 
-import '../api/cache.dart';
-import '../api/deezer.dart';
-import '../api/http_client.dart';
-import '../api/offline_library.dart';
-import '../utils/connectivity.dart';
-import '../api/definitions.dart';
-import '../utils/navigator_keys.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../ui/cached_image.dart';
+import '../utils/connectivity.dart';
+import '../utils/cover_url.dart';
+import '../utils/export_names.dart';
 import '../utils/file_utils.dart';
+import '../utils/navigator_keys.dart';
+import 'catalog.dart';
+import 'definitions.dart';
+import 'http_client.dart';
+import 'library_finder.dart';
+import 'lyrics_finder.dart';
+import 'made_lists.dart';
+import 'offline_library.dart';
+import 'phone_library.dart';
+import 'user_library.dart';
+import 'waiting.dart';
 
 DownloadManager downloadManager = DownloadManager();
 
 class DownloadManager {
   //Platform channels
   static MethodChannel get platform =>
-      MethodChannel('definitely.not.deezer/native');
+      MethodChannel('io.github.petitprinc3.alchemy/native');
   static EventChannel get eventChannel =>
-      EventChannel('definitely.not.deezer/events');
+      EventChannel('io.github.petitprinc3.alchemy/events');
 
   bool running = false;
   int queueSize = 0;
@@ -63,7 +70,7 @@ class DownloadManager {
     offlinePath = p.join(storage.path, 'offline/');
     await Directory(offlinePath!).create(recursive: true);
     await offlineLibrary.open(
-      p.join(await getDatabasesPath(), 'offline2.db'),
+      p.join(await getDatabasesPath(), 'offline.db'),
       offlinePath!,
     );
   }
@@ -126,7 +133,7 @@ class DownloadManager {
     if (id == null) return;
     final DownloadState state = DownloadState.values[update['state'] as int];
     if (state == DownloadState.DOWNLOADING || state == DownloadState.POST) {
-      final int total = update['filesize'] as int? ?? 0;
+      final int total = update['size'] as int? ?? 0;
       running[id] = total <= 0
           ? 0
           : ((update['received'] as int? ?? 0) / total).clamp(0.0, 1.0);
@@ -142,7 +149,7 @@ class DownloadManager {
       }
       _waiting.remove(id)?.complete(true);
     } else if (state == DownloadState.ERROR ||
-        state == DownloadState.DEEZER_ERROR) {
+        state == DownloadState.UNAVAILABLE) {
       _waiting.remove(id)?.complete(false);
     }
   }
@@ -152,21 +159,24 @@ class DownloadManager {
     try {
       if (isEpisode) {
         final (ShowEpisode, Show?)? known = _requestedEpisodes.remove(id);
-        final ShowEpisode episode = known?.$1 ?? await deezerAPI.showEpisode(id);
-        final Show show = known?.$2 ??
-            await deezerAPI.show(episode.show?.id ?? '', page: 0, nb: 0);
+        // Downloaded while the app was closed: nothing tells what it is
+        if (known == null) return;
+        final ShowEpisode episode = known.$1;
+        final Show show = known.$2 ?? episode.show ?? Show();
         await offlineLibrary.saveEpisode(episode, show);
         await _saveImage(episode.image);
         await _saveImage(show.image);
         return;
       }
-      final Track track = _requested.remove(id) ?? await deezerAPI.track(id);
+      final Track track = _requested.remove(id) ?? await catalog.track(id);
       if (track.id == null) return;
-      track.favorite = cache.checkTrackFavorite(track);
+      track.favorite = userLibrary.isLoved(LibraryKind.tracks, id);
       // Visible at once, then completed with what takes more time
       await offlineLibrary.saveTrack(track);
       await _saveImage(track.image);
-      if (settings.downloadLyrics && await _addLyrics(track)) {
+      if (settings.downloadLyrics &&
+          settings.showLyrics &&
+          await _addLyrics(track)) {
         await offlineLibrary.saveTrack(track);
       }
       for (final Artist artist in track.artists ?? const []) {
@@ -180,10 +190,8 @@ class DownloadManager {
 
   Future<bool> _addLyrics(Track track) async {
     try {
-      final LyricsFull lyrics = await deezerAPI.lyrics(track);
-      if (!lyrics.isLoaded() || lyrics.errorMessage != null) return false;
-      track.lyrics = lyrics;
-      return true;
+      track.lyrics = await LyricsFinder(httpClient).find(track);
+      return track.lyrics != null;
     } catch (e) {
       Logger.root.info('No lyrics for ${track.id}: $e');
       return false;
@@ -195,7 +203,7 @@ class DownloadManager {
     final String? id = artist.id;
     if (id == null || !_completedArtists.add(id)) return;
     try {
-      final Artist full = await deezerAPI.artist(id);
+      final Artist full = await catalog.artist(id);
       if (full.id == null) return;
       await offlineLibrary.saveArtist(full);
       if (settings.downloadArtistImages) await _saveImage(full.image);
@@ -219,20 +227,21 @@ class DownloadManager {
     for (final String id in unknown) {
       if (network.isOffline) return;
       if (_saving.add(id)) {
-        await _describe(id);
+        await _describe(id, isEpisode: id.startsWith('ep_'));
         _saving.remove(id);
       }
     }
   }
 
   Future<void> _saveImage(ImageDetails? image) async {
-    final String hash = image?.imageHash ?? '';
-    if (hash.isEmpty || image?.fullUrl == null || offlinePath == null) return;
+    final String? url = image?.full;
+    if (url == null || !url.startsWith('http') || offlinePath == null) return;
+    final String hash = CoverUrl.keyOf(url);
     final File file = File(p.join(offlinePath!, 'images', '$hash.jpg'));
     try {
       if (!await file.exists()) {
         final http.Response response =
-            await httpClient.get(Uri.parse(image!.fullUrl!));
+            await httpClient.get(Uri.parse(CoverUrl.sized(url, 1000)));
         if (response.statusCode != 200) return;
         await file.parent.create(recursive: true);
         // Never leaves half a cover behind
@@ -250,50 +259,6 @@ class DownloadManager {
   Future<List<Download>> getDownloads() async {
     List raw = await platform.invokeMethod('getDownloads');
     return raw.map((d) => Download.fromJson(d)).toList();
-  }
-
-  //Quality selector for custom quality
-  Future qualitySelect() async {
-    AudioQuality? quality;
-    await showModalBottomSheet(
-        context: mainNavigatorKey.currentContext!,
-        builder: (context) {
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(0, 12, 0, 2),
-                child: Text(
-                  'Quality'.i18n,
-                  style: const TextStyle(
-                      fontWeight: FontWeight.bold, fontSize: 20.0),
-                ),
-              ),
-              ListTile(
-                title: const Text('MP3 128kbps'),
-                onTap: () {
-                  quality = AudioQuality.MP3_128;
-                  mainNavigatorKey.currentState?.pop();
-                },
-              ),
-              ListTile(
-                title: const Text('MP3 320kbps'),
-                onTap: () {
-                  quality = AudioQuality.MP3_320;
-                  mainNavigatorKey.currentState?.pop();
-                },
-              ),
-              ListTile(
-                title: const Text('FLAC'),
-                onTap: () {
-                  quality = AudioQuality.FLAC;
-                  mainNavigatorKey.currentState?.pop();
-                },
-              )
-            ],
-          );
-        });
-    return quality;
   }
 
   Future<bool> openStoragePermissionSettingsDialog() async {
@@ -364,37 +329,25 @@ class DownloadManager {
     return completer.future;
   }
 
-  Future<bool> addOfflineTrack(Track track,
-      {private = true, isSingleton = false}) async {
-    //Permission
-    if (!private && !(await checkPermission())) return false;
+  /// Downloads a track, for the offline mode or as a file of the user. True once
+  /// it is there.
+  Future<bool> addOfflineTrack(Track track, {bool private = true}) async {
+    if (!private && !await checkPermission()) return false;
+    final Track? found = await waiting.findTrack(track);
+    if (found == null) return false;
+    track = found;
+    if (track.artists?.isEmpty ?? true) track = await catalog.track(track.id!);
 
-    //Ask for quality
-    AudioQuality? quality;
-    if (!private && settings.downloadQuality == AudioQuality.ASK) {
-      quality = await qualitySelect();
-      if (quality == null) return false;
-    }
-
-    //Fetch track if missing meta
-    if (track.artists == null || track.artists!.isEmpty) {
-      track = await deezerAPI.track(track.id!);
-    }
-
-    //Get path
-    String path = _generatePath(track.id!, private, isSingleton: isSingleton);
-    if (await File(path).exists()) {
+    final Map<String, Object?> request =
+        await _requestOf(track, isPrivate: private);
+    if (await _isThere(request)) {
       if (private && !offlineLibrary.hasTrack(track.id)) {
         await offlineLibrary.saveTrack(track);
       }
       return true;
     }
-    if (private) _requested[track.id!] = track;
     final Future<bool> isDone = _waitFor(track.id!);
-    await platform.invokeMethod('addDownloads', [
-      await Download.jsonFromTrack(track, path,
-          private: private, quality: quality)
-    ]);
+    await platform.invokeMethod('addDownloads', [request]);
     await start();
     return isDone;
   }
@@ -405,109 +358,199 @@ class DownloadManager {
       (_waiting[trackId] ??= Completer<bool>()).future;
 
   Future<bool> addOfflineEpisode(ShowEpisode episode,
-      {private = true, isSingleton = false, Show? show}) async {
-    //Permission
-    if (!private && !(await checkPermission())) return false;
-
-    //Get path
-    String path = p.join(offlinePath!, episode.id);
+      {bool private = true, Show? show}) async {
+    if (!private && !await checkPermission()) return false;
+    final String extension = p.extension(Uri.parse(episode.url ?? '').path);
+    final String path = private
+        ? p.join(offlinePath!, episode.id)
+        : p.join(
+            settings.downloadPath ?? '',
+            sanitize(show?.name ?? ''),
+            '${sanitize(episode.title ?? '')}'
+            '${extension.isEmpty ? '.mp3' : extension}');
     if (await File(path).exists()) return true;
     if (private) _requestedEpisodes[episode.id!] = (episode, show);
     final Future<bool> isDone = _waitFor(episode.id!);
-    await platform.invokeMethod('addDownloads',
-        [await Download.jsonFromEpisode(episode, path, private: private)]);
+    await platform.invokeMethod('addDownloads', [
+      {
+        'private': private,
+        'trackId': episode.id,
+        'url': episode.url,
+        'title': episode.title,
+        'path': path,
+        'image': episode.image?.thumb,
+      }
+    ]);
     await start();
     return isDone;
   }
 
-  Future addOfflineAlbum(Album album, {private = true}) async {
-    //Permission
-    if (!private && !(await checkPermission())) return;
-
-    //Ask for quality
-    AudioQuality? quality;
-    if (!private && settings.downloadQuality == AudioQuality.ASK) {
-      quality = await qualitySelect();
-      if (quality == null) return false;
+  Future<void> addOfflineAlbum(Album album, {bool private = true}) async {
+    if (!private && !await checkPermission()) return;
+    if (Waiting.owns(album.id)) {
+      final Object? found = await waiting.find(waiting.now(album).id!);
+      if (found is! Album) return;
+      album = found;
     }
-
-    //Get from API if no tracks
-    if (album.tracks == null || album.tracks!.isEmpty) {
-      album = await deezerAPI.album(album.id ?? '');
-    }
-
-    //Add to DB
+    if (album.tracks?.isEmpty ?? true) album = await catalog.album(album.id!);
     if (private) {
       await _saveImage(album.image);
       await offlineLibrary.saveAlbum(album);
     }
-
-    //Generate downloads
-    List<Map> out = [];
-    for (Track t in (album.tracks ?? [])) {
-      String tPath = _generatePath(t.id!, private);
-      if (!(await File(tPath).exists())) {
-        out.add(await Download.jsonFromTrack(t, tPath,
-            private: private, quality: quality));
-        if (private) _requested[t.id!] = t;
-      }
-    }
-    await platform.invokeMethod('addDownloads', out);
-    await start();
+    _albums[album.id] = Future.value(album);
+    await _addAll(album.tracks ?? const [], isPrivate: private);
   }
 
-  Future addOfflinePlaylist(Playlist playlist,
-      {private = true, AudioQuality? quality}) async {
-    //Permission
-    if (!private && !(await checkPermission())) return;
-
-    //Ask for quality
-    if (!private &&
-        settings.downloadQuality == AudioQuality.ASK &&
-        quality == null) {
-      quality = await qualitySelect();
-      if (quality == null) return false;
+  Future<void> addOfflinePlaylist(Playlist playlist,
+      {bool private = true}) async {
+    if (!private && !await checkPermission()) return;
+    if ((playlist.tracks?.length ?? 0) < (playlist.trackCount ?? 1)) {
+      playlist = await _whole(playlist);
     }
-
-    //Get tracks if missing
-    if ((playlist.tracks == null) ||
-        (playlist.tracks?.length ?? 0) < (playlist.trackCount ?? 0)) {
-      playlist = await deezerAPI.fullPlaylist(playlist.id ?? '');
+    if (playlist.tracks?.any((t) => Waiting.owns(t.id)) ?? false) {
+      final List<Track> found = await waiting.findAll(playlist.tracks!);
+      playlist = Playlist(
+        id: playlist.id,
+        title: playlist.title,
+        tracks: found,
+        trackCount: found.length,
+        image: playlist.image ?? found.firstOrNull?.image,
+        library: playlist.library,
+      );
     }
-
-    //Add to db
     if (private) {
       await _saveImage(playlist.image);
       await offlineLibrary.savePlaylist(playlist);
     }
+    await _addAll(playlist.tracks ?? const [],
+        isPrivate: private, playlist: playlist.title);
+  }
 
-    //Generate downloads
-    List<Map> out = [];
-    for (int i = 0; i < (playlist.tracks?.length ?? 0); i++) {
-      Track t = playlist.tracks![i];
-      String tPath = _generatePath(
-        t.id!,
-        private,
-        playlistName: playlist.title,
-        playlistTrackNumber: i,
-      );
-      if (!(await File(tPath).exists())) {
-        out.add(await Download.jsonFromTrack(t, tPath,
-            private: private, quality: quality));
-        if (private) _requested[t.id!] = t;
+  /// Tracks that go with no album or playlist.
+  Future<void> addOfflineTracks(List<Track> tracks) =>
+      _addAll(tracks, isPrivate: true);
+
+  /// Saves as files of the user, with their tags, tracks that may come from
+  /// anywhere.
+  Future<void> exportTracks(List<Track> tracks) async {
+    if (await checkPermission()) await _addAll(tracks, isPrivate: false);
+  }
+
+  Future<Playlist> _whole(Playlist playlist) async =>
+      UserLibrary.owns(playlist.id)
+          ? userLibrary.playlist(playlist.id!) ?? playlist
+          : MadeLists.owns(playlist.id)
+          ? await madeLists.open(playlist.id!)
+          : await catalog.wholePlaylist(playlist.id!);
+
+  Future<void> _addAll(List<Track> tracks,
+      {required bool isPrivate, String? playlist}) async {
+    final List<Map<String, Object?>> requests = [];
+    for (final (int i, Track track) in tracks.indexed) {
+      // Already a file of the phone
+      if (track.id == null ||
+          PhoneLibrary.owns(track.id) ||
+          Waiting.owns(track.id)) {
+        continue;
+      }
+      final Map<String, Object?> request = await _requestOf(track,
+          isPrivate: isPrivate, playlist: playlist, position: i + 1);
+      if (!await _isThere(request)) requests.add(request);
+      // The first ones do not wait for a long playlist to be read
+      if (requests.length == 10) {
+        await platform.invokeMethod('addDownloads', List.of(requests));
+        requests.clear();
+        await start();
       }
     }
-    await platform.invokeMethod('addDownloads', out);
+    if (requests.isNotEmpty) {
+      await platform.invokeMethod('addDownloads', requests);
+    }
     await start();
   }
 
+  Future<bool> _isThere(Map<String, Object?> request) async {
+    final String path = request['path'] as String;
+    if (request['private'] == true) return File(path).exists();
+    return !settings.overwriteDownload && await File('$path.m4a').exists();
+  }
+
+  /// What the service needs to know of a track.
+  Future<Map<String, Object?>> _requestOf(
+    Track track, {
+    required bool isPrivate,
+    String? playlist,
+    int? position,
+  }) async {
+    if (isPrivate) _requested[track.id!] = track;
+    final Album? album = isPrivate ? null : await _albumOf(track);
+    if (album != null) {
+      // Lists do not tell the place of a track on its album
+      track.trackNumber = album.tracks
+              ?.where((t) => t.id == track.id || t.title == track.title)
+              .firstOrNull
+              ?.trackNumber ??
+          track.trackNumber;
+    }
+    final String? cover = (album?.image ?? track.image)?.full;
+    return {
+      'private': isPrivate,
+      'trackId': track.id,
+      'title': track.title,
+      'image': track.image?.thumb,
+      'path': isPrivate
+          ? p.join(offlinePath!, track.id)
+          : ExportNames(
+              folder: settings.downloadPath ?? '',
+              pattern: settings.downloadFilename,
+              hasArtistFolder: settings.artistFolder,
+              hasAlbumFolder: settings.albumFolder,
+              hasPlaylistFolder: settings.playlistFolder,
+              separator: settings.artistSeparator,
+            ).pathOf(track,
+              album: album, playlist: playlist, position: position),
+      if (!isPrivate)
+        'meta': jsonEncode({
+          'title': track.title,
+          'album': album?.title ?? track.album?.title,
+          'artist': [for (final Artist a in track.artists ?? []) a.name]
+              .nonNulls
+              .join(settings.artistSeparator),
+          'mainArtist': track.artists?.firstOrNull?.name,
+          'albumArtist': (album?.artists ?? track.artists)?.firstOrNull?.name,
+          'track': track.trackNumber,
+          'trackTotal': album?.tracks?.length,
+          'disc': track.diskNumber,
+          'year': album?.releaseDate,
+          'duration': track.duration.inSeconds,
+          'cover': cover == null
+              ? null
+              : CoverUrl.sized(cover, settings.albumArtResolution),
+          'isInAlbumFolder': settings.albumFolder,
+        }..removeWhere((_, value) => value == null)),
+    };
+  }
+
+  final Map<String?, Future<Album?>> _albums = {};
+
+  /// Known once: the tracks of an album ask for the same one.
+  Future<Album?> _albumOf(Track track) async {
+    final String? id = track.album?.id;
+    if (id == null) return null;
+    return _albums[id] ??= catalog.album(id).then<Album?>((album) => album,
+        onError: (Object e) {
+      Logger.root.info('Album $id not read for the tags: $e');
+      return null;
+    });
+  }
+
   /// Follows the changes made to a downloaded playlist.
-  Future updateOfflinePlaylist(Playlist playlist) async {
+  Future<void> updateOfflinePlaylist(Playlist playlist) async {
     final String? id = playlist.id;
     if (id == null || !offlineLibrary.hasPlaylist(id)) return;
     if (!await isConnected()) return;
-    final Playlist latest = await deezerAPI.fullPlaylist(id);
-    if (latest.id == null || latest.tracks == null) return;
+    final Playlist latest = await _whole(playlist);
+    if (latest.tracks == null) return;
 
     final List<Playlist> saved = await offlineLibrary.playlists();
     final List<String?> before = [
@@ -524,57 +567,6 @@ class DownloadManager {
     await addOfflinePlaylist(latest);
     await offlineLibrary.removeTracks(
         before.whereType<String>().where((t) => !after.contains(t)));
-  }
-
-  //Sanitize filename
-  String sanitize(String input) {
-    RegExp sanitize = RegExp(r'[\/\\\?\%\*\:\|\"\<\>]');
-    return input.replaceAll(sanitize, '');
-  }
-
-  //Generate track download path
-  String _generatePath(String id, bool private,
-      {String? playlistName,
-      int? playlistTrackNumber,
-      int? diskNumber,
-      bool isSingleton = false}) {
-    String path;
-    if (private) {
-      path = p.join(offlinePath!, id);
-    } else {
-      //Download path
-      path = settings.downloadPath ?? '';
-
-      if ((settings.playlistFolder) && playlistName != null) {
-        path = p.join(path, sanitize(playlistName));
-      }
-
-      if (settings.artistFolder) path = p.join(path, '%albumArtist%');
-
-      //Album folder / with disk number
-      if (settings.albumFolder) {
-        if (settings.albumDiscFolder) {
-          path = p.join(
-              path, '%album%' + ' - Disk ' + (diskNumber ?? 1).toString());
-        } else {
-          path = p.join(path, '%album%');
-        }
-      }
-      //Final path
-      path = p.join(path,
-          isSingleton ? settings.singletonFilename : settings.downloadFilename);
-      //Playlist track number variable (not accessible in service)
-      if (playlistTrackNumber != null) {
-        path = path.replaceAll(
-            '%playlistTrackNumber%', playlistTrackNumber.toString());
-        path = path.replaceAll('%0playlistTrackNumber%',
-            playlistTrackNumber.toString().padLeft(2, '0'));
-      } else {
-        path = path.replaceAll('%playlistTrackNumber%', '');
-        path = path.replaceAll('%0playlistTrackNumber%', '');
-      }
-    }
-    return path;
   }
 
   //Send settings to download service
@@ -619,118 +611,51 @@ class DownloadManager {
   }
 }
 
+/// One line of the queue of the download service.
 class Download {
-  int? id;
-  String? path;
-  bool? private;
-  String? trackId;
-  String? streamTrackId;
-  String? trackToken;
-  String? md5origin;
-  String? mediaVersion;
-  String? title;
-  String? image;
-  int? quality;
-  bool? isEpisode;
-  String? url;
-  //Dynamic
-  DownloadState? state;
-  int? received;
-  int? filesize;
-
   Download({
     this.id,
-    this.path,
-    this.private,
+    this.isPrivate = true,
     this.trackId,
-    this.streamTrackId,
-    this.trackToken,
-    this.md5origin,
-    this.mediaVersion,
     this.title,
     this.image,
-    this.state,
-    this.received,
-    this.filesize,
-    this.quality,
-    this.isEpisode,
-    this.url,
+    this.isEpisode = false,
+    this.state = DownloadState.NONE,
   });
 
-  //Get progress between 0 - 1
-  double get progress {
-    return ((received?.toDouble() ?? 0.0) / (filesize?.toDouble() ?? 1.0))
-        .toDouble();
-  }
+  factory Download.fromJson(Map<dynamic, dynamic> data) => Download(
+        id: data['id'] as int?,
+        isPrivate: data['private'] as bool? ?? true,
+        trackId: data['trackId'] as String?,
+        title: data['title'] as String?,
+        image: data['image'] as String?,
+        isEpisode: data['isEpisode'] as bool? ?? false,
+        state: DownloadState.values[data['state'] as int],
+      );
 
-  factory Download.fromJson(Map<dynamic, dynamic> data) {
-    return Download(
-      path: data['path'],
-      image: data['image'],
-      private: data['private'],
-      trackId: data['trackId'],
-      id: data['id'],
-      state: DownloadState.values[data['state']],
-      title: data['title'],
-      quality: data['quality'],
-      isEpisode: data['isEpisode'] == 1,
-    );
-  }
+  final int? id;
 
-  //Change values from "update json"
+  /// For the offline mode, as opposed to a file of the user
+  final bool isPrivate;
+  final String? trackId;
+  final String? title;
+  final String? image;
+  final bool isEpisode;
+
+  // While it is downloaded
+  DownloadState state;
+  int received = 0;
+  int size = 0;
+
+  /// Between 0 and 1
+  double get progress => size <= 0 ? 0 : received / size;
+
   void updateFromJson(Map<dynamic, dynamic> data) {
-    quality = data['quality'];
-    received = data['received'] ?? 0;
-    state = DownloadState.values[data['state']];
-    //Prevent null division later
-    filesize = ((data['filesize'] ?? 0) <= 0) ? 1 : (data['filesize'] ?? 1);
-  }
-
-  //Track to download JSON for service
-  static Future<Map> jsonFromTrack(Track t, String path,
-      {private = true, AudioQuality? quality}) async {
-    //Get download info
-    if (t.playbackDetails?.isEmpty ?? true) {
-      t = await deezerAPI.track(t.id ?? '');
-    }
-
-    // Select playbackDetails for audio stream
-    List<dynamic>? playbackDetails =
-        t.playbackDetailsFallback?.isNotEmpty == true
-            ? t.playbackDetailsFallback
-            : t.playbackDetails;
-
-    return {
-      'private': private,
-      'trackId': t.id,
-      'streamTrackId': t.fallback?.id ?? t.id,
-      'md5origin': playbackDetails?[0],
-      'mediaVersion': playbackDetails?[1],
-      'trackToken': playbackDetails?[2],
-      'quality': private
-          ? settings.getQualityInt(settings.offlineQuality)
-          : settings.getQualityInt((quality ?? settings.downloadQuality)),
-      'title': t.title,
-      'path': path,
-      'image': t.image?.thumb,
-      'isEpisode': false,
-    };
-  }
-
-  static Future<Map> jsonFromEpisode(ShowEpisode e, String path,
-      {private = true}) async {
-    return {
-      'private': private,
-      'trackId': e.id,
-      'url': e.url,
-      'title': e.title,
-      'path': path,
-      'image': e.image?.thumb,
-      'quality': 1,
-      'isEpisode': true,
-    };
+    received = data['received'] as int? ?? 0;
+    size = data['size'] as int? ?? 0;
+    state = DownloadState.values[data['state'] as int];
   }
 }
 
-//Has to be same order as in java
-enum DownloadState { NONE, DOWNLOADING, POST, DONE, DEEZER_ERROR, ERROR }
+/// In the same order as in Download.java
+enum DownloadState { NONE, DOWNLOADING, POST, DONE, UNAVAILABLE, ERROR }

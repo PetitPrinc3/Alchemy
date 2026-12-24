@@ -18,48 +18,27 @@ class _Mood {
   static const _Mood _flow =
       _Mood(Color(0xFF3BB2F6), Color(0xFF0C1030), LineIcons.flow);
 
-  /// By what their identifier, or their name, contains
+  /// By their name on YouTube, see `Catalog`
   static const Map<String, _Mood> _known = {
-    'motivation': _Mood(Color(0xFFFFC44D), Color(0xFF3A2500), LineIcons.bolt),
-    'vibe': _Mood(Color(0xFFFF9F7C), Color(0xFF4E1A0B), LineIcons.sun),
     'chill': _Mood(Color(0xFF7BD389), Color(0xFF0F3A1D), LineIcons.waves),
+    'energize': _Mood(Color(0xFFFFC44D), Color(0xFF3A2500), LineIcons.bolt),
+    'feel good': _Mood(Color(0xFFFF9F7C), Color(0xFF4E1A0B), LineIcons.sun),
     'party': _Mood(Color(0xFFFF8AA8), Color(0xFF4B0E22), LineIcons.burst),
     'focus': _Mood(Color(0xFFB9A5F5), Color(0xFF241552), LineIcons.target),
-    'melanchol': _Mood(Color(0xFF8FB3FF), Color(0xFF10265C), LineIcons.drop),
-    'you_and_me': _Mood(Color(0xFFF2A0D8), Color(0xFF4A0F3A), LineIcons.heart),
+    'romance': _Mood(Color(0xFFF2A0D8), Color(0xFF4A0F3A), LineIcons.heart),
+    'sad': _Mood(Color(0xFF8FB3FF), Color(0xFF10265C), LineIcons.drop),
+    'workout': _Mood(Color(0xFFC6DE7A), Color(0xFF2A3A08), LineIcons.rocket),
+    'sleep': _Mood(Color(0xFF8E9BE8), Color(0xFF151C52), LineIcons.moon),
+    'commute': _Mood(Color(0xFF6FD6D2), Color(0xFF0B3A3C), LineIcons.compass),
+    'gaming': _Mood(Color(0xFFE3A4EC), Color(0xFF3E1147), LineIcons.sparkles),
   };
 
-  /// Flows made around a genre
-  static const List<_Mood> _others = [
-    _Mood(Color(0xFF6FD6D2), Color(0xFF0B3A3C), LineIcons.double_note),
-    _Mood(Color(0xFFE3A4EC), Color(0xFF3E1147), LineIcons.radio),
-    _Mood(Color(0xFFC6DE7A), Color(0xFF2A3A08), LineIcons.note_wave),
-    _Mood(Color(0xFFFFD68A), Color(0xFF402A00), LineIcons.audio_setting),
-  ];
-
-  static List<_Mood> of(List<DeezerFlow> flows) {
-    int next = 0;
-    return [
-      for (int i = 0; i < flows.length; i++)
-        if (i == 0)
-          _flow
-        else
-          _find('${flows[i].id} ${flows[i].title}'.toLowerCase()) ??
-              _others[next++ % _others.length],
-    ];
-  }
-
-  static _Mood? _find(String name) {
-    for (final MapEntry(key: word, value: mood) in _known.entries) {
-      if (name.contains(word)) return mood;
-    }
-    return null;
-  }
+  static _Mood of(FlowMood flow) => _known[flow.id] ?? _flow;
 }
 
 /// Flow, one bubble per mood.
 class FlowRow extends StatefulWidget {
-  final List<DeezerFlow> flows;
+  final List<FlowMood> flows;
   const FlowRow(this.flows, {super.key});
 
   static double heightOf(BuildContext context) =>
@@ -82,18 +61,10 @@ class _FlowRowState extends State<FlowRow> {
   }
 
   void _play(int index) {
-    final DeezerFlow flow = widget.flows[index];
+    final FlowMood flow = widget.flows[index];
     setState(() => _picked = index);
-    _player.playFromSmartTrackList(
-        SmartTrackList(id: 'flow', title: flow.title, flowType: flow.id));
-  }
-
-  late List<_Mood> _moods = _Mood.of(widget.flows);
-
-  @override
-  void didUpdateWidget(FlowRow oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _moods = _Mood.of(widget.flows);
+    _player.playFromMix(
+        Mix(id: 'flow', title: flow.title, flowType: flow.target));
   }
 
   @override
@@ -109,7 +80,7 @@ class _FlowRowState extends State<FlowRow> {
               itemCount: widget.flows.length,
               itemBuilder: (context, i) => _Bubble(
                 flow: widget.flows[i],
-                mood: _moods[i],
+                mood: _Mood.of(widget.flows[i]),
                 isSelected: i == selected,
                 onTap: () => _play(i),
               ),
@@ -122,7 +93,7 @@ class _FlowRowState extends State<FlowRow> {
 class _Bubble extends StatelessWidget {
   static const double size = 88;
 
-  final DeezerFlow flow;
+  final FlowMood flow;
   final _Mood mood;
   final bool isSelected;
   final VoidCallback onTap;

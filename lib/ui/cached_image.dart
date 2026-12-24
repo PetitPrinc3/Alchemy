@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:alchemy_surfaces/phone_music.dart';
@@ -13,6 +12,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import '../translations.i18n.dart';
 import '../utils/cover_colors.dart';
+import '../utils/cover_url.dart';
 
 ImagesDatabase imagesDatabase = ImagesDatabase();
 
@@ -54,8 +54,9 @@ class ImagesDatabase {
   String? offlinePath(String url) {
     if (url.startsWith('file:')) return Uri.parse(url).toFilePath();
     if (_offlineDirectory == null || _offlineHashes.isEmpty) return null;
-    final String? hash = _imageHash(url);
-    if (hash == null || !_offlineHashes.contains(hash)) return null;
+    if (!url.startsWith('http')) return null;
+    final String hash = CoverUrl.keyOf(url);
+    if (!_offlineHashes.contains(hash)) return null;
     return p.join(_offlineDirectory!, '$hash.jpg');
   }
 
@@ -89,21 +90,8 @@ class ImagesDatabase {
   /// The same, if it was already read
   String? knownPhoneCover(String url) => _phoneCovers[url];
 
-  // https://e-cdns-images.dzcdn.net/images/cover/HASH/1000x1000-000000-80-0-0.jpg
-  static String? _imageHash(String url) {
-    final Uri? uri = Uri.tryParse(url);
-    if (uri == null || !uri.host.endsWith('dzcdn.net')) return null;
-    final List<String> segments = uri.pathSegments;
-    return segments.length > 3 ? segments[2] : null;
-  }
-
-  static final RegExp _size = RegExp(r'/\d+x\d+-');
-
-  /// Same image, at the size it is shown. Lists used to download 1000 px covers
-  /// for small cards, and to stretch 140 px ones on dense screens.
-  static String sizedUrl(String url, int size) => url.contains('dzcdn.net')
-      ? url.replaceFirst(_size, '/${size}x$size-')
-      : url;
+  /// Same image, at the size it is shown: a small card does not need a poster.
+  static String sizedUrl(String url, int size) => CoverUrl.sized(url, size);
 
   ImageProvider getProvider(String url) {
     if (url.isEmpty) return const AssetImage('assets/cover.jpg');

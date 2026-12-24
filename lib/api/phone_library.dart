@@ -25,15 +25,12 @@ class PhoneFolder {
   String get name => p.basename(path);
 }
 
-/// The music files of the phone, next to Deezer: tracks, albums and artists read
-/// from their tags, plus the favorites and playlists that Alchemy keeps itself.
+/// The music files of the phone: tracks, albums and artists read from their tags.
 ///
-/// None of it needs an account or a network, and the files never leave the phone.
-/// Its ids all start with [prefix]: everything else is from Deezer.
+/// None of it needs a network, and the files never leave the phone. Its ids all
+/// start with [prefix].
 class PhoneLibrary extends ChangeNotifier {
   static const String prefix = 'phone_';
-  static const String favoritesId = '${prefix}favorites';
-  static const String _playlistPrefix = '${prefix}list_';
 
   /// Whether something is from the phone, from its id.
   static bool owns(String? id) => id?.startsWith(prefix) ?? false;
@@ -51,10 +48,6 @@ class PhoneLibrary extends ChangeNotifier {
   List<PhoneFolder> _folders = const [];
   _Index? _index;
 
-  /// What is saved of a track, latest first
-  List<Map<String, dynamic>> _favorites = [];
-  Set<String> _favoriteIds = {};
-  List<_OwnPlaylist> _playlists = [];
   Set<String> _hiddenFolders = {};
   bool _hasShort = false;
 
@@ -87,36 +80,11 @@ class PhoneLibrary extends ChangeNotifier {
     _scan = scan;
     final Object? saved = await file.read();
     if (saved is! Map<String, dynamic>) return;
-    List<Map<String, dynamic>> maps(Object? list) => [
-          for (final Object? item in list as List? ?? const [])
-            if (item is Map) Map<String, dynamic>.from(item),
-        ];
-    _favorites = maps(saved['favorites']);
-    _favoriteIds = {for (final Map<String, dynamic> f in _favorites) '${f['id']}'};
-    _playlists = [
-      for (final Map<String, dynamic> list in maps(saved['playlists']))
-        _OwnPlaylist(
-          id: list['id'] as String,
-          title: list['title'] as String? ?? '',
-          created: list['created'] as int? ?? 0,
-          tracks: maps(list['tracks']),
-        ),
-    ];
     _hiddenFolders = {...?(saved['hiddenFolders'] as List?)?.cast<String>()};
     _hasShort = saved['hasShort'] as bool? ?? false;
   }
 
   Future<void> _save() async => _file?.write({
-        'favorites': _favorites,
-        'playlists': [
-          for (final _OwnPlaylist list in _playlists)
-            {
-              'id': list.id,
-              'title': list.title,
-              'created': list.created,
-              'tracks': list.tracks,
-            },
-        ],
         'hiddenFolders': _hiddenFolders.toList(),
         'hasShort': _hasShort,
       });
@@ -156,12 +124,13 @@ class PhoneLibrary extends ChangeNotifier {
   static String _hash(String text) =>
       md5.convert(utf8.encode(text)).toString().substring(0, 16);
 
-  static String _key(String? name) {
+  /// Without accents nor case, to compare
+  static String keyOf(String? name) {
     final String plain = normalizeText(name ?? '');
     return plain.isEmpty ? (name ?? '').toLowerCase() : plain;
   }
 
-  static String artistIdOf(String name) => '${prefix}artist_${_hash(_key(name))}';
+  static String artistIdOf(String name) => '${prefix}artist_${_hash(keyOf(name))}';
 
   static final RegExp _separators =
       RegExp(r'\s*[;\u0000]\s*|\s+/\s+|\s+(?:feat|ft)\.?\s+', caseSensitive: false);
@@ -183,7 +152,7 @@ class PhoneLibrary extends ChangeNotifier {
     return ImageDetails(fullUrl: url, thumbUrl: url, type: type);
   }
 
-  static int _byText(String? a, String? b) => _key(a).compareTo(_key(b));
+  static int _byText(String? a, String? b) => keyOf(a).compareTo(keyOf(b));
 
   /// Makes tracks, albums and artists out of the files.
   Future<void> _build() async {
@@ -217,7 +186,7 @@ class PhoneLibrary extends ChangeNotifier {
         // of the album, those of one folder go together
         final String owner =
             file.albumArtist ?? p.dirname(file.path);
-        albumId = '${prefix}album_${_hash('${_key(album)}|${_key(owner)}')}';
+        albumId = '${prefix}album_${_hash('${keyOf(album)}|${keyOf(owner)}')}';
         albumOf[id] = albumId;
         albumTitles[albumId] ??= album;
         albumArtists[albumId] ??= file.albumArtist;
@@ -234,7 +203,7 @@ class PhoneLibrary extends ChangeNotifier {
         diskNumber: file.track >= 1000 ? file.track ~/ 1000 : 1,
         addedDate: file.added,
         // Enough to play it before the files are listed, at the next start
-        playbackDetails: [file.uri],
+        uri: file.uri,
       );
     }
     await Future<void>.delayed(Duration.zero);
@@ -334,14 +303,13 @@ class PhoneLibrary extends ChangeNotifier {
         PhoneFolder(path, list),
     ]..sort((a, b) => _byText(a.name, b.name));
     _index = null;
-    await _findMoved();
   }
 
   static Map<String, T> _sorted<T>(
       Map<String, T> items, String? Function(T item) name) {
     final List<(String, String, T)> list = [
       for (final MapEntry(key: id, value: item) in items.entries)
-        (_key(name(item)), id, item),
+        (keyOf(name(item)), id, item),
     ]..sort((a, b) => a.$1.compareTo(b.$1));
     return {for (final (_, String id, T item) in list) id: item};
   }
@@ -384,165 +352,7 @@ class PhoneLibrary extends ChangeNotifier {
   int countAvailable(Iterable<Track> tracks) =>
       tracks.where((t) => owns(t.id) && has(t.id)).length;
 
-  // ---- What Alchemy keeps itself ----
-
-  static Map<String, dynamic> _plainOf(Track track) => {
-        'id': track.id,
-        'title': track.title,
-        'duration': track.duration.inMicroseconds,
-        'album': {'id': track.album?.id, 'title': track.album?.title},
-        'artists': [
-          for (final Artist a in track.artists ?? const [])
-            {'id': a.id, 'name': a.name},
-        ],
-        'image': track.image?.toJson(),
-        'explicit': track.explicit,
-        'trackNumber': track.trackNumber,
-        'diskNumber': track.diskNumber,
-        'playbackDetails': track.playbackDetails,
-      };
-
-  /// Finds a file again after it was moved or renamed: same title, same artist,
-  /// same length.
-  static String _signature(Map<String, dynamic> track) {
-    final String artists = [
-      for (final Object? a in track['artists'] as List? ?? const [])
-        _key('${(a as Map)['name'] ?? ''}'),
-    ].join(',');
-    final int seconds = ((track['duration'] as num? ?? 0) / 1000000).round();
-    return '${_key(track['title'] as String?)}|$artists|$seconds';
-  }
-
-  Future<void> _findMoved() async {
-    if (_tracks.isEmpty) return;
-    bool isLost(Map<String, dynamic> saved) =>
-        owns('${saved['id']}') && !_tracks.containsKey(saved['id']);
-    final List<Map<String, dynamic>> lost = [
-      ..._favorites.where(isLost),
-      for (final _OwnPlaylist list in _playlists) ...list.tracks.where(isLost),
-    ];
-    if (lost.isEmpty) return;
-    final Map<String, String> bySignature = {
-      for (final Track t in _tracks.values) _signature(_plainOf(t)): t.id!,
-    };
-    bool hasChanged = false;
-    for (final Map<String, dynamic> saved in lost) {
-      final String? now = bySignature[_signature(saved)];
-      if (now == null) continue;
-      saved.addAll(_plainOf(_tracks[now]!));
-      hasChanged = true;
-    }
-    if (!hasChanged) return;
-    _favoriteIds = {for (final Map<String, dynamic> f in _favorites) '${f['id']}'};
-    await _save();
-  }
-
-  /// The track as it is now, or as it was saved if its file is gone.
-  Track _read(Map<String, dynamic> saved) =>
-      _tracks[saved['id']] ?? Track.fromJson(saved);
-
-  bool isLoved(String? id) => _favoriteIds.contains(id);
-
-  Future<void> setLoved(Track track, bool isLoved) async {
-    final String id = track.id!;
-    _favorites.removeWhere((f) => f['id'] == id);
-    if (isLoved) _favorites.insert(0, _plainOf(track));
-    isLoved ? _favoriteIds.add(id) : _favoriteIds.remove(id);
-    notifyListeners();
-    await _save();
-  }
-
-  Playlist get favorites => _asPlaylist(
-        favoritesId,
-        'Favorites on this phone'.i18n,
-        _favorites,
-      );
-
-  Playlist _asPlaylist(
-      String id, String title, List<Map<String, dynamic>> saved) {
-    final List<Track> tracks = [for (final t in saved) _read(t)];
-    return Playlist(
-      id: id,
-      title: title,
-      tracks: tracks,
-      trackCount: tracks.length,
-      image: tracks.firstOrNull?.image,
-      duration: tracks.fold<Duration>(
-          Duration.zero, (length, t) => length + t.duration),
-      library: true,
-    );
-  }
-
-  /// Playlists made in Alchemy, latest first. They can also hold tracks from
-  /// Deezer.
-  List<Playlist> get playlists => [
-        for (final _OwnPlaylist list in _playlists)
-          _asPlaylist(list.id, list.title, list.tracks),
-      ];
-
-  Playlist? playlist(String id) => id == favoritesId
-      ? favorites
-      : playlists.where((list) => list.id == id).firstOrNull;
-
-  _OwnPlaylist? _own(String? id) =>
-      _playlists.where((list) => list.id == id).firstOrNull;
-
-  Future<String> createPlaylist(String title, List<Track> tracks) async {
-    final int now = DateTime.now().millisecondsSinceEpoch;
-    final String id = '$_playlistPrefix$now';
-    _playlists.insert(
-      0,
-      _OwnPlaylist(
-        id: id,
-        title: title,
-        created: now,
-        tracks: [for (final Track t in tracks) _plainOf(t)],
-      ),
-    );
-    notifyListeners();
-    await _save();
-    return id;
-  }
-
-  Future<void> renamePlaylist(String id, String title) async {
-    _own(id)?.title = title;
-    notifyListeners();
-    await _save();
-  }
-
-  Future<void> deletePlaylist(String id) async {
-    _playlists.removeWhere((list) => list.id == id);
-    notifyListeners();
-    await _save();
-  }
-
-  Future<void> addToPlaylist(String id, Track track) async {
-    final _OwnPlaylist? list = _own(id);
-    if (list == null) return;
-    list.tracks
-      ..removeWhere((t) => t['id'] == track.id)
-      ..add(_plainOf(track));
-    notifyListeners();
-    await _save();
-  }
-
-  Future<void> removeFromPlaylist(String id, String trackId) async {
-    _own(id)?.tracks.removeWhere((t) => t['id'] == trackId);
-    notifyListeners();
-    await _save();
-  }
-
-  /// Tracks from Deezer can only be played for a while with what was saved of
-  /// them: replaced by what the account just said.
-  Future<void> updateTracks(String playlistId, List<Track> fresh) async {
-    final Map<String?, Track> byId = {for (final Track t in fresh) t.id: t};
-    for (final Map<String, dynamic> saved
-        in _own(playlistId)?.tracks ?? const <Map<String, dynamic>>[]) {
-      final Track? track = byId[saved['id']];
-      if (track != null) saved.addAll(_plainOf(track));
-    }
-    await _save();
-  }
+  // ---- What is read ----
 
   Future<void> setHidden(String folder, bool isHidden) async {
     isHidden ? _hiddenFolders.add(folder) : _hiddenFolders.remove(folder);
@@ -561,7 +371,7 @@ class PhoneLibrary extends ChangeNotifier {
   // ---- Search ----
 
   /// Best matches first.
-  InstantSearchResults search(String text, {int limit = 100}) {
+  SearchResults search(String text, {int limit = 100}) {
     final String query = normalizeText(text);
     final _Index index = _index ??= _Index(
       tracks: [
@@ -596,36 +406,17 @@ class PhoneLibrary extends ChangeNotifier {
     final List<(int, Track)> tracks = find(index.tracks);
     final List<(int, Album)> albums = find(index.albums);
     final List<(int, Artist)> artists = find(index.artists);
-    final List<(int, Playlist)> lists = find([
-      for (final Playlist list in playlists)
-        (normalizeText(list.title ?? ''), '', list),
-    ]);
     // Guesses for a typo only help when nothing has the words as typed
     List<T> keep<T>(List<(int, T)> found) => [
           for (final (int score, T item) in found.take(limit))
             if (score >= 35 || best < 35) item,
         ];
-    return InstantSearchResults(
+    return SearchResults(
       tracks: keep(tracks),
       albums: keep(albums),
       artists: keep(artists),
-      playlists: keep(lists),
     );
   }
-}
-
-class _OwnPlaylist {
-  _OwnPlaylist({
-    required this.id,
-    required this.title,
-    required this.created,
-    required this.tracks,
-  });
-
-  final String id;
-  String title;
-  final int created;
-  final List<Map<String, dynamic>> tracks;
 }
 
 class _Index {

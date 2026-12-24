@@ -136,43 +136,6 @@ void main() {
     expect(library.uriOf(before.first)!.contains('/100'), true);
   });
 
-  test('favorites and playlists survive a restart, and a moved file', () async {
-    PhoneLibrary library = await open();
-    final Track first = library.tracks.firstWhere((t) => t.title == 'First');
-    await library.setLoved(first, true);
-    final String list = await library.createPlaylist('Road', [first]);
-    await library.addToPlaylist(
-        list, Track(id: '3135556', title: 'From Deezer', artists: []));
-    expect(library.isLoved(first.id), true);
-
-    library = await open();
-    expect(library.isLoved(first.id), true);
-    expect(library.playlist(list)!.tracks!.map((t) => t.title).toList(),
-        ['First', 'From Deezer']);
-
-    files[1] = file(77, 'Music/Sorted/first song.mp3',
-        title: 'First', artist: 'Ida feat. Olga', album: 'Halo', track: 1);
-    library = await open();
-    final Track moved = library.tracks.firstWhere((t) => t.title == 'First');
-    expect(moved.id == first.id, false);
-    expect(library.isLoved(moved.id), true);
-    expect(library.playlist(list)!.tracks!.first.id, moved.id);
-  });
-
-  test('a deleted file stays in its playlist, but cannot be played', () async {
-    PhoneLibrary library = await open();
-    final Track first = library.tracks.firstWhere((t) => t.title == 'First');
-    final String list = await library.createPlaylist('Road', [first]);
-    files.removeAt(1);
-    library = await open();
-    expect(library.playlist(list)!.tracks!.single.title, 'First');
-    expect(library.has(first.id), false);
-    await library.removeFromPlaylist(list, first.id!);
-    await library.renamePlaylist(list, 'Sea');
-    expect(library.playlists.single.title, 'Sea');
-    expect(library.playlists.single.tracks, isEmpty);
-  });
-
   test('hidden folders', () async {
     PhoneLibrary library = await open();
     expect(library.folders.map((f) => f.name).toList(), ['Download', 'Halo']);
@@ -183,16 +146,13 @@ void main() {
     expect(library.hiddenFolders.length, 1);
   });
 
-  test('without the permission, nothing but what is saved', () async {
-    PhoneLibrary library = await open();
-    await library.setLoved(library.tracks.first, true);
-    library = PhoneLibrary();
+  test('without the permission, there is nothing', () async {
+    final PhoneLibrary library = PhoneLibrary();
     await library.open(JsonFile('${directory.path}/phone.json'),
         scan: () async => throw Exception('refused'));
     await library.refresh(isAllowed: false);
     expect(library.isAllowed, false);
     expect(library.isEmpty, true);
-    expect(library.favorites.tracks!.length, 1);
   });
 
   test('search: accents, artist, album', () async {

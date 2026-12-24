@@ -1,68 +1,83 @@
-import 'dart:io';
-
 import 'package:path/path.dart' as p;
 
 import '../api/definitions.dart';
-import '../settings.dart';
 
+/// A name that every file system accepts.
 String sanitize(String input) {
-  RegExp sanitize = RegExp(r'[\/\\\?\%\*\:\|\"\<\>]');
-  return input.replaceAll(sanitize, '');
+  final String name = input
+      .replaceAll(RegExp(r'[\/\\\?\*\:\|\"\<\>\u0000-\u001f]'), '')
+      .trim()
+      // Hidden files, and names that Windows refuses
+      .replaceAll(RegExp(r'^\.+|[. ]+$'), '');
+  return name.length > 120 ? name.substring(0, 120).trim() : name;
 }
 
-String generateFilename(Track track) {
-  String path = settings.downloadPath ?? '';
+/// Where the files of the user go, and how they are called.
+class ExportNames {
+  const ExportNames({
+    required this.folder,
+    this.pattern = '%artist% - %title%',
+    this.hasArtistFolder = true,
+    this.hasAlbumFolder = true,
+    this.hasPlaylistFolder = false,
+    this.separator = ', ',
+  });
 
-  if (settings.artistFolder) path = p.join(path, '%albumArtist%');
+  final String folder;
 
-  //Album folder / with disk number
-  if (settings.albumFolder) {
-    if (settings.albumDiscFolder) {
-      path = p.join(
-          path, '%album%' + ' - Disk ' + (track.diskNumber ?? 1).toString());
-    } else {
-      path = p.join(path, '%album%');
-    }
+  /// Can also make folders, with "/"
+  final String pattern;
+  final bool hasArtistFolder;
+  final bool hasAlbumFolder;
+  final bool hasPlaylistFolder;
+
+  /// Between the artists
+  final String separator;
+
+  static final RegExp _variable = RegExp(r'%(0?)(\w+?)%');
+
+  /// Path of a track, without its extension. What is unknown is left out.
+  String pathOf(Track track, {Album? album, String? playlist, int? position}) {
+    final List<String> artists = [
+      for (final Artist a in track.artists ?? const [])
+        if (a.name?.isNotEmpty ?? false) a.name!,
+    ];
+    final String owner = album?.artists?.firstOrNull?.name ??
+        track.album?.artists?.firstOrNull?.name ??
+        artists.firstOrNull ??
+        '';
+    final String albumTitle = album?.title ?? track.album?.title ?? '';
+    final String date = album?.releaseDate ?? track.album?.releaseDate ?? '';
+    String fill(String text) => text.replaceAllMapped(_variable, (match) {
+          final int? number = switch (match[2]) {
+            'trackNumber' => track.trackNumber,
+            'playlistTrackNumber' => position,
+            _ => null,
+          };
+          if (number != null) {
+            return '$number'.padLeft(match[1]!.isEmpty ? 1 : 2, '0');
+          }
+          return sanitize(switch (match[2]) {
+            'title' => track.title ?? '',
+            'artist' => artists.firstOrNull ?? '',
+            'artists' => artists.join(separator),
+            'feats' => artists.skip(1).join(separator),
+            'album' => albumTitle,
+            'albumArtist' => owner,
+            'year' => date.length >= 4 ? date.substring(0, 4) : date,
+            'date' => date,
+            _ => '',
+          });
+        });
+
+    final List<String> parts = [
+      if (hasPlaylistFolder && playlist != null) sanitize(playlist),
+      if (hasArtistFolder) sanitize(owner),
+      if (hasAlbumFolder) sanitize(albumTitle),
+      for (final String part in pattern.split('/')) sanitize(fill(part)),
+    ]..removeWhere((part) => part.isEmpty);
+    // Never without a name
+    if (fill(pattern).trim().isEmpty) parts.add(track.id ?? 'track');
+    return p.joinAll([folder, ...parts]);
   }
-  String original = p.join(path, settings.downloadFilename);
-  original = original.replaceAll('%title%', sanitize(track.title ?? ''));
-  original = original.replaceAll('%album%', sanitize(track.album?.title ?? ''));
-  original =
-      original.replaceAll('%artist%', sanitize(track.artists?[0].name ?? ''));
-  // Album might not be available
-  try {
-    original = original.replaceAll(
-        '%albumArtist%',
-        sanitize(
-            track.album?.artists?[0].name ?? track.artists?[0].name ?? ''));
-  } catch (e) {
-    original = original.replaceAll(
-        '%albumArtist%', sanitize(track.artists?[0].name ?? ''));
-  }
-
-  //Artists
-  String artists = '';
-  String feats = '';
-  for (int i = 0; i < (track.artists?.length ?? 0); i++) {
-    String artist = track.artists?[i].name ?? '';
-    if (!artists.contains(artist)) artists += ', ' + artist;
-    if (i > 0 && !artists.contains(artist) && !feats.contains(artist)) {
-      feats += ', ' + artist;
-    }
-  }
-  original = original.replaceAll('%artists%', sanitize(artists).substring(2));
-  if (feats.length >= 2) {
-    original = original.replaceAll('%feats%', sanitize(feats).substring(2));
-  }
-  //Track number
-  int trackNumber = track.trackNumber ?? 0;
-  original = original.replaceAll('%trackNumber%', trackNumber.toString());
-
-  //Remove leading dots
-  original = original.replaceAll('/\\.+', '/');
-
-  String header = File(original).openRead(0, 4).toString();
-
-  if (header == 'fLaC') return original + '.flac';
-  return original + '.mp3';
 }
