@@ -2,6 +2,14 @@
 /// on the key, in English.
 const additions = {
   'fr-fr': {
+    'Export my library': 'Exporter ma bibliothèque',
+    'Favorites, playlists, albums: for Alchemy 3, or to keep a copy':
+        'Favoris, playlists, albums : pour Alchemy 3, ou pour en garder une copie',
+    '%a of %b playlists': '%a playlists sur %b',
+    '%s could not be read': '%s : lecture impossible',
+    'Deezer does not answer. Try again later.':
+        'Deezer ne répond pas. Réessayez plus tard.',
+    'Reading…': 'Lecture…',
     '"%s" will be deleted. The files stay on the phone.':
         '« %s » sera supprimée. Les fichiers restent sur le téléphone.',
     'Keep it on this phone': 'La garder sur ce téléphone',

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:country_currency_pickers/country.dart';
 import 'package:country_currency_pickers/country_picker_dialog.dart';
 import 'package:country_currency_pickers/utils/utils.dart';
@@ -5,8 +7,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:get_it/get_it.dart';
 import 'package:i18n_extension/i18n_extension.dart';
+import 'package:logging/logging.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../api/definitions.dart';
+import '../api/library_export.dart';
 import '../api/offline_library.dart';
 import '../fonts/line_icons.dart';
 import '../main.dart';
@@ -207,6 +212,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
       settings.lastFMPassword = null;
     });
     await GetIt.I<AudioPlayerHandler>().disableLastFM();
+  }
+
+  /// How far the export is, while it runs
+  String? _exported;
+
+  Future<void> _exportLibrary() async {
+    setState(() => _exported = 'Reading…'.i18n);
+    final LibraryExport export = LibraryExport(
+      onProgress: (done, total) {
+        if (mounted) {
+          setState(() => _exported = '%a of %b playlists'
+              .i18n
+              .replaceFirst('%a', '$done')
+              .replaceFirst('%b', '$total'));
+        }
+      },
+    );
+    try {
+      final File file = await export.write();
+      if (export.missing.isNotEmpty) {
+        toast('%s could not be read'
+            .i18n
+            .replaceFirst('%s', export.missing.join(', ')));
+      }
+      await SharePlus.instance.share(ShareParams(
+        files: [XFile(file.path, mimeType: 'text/csv')],
+      ));
+    } catch (e, st) {
+      Logger.root.warning('Library not exported', e, st);
+      toast('Deezer does not answer. Try again later.'.i18n);
+    }
+    if (mounted) setState(() => _exported = null);
   }
 
   Future<void> _logOut() async {
@@ -422,6 +459,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 subtitle: 'From Spotify and other services'.i18n,
                 onTap: () => openImporter(context),
               ),
+              if (settings.arl != null)
+                GroupRow(
+                  icon: LineIcons.share,
+                  title: 'Export my library'.i18n,
+                  subtitle: _exported ??
+                      'Favorites, playlists, albums: for Alchemy 3, or to keep a copy'
+                          .i18n,
+                  isEnabled: !network.isOffline && _exported == null,
+                  onTap: _exportLibrary,
+                ),
               GroupRow(
                 icon: LineIcons.lock,
                 title: 'Copy the session token'.i18n,
