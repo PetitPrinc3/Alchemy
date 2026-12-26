@@ -298,7 +298,6 @@ const additions = {
     'No longer available': 'N’est plus disponible',
     'No answer from the network: here is what is on this device.':
         'Le réseau ne répond pas : voici ce qui est sur cet appareil.',
-    'Ask for the file': 'Demander le fichier',
     'Open the file': 'Ouvrir le fichier',
     'With a key from Spotify': 'Avec une clé de Spotify',
     'The link of a public playlist': 'Le lien d’une playlist publique',
@@ -404,7 +403,6 @@ const additions = {
     'Bring your music': 'Apporter ma musique',
     'Each service has to give you a copy of your data. It is read on this phone, and goes nowhere else. No password, no account to link.':
         'Chaque service doit vous donner une copie de vos données. Elle est lue sur ce téléphone et ne va nulle part ailleurs. Aucun mot de passe, aucun compte à relier.',
-    'Without waiting': 'Sans attendre',
     'For Premium accounts, without the history':
         'Pour les comptes Premium, sans l’historique',
     'In this file': 'Dans ce fichier',
@@ -482,8 +480,6 @@ const additions = {
     'What you search, open and play. No account, and a new visitor every three hours.':
         'Ce que vous cherchez, ouvrez et écoutez. Aucun compte, et un nouveau visiteur toutes les trois heures.',
     'The lyrics of what plays.': 'Les paroles de ce que vous écoutez.',
-    'What you search, unless you only look for music. The episodes come from who makes them.':
-        'Ce que vous cherchez, sauf si vous ne cherchez que de la musique. Les épisodes viennent de ceux qui les font.',
     'Only when you give the link of a playlist.':
         'Seulement quand vous donnez le lien d’une playlist.',
     'What you listen to, on your account.':
@@ -503,8 +499,6 @@ const additions = {
     'Open the file here.': 'Ouvrez le fichier ici.',
     'On deezer.com, in a browser, open the settings of your account, then "My information", and ask for your personal data.':
         'Sur deezer.com, dans un navigateur, ouvrez les paramètres de votre compte, puis « Mes informations », et demandez vos données personnelles.',
-    'Deezer sends you an Excel file by email. It can take a week.':
-        'Deezer vous envoie un fichier Excel par e-mail. Cela peut prendre une semaine.',
     'Open the file here, as it is.': 'Ouvrez le fichier ici, tel quel.',
     'On the privacy page of your account, ask for "Account data". Ask for "Extended streaming history" too: it goes back to your first day, and takes longer.':
         'Sur la page de confidentialité de votre compte, demandez les données du compte (Account data). Demandez aussi l’historique étendu (Extended streaming history) : il remonte à votre premier jour, et prend plus de temps.',
@@ -516,8 +510,6 @@ const additions = {
         'Sur privacy.apple.com, demandez une copie de vos données, et ne choisissez que celles des services multimédias d’Apple (Apple Media Services).',
     'Apple writes to you a few days later. Download the ZIP file.':
         'Apple vous écrit quelques jours plus tard. Téléchargez le fichier ZIP.',
-    'Faster with a computer: in the Music app of a Mac or in iTunes, File, Library, Export Library. The file it makes can be opened here at once.':
-        'Plus rapide avec un ordinateur : dans l’app Musique d’un Mac ou dans iTunes, Fichier, Bibliothèque, Exporter la bibliothèque. Le fichier obtenu s’ouvre ici aussitôt.',
     'On Google Takeout, deselect everything, then choose YouTube and YouTube Music. In its options, only keep the history, the playlists and the songs of your library, and ask for the history in JSON.':
         'Sur Google Takeout, désélectionnez tout, puis choisissez YouTube et YouTube Music. Dans ses options, ne gardez que l’historique, les playlists et les titres de votre bibliothèque, et demandez l’historique au format JSON.',
     'Google sends you a link by email. Download the ZIP file.':
@@ -595,5 +587,62 @@ const additions = {
     'Silver': 'Argent',
     'Gold': 'Or',
     'How often': 'Fréquence',
+    'Not available in your country': 'Indisponible dans votre pays',
+    'YouTube asks for an account, because of the age limit':
+        'YouTube demande un compte, à cause de la limite d’âge',
+    'Only for those who pay for it': 'Réservé à ceux qui le paient',
+    'YouTube refuses this network for now. Try another one, or later.':
+        'YouTube refuse ce réseau pour l’instant. Essayez-en un autre, ou plus tard.',
+    'YouTube changed something: Alchemy needs an update':
+        'YouTube a changé quelque chose : Alchemy a besoin d’une mise à jour',
+    'Opening…': 'Ouverture…',
+    'Open the page': 'Ouvrir la page',
+    'With your own key': 'Avec votre propre clé',
+    'With the history, in a few days': 'Avec l’historique, en quelques jours',
+    'In Alchemy 2, signed in to Deezer, open Settings, then "Export my library".':
+        'Dans Alchemy 2, connecté à Deezer, ouvrez les réglages, puis « Exporter ma bibliothèque ».',
+    'Share the file with this app, or open it here.':
+        'Partagez le fichier avec cette application, ou ouvrez-le ici.',
+    'At once, from Alchemy 2': 'Tout de suite, depuis Alchemy 2',
+    'A public playlist can also come from its link: share it with Alchemy from the Deezer app. Deezer only shows its first tracks.':
+        'Une playlist publique peut aussi venir de son lien : partagez-la avec Alchemy depuis l’application Deezer. Deezer n’en montre que les premiers titres.',
+    'Deezer prepares an Excel file. It can take several days.':
+        'Deezer prépare un fichier Excel. Il faut parfois plusieurs jours.',
+    'On exportify.app, sign in to Spotify, then tap "Export All".':
+        'Sur exportify.app, connectez-vous à Spotify, puis touchez « Tout exporter ».',
+    'Open the ZIP file here: your favorites, albums and playlists are in it.':
+        'Ouvrez le fichier ZIP ici : vos favoris, albums et playlists sont dedans.',
+    'In a few minutes, with Exportify': 'En quelques minutes, avec Exportify',
+    'Exportify is a free project whose code is public. It works in your browser, without keeping anything.':
+        'Exportify est un projet gratuit au code public. Il fonctionne dans votre navigateur, sans rien garder.',
+    'In the Music app of a Mac or in iTunes, choose File, Library, Export Library.':
+        'Dans l’application Musique d’un Mac ou dans iTunes, choisissez Fichier, Bibliothèque, Exporter la bibliothèque.',
+    'At once, with a computer': 'Tout de suite, avec un ordinateur',
+    'In YouTube Music, share a playlist with Alchemy. A private one has to be made public or unlisted first.':
+        'Dans YouTube Music, partagez une playlist avec Alchemy. Une playlist privée doit d’abord devenir publique ou non répertoriée.',
+    'At once, one playlist after the other':
+        'Tout de suite, une playlist après l’autre',
+    'Everything, in a few hours': 'Tout, en quelques heures',
+    'The podcasts that you search and that YouTube does not have. Their episodes come from who makes them.':
+        'Les podcasts que vous cherchez et que YouTube n’a pas. Leurs épisodes viennent de ceux qui les font.',
+    'Flat': 'Neutre',
+    'Bass': 'Basses',
+    'Treble': 'Aigus',
+    'Voice': 'Voix',
+    'Electro': 'Électro',
+    'Acoustic': 'Acoustique',
+    'Low volume': 'Bas volume',
+    'My curve': 'Ma courbe',
+    'Equalizer': 'Égaliseur',
+    'No equalizer here': 'Pas d’égaliseur ici',
+    'This phone does not let apps change the sound. It may have its own equalizer, in the settings of Android.':
+        'Ce téléphone ne laisse pas les applications modifier le son. Il a peut-être son propre égaliseur, dans les réglages d’Android.',
+    'Same volume for every track': 'Volume égalisé',
+    'The loudest ones are turned down': 'Les titres trop forts sont baissés',
+    'Fade between tracks': 'Fondu entre les titres',
+    'Except within an album': 'Sauf dans un album',
+    'Speed of the podcasts': 'Vitesse des podcasts',
+    'Slower': 'Plus lentement',
+    'Faster': 'Plus vite',
   },
 };

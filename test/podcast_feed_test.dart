@@ -42,7 +42,7 @@ ${[
     expect(asked.single.containsKey('If-None-Match'), false);
 
     // The same episode has the same position on the page of the podcast
-    final Show page = await podcasts.show('pod_1', known: show);
+    final Show page = await podcasts.show('pod_1', known: show).last;
     expect(page.episodes!.any((e) => e.id == news.episodes.first.id), true);
 
     expect(

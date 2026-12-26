@@ -10,6 +10,7 @@ import '../utils/connectivity.dart';
 import '../utils/json_file.dart';
 import 'cache.dart';
 import 'catalog.dart';
+import 'clips.dart';
 import 'definitions.dart';
 import 'download.dart';
 import 'episode_progress.dart';
@@ -66,6 +67,7 @@ class MusicLibrary extends ChangeNotifier {
       Logger.root.severe('History not read', e, st);
     }));
     await podcastNews.open(JsonFile(p.join(folder, 'podcasts.json')));
+    await clipSongs.open();
     scrobbles = Scrobbles(JsonFile(p.join(folder, 'scrobbles.json')));
     await scrobbles.load();
     network.onOnline.addAll([scrobbles.flush, downloadManager.repair]);
@@ -191,7 +193,7 @@ class MusicLibrary extends ChangeNotifier {
         decode: Show.fromJson,
         fromDevice: () => offlineLibrary.show(id),
         online: (saved) =>
-            Stream.fromFuture(catalog.show(id, known: known ?? saved)),
+            catalog.show(id, known: known ?? saved),
       );
 
   /// Made here, with what the network gives. Offline, as it was downloaded.
@@ -313,8 +315,20 @@ class MusicLibrary extends ChangeNotifier {
   bool isLoved(LibraryKind kind, String? id) => userLibrary.isLoved(kind, id);
   bool isTrackLoved(Track track) => isLoved(LibraryKind.tracks, track.id);
 
+  /// The library keeps the song of a clip, not one that waits for it.
+  Future<Track> _settled(Track track) async {
+    final Track now = waiting.now(track);
+    if (!Waiting.isClip(now.id)) return now;
+    try {
+      return await waiting.findTrack(now) ?? Waiting.videoOf(now);
+    } catch (e) {
+      Logger.root.info('${now.title} kept as a video: $e');
+      return Waiting.videoOf(now);
+    }
+  }
+
   Future<void> loveTrack(Track track, bool isLoved) async {
-    track = waiting.now(track);
+    track = await _settled(track);
     if (track.id == null) return;
     track.favorite = isLoved;
     unawaited(offlineLibrary.setFavorite(track.id!, isLoved));
@@ -336,10 +350,10 @@ class MusicLibrary extends ChangeNotifier {
   /// Returns its id.
   Future<String> createPlaylist(String title,
           {List<Track> tracks = const []}) =>
-      userLibrary.createPlaylist(title, tracks);
+      userLibrary.createPlaylist(title, tracks.map(waiting.now).toList());
 
-  Future<void> addToPlaylist(Track track, Playlist playlist) =>
-      userLibrary.addToPlaylist(playlist.id!, [waiting.now(track)]);
+  Future<void> addToPlaylist(Track track, Playlist playlist) async =>
+      userLibrary.addToPlaylist(playlist.id!, [await _settled(track)]);
 
   Future<void> removeFromPlaylist(Track track, Playlist playlist) =>
       userLibrary.removeFromPlaylist(playlist.id!, waiting.now(track).id!);

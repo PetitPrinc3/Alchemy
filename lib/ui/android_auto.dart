@@ -7,10 +7,12 @@ import 'package:package_info_plus/package_info_plus.dart';
 import '../api/cache.dart';
 import '../api/catalog.dart';
 import '../api/definitions.dart';
+import '../api/library_finder.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
 import '../api/phone_library.dart';
 import '../api/user_library.dart';
+import '../api/waiting.dart';
 import '../service/audio_service.dart';
 import '../startup.dart';
 import '../translations.i18n.dart';
@@ -313,7 +315,9 @@ class AndroidAuto {
         group: group,
       );
 
-  MediaItem _track(Track track, {String? group}) => _item(
+  MediaItem _track(Track item, {String? group}) {
+    final Track track = waiting.now(item);
+    return _item(
         'track${track.id}',
         track.title ?? '',
         subtitle: track.artistString,
@@ -322,6 +326,7 @@ class AndroidAuto {
         isExplicit: track.explicit ?? false,
         trackId: track.id,
       );
+  }
 
   // ---- Playing ----
 
@@ -374,9 +379,12 @@ class AndroidAuto {
       }
       final Track track = phoneLibrary.track(trackId) ??
           await offlineLibrary.track(trackId) ??
-          await catalog.track(trackId);
-      return _player.playFromTrackList([track], trackId,
-          QueueSource(id: trackId, text: 'Search'.i18n, source: 'track'));
+          (Waiting.owns(trackId)
+              ? await waiting.findTrack(Track(id: trackId))
+              : await catalog.track(trackId)) ??
+          (throw const PageUnavailable());
+      return _player.playFromTrackList([track], track.id!,
+          QueueSource(id: track.id, text: 'Search'.i18n, source: 'track'));
     }
   }
 

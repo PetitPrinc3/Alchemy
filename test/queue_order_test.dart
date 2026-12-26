@@ -35,6 +35,17 @@ void main() {
     expect(List.of(order.indices)..sort(), List.generate(40, (i) => i));
   });
 
+  test('takes the order of another player', () {
+    final QueueOrder first = QueueOrder()
+      ..insert(0, 12)
+      ..shuffle(initialIndex: 4);
+    final QueueOrder second = QueueOrder()
+      ..insert(0, 12)
+      ..take(first.indices)
+      ..shuffle(initialIndex: 7);
+    expect(second.indices, first.indices);
+  });
+
   test('forgets a move that no longer fits the queue', () {
     final QueueOrder order = QueueOrder()..insert(0, 5);
     order

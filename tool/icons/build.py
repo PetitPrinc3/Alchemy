@@ -77,4 +77,8 @@ TEN='<path d="M9.200 11.200 10.500 10.300V15.700" fill="none" stroke="#000" stro
 add('drop_fill',outline(fl('M12 2.6s7.2 7.3 7.2 12a7.2 7.2 0 0 1-14.4 0C4.8 9.9 12 2.6 12 2.6Z')),cp); cp+=1
 add('back_10',outline(st('M3.100 12.600a8.900 8.900 0 1 0 2.900-6.600L3.600 8.200','M3.300 4.500v3.900h3.900')+TEN),cp); cp+=1
 add('forward_10',outline(st('M20.900 12.600a8.900 8.900 0 1 1-2.900-6.600L20.400 8.200','M20.700 4.500v3.900h-3.900')+TEN),cp); cp+=1
+# Added at the end: the codes of the others stay the same
+add('volume',outline(lu('volume-2')),cp); cp+=1
+add('speed',outline(lu('gauge')),cp); cp+=1
+add('crossfade',outline(st('M3 7h2.500c6 0 7 10 13 10H21','M3 17h2.500c6 0 7-10 13-10H21')),cp); cp+=1
 fb=FontBuilder(U,isTTF=True); fb.setupGlyphOrder(order); fb.setupCharacterMap(cmap); fb.setupGlyf(glyphs); glyf=fb.font['glyf']; [glyf[n].recalcBounds(glyf) for n in order]; fb.setupHorizontalMetrics({n:(U,getattr(glyf[n],'xMin',0) or 0) for n in order}); fb.setupHorizontalHeader(ascent=U,descent=0); fb.setupNameTable(dict(familyName='AlchemyLine',styleName='Regular')); fb.setupOS2(sTypoAscender=U,sTypoDescender=0,usWinAscent=U,usWinDescent=0); fb.setupPost(); fb.save(ROOT+'/assets/fonts/AlchemyLine.ttf'); json.dump(codes,open(sys.argv[2],'w')) if len(sys.argv)>2 else None; print(len(codes))

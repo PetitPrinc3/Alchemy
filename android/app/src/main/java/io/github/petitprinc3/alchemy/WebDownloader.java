@@ -47,9 +47,10 @@ final class WebDownloader extends Downloader {
             }
             int code = connection.getResponseCode();
             if (code == 429) throw new ReCaptchaException("Too many requests", request.url());
+            String answer = read(connection, code);
+            Loudness.read(request.url(), answer);
             return new Response(code, connection.getResponseMessage(),
-                    connection.getHeaderFields(), read(connection, code),
-                    connection.getURL().toString());
+                    connection.getHeaderFields(), answer, connection.getURL().toString());
         } finally {
             connection.disconnect();
         }

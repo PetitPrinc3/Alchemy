@@ -30,6 +30,7 @@ import 'offline_library.dart';
 import 'phone_library.dart';
 import 'user_library.dart';
 import 'waiting.dart';
+import 'youtube_podcasts.dart';
 
 DownloadManager downloadManager = DownloadManager();
 
@@ -360,15 +361,21 @@ class DownloadManager {
   Future<bool> addOfflineEpisode(ShowEpisode episode,
       {bool private = true, Show? show}) async {
     if (!private && !await checkPermission()) return false;
-    final String extension = p.extension(Uri.parse(episode.url ?? '').path);
+    final String? video = YouTubePodcasts.videoOf(episode.url);
+    // The service adds its own to the audio of a video
+    final String extension = video != null
+        ? ''
+        : p.extension(Uri.parse(episode.url ?? '').path);
     final String path = private
         ? p.join(offlinePath!, episode.id)
         : p.join(
             settings.downloadPath ?? '',
             sanitize(show?.name ?? ''),
             '${sanitize(episode.title ?? '')}'
-            '${extension.isEmpty ? '.mp3' : extension}');
-    if (await File(path).exists()) return true;
+            '${extension.isEmpty && video == null ? '.mp3' : extension}');
+    if (await _isThere({'private': private || video == null, 'path': path})) {
+      return true;
+    }
     if (private) _requestedEpisodes[episode.id!] = (episode, show);
     final Future<bool> isDone = _waitFor(episode.id!);
     await platform.invokeMethod('addDownloads', [
@@ -379,6 +386,13 @@ class DownloadManager {
         'title': episode.title,
         'path': path,
         'image': episode.image?.thumb,
+        if (video != null && !private)
+          'meta': jsonEncode({
+            'title': episode.title,
+            'album': show?.name,
+            'artist': show?.authors ?? show?.name,
+            'cover': ?(show?.image ?? episode.image)?.full,
+          }),
       }
     ]);
     await start();

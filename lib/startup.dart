@@ -124,7 +124,12 @@ Future<bool> askForPhoneMusic() async {
 /// Starts what plays the music, then watches the network.
 Future<void> startSession() async {
   // Reads downloaded files too: needed even without a network
-  await surfaces.startServer();
+  try {
+    await surfaces.streamAddress();
+  } catch (e) {
+    // Asked for again by the first track
+    Logger.root.severe('The local server did not start: $e');
+  }
   await network.start(forced: settings.forceOffline);
 }
 

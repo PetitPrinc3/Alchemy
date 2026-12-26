@@ -33,6 +33,7 @@ abstract final class LineIcons {
   static const IconData compass = IconData(0xe015, fontFamily: _family);
   static const IconData copy = IconData(0xe016, fontFamily: _family);
   static const IconData cross = IconData(0xe017, fontFamily: _family);
+  static const IconData crossfade = IconData(0xe071, fontFamily: _family);
   static const IconData dashboard = IconData(0xe018, fontFamily: _family);
   static const IconData double_note = IconData(0xe019, fontFamily: _family);
   static const IconData download = IconData(0xe01a, fontFamily: _family);
@@ -108,12 +109,14 @@ abstract final class LineIcons {
   static const IconData song_catcher = IconData(0xe05a, fontFamily: _family);
   static const IconData sort = IconData(0xe05b, fontFamily: _family);
   static const IconData sparkles = IconData(0xe05c, fontFamily: _family);
+  static const IconData speed = IconData(0xe070, fontFamily: _family);
   static const IconData square_play = IconData(0xe05d, fontFamily: _family);
   static const IconData stop = IconData(0xe05e, fontFamily: _family);
   static const IconData sun = IconData(0xe05f, fontFamily: _family);
   static const IconData target = IconData(0xe060, fontFamily: _family);
   static const IconData trash = IconData(0xe061, fontFamily: _family);
   static const IconData tv = IconData(0xe062, fontFamily: _family);
+  static const IconData volume = IconData(0xe06f, fontFamily: _family);
   static const IconData wand = IconData(0xe063, fontFamily: _family);
   static const IconData warning = IconData(0xe064, fontFamily: _family);
   static const IconData wave = IconData(0xe065, fontFamily: _family);

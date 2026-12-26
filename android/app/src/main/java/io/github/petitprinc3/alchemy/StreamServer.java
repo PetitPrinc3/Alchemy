@@ -11,18 +11,23 @@ import java.io.RandomAccessFile;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 import fi.iki.elonen.NanoHTTPD;
 
 /**
- * The address that the player reads from: {@code http://127.0.0.1:36958/?id=...}. It gives the
+ * The address that the player reads from: {@code http://127.0.0.1:.../?id=...}. It gives the
  * downloaded file if there is one, the audio from the network otherwise. The player does not have to
  * know: a download works at once, and an expired address is replaced without it noticing.
+ *
+ * <p>Every app of the phone shares the same ports. Android picks a free one, as another version of
+ * Alchemy may already hold the one we would like, and answer in our place. The address also has a
+ * part that only this app knows, so that no other can read from here.
  */
 public class StreamServer {
     private static final String TAG = "StreamServer";
-    private static final int PORT = 36958;
+    private static final String HOST = "127.0.0.1";
     private static final String TEXT = "text/plain";
     /** Of a track that comes from another service, and still has to be found. */
     private static final String WAITING = "find_";
@@ -33,15 +38,27 @@ public class StreamServer {
         final int kbps;
         final long size;
         final boolean isOffline;
-        /** Why it cannot be played, or null */
+        /** Why it cannot be played, or null. See {@link MusicSource.Unavailable} */
         final String error;
+        /** The same with everything that is known, for the log */
+        final String details;
 
-        StreamInfo(String format, int kbps, long size, boolean isOffline, String error) {
+        StreamInfo(String format, int kbps, long size, boolean isOffline) {
             this.format = format;
             this.kbps = kbps;
             this.size = size;
             this.isOffline = isOffline;
+            error = null;
+            details = null;
+        }
+
+        StreamInfo(String error, String details) {
+            format = null;
+            kbps = 0;
+            size = 0;
+            isOffline = false;
             this.error = error;
+            this.details = details;
         }
 
         HashMap<String, Object> toMap() {
@@ -51,25 +68,25 @@ public class StreamServer {
             map.put("size", size);
             map.put("isOffline", isOffline);
             map.put("error", error);
+            map.put("details", details);
             return map;
         }
     }
 
     final Map<String, StreamInfo> streams = new ConcurrentHashMap<>();
     private final File offline;
+    private final String secret = UUID.randomUUID().toString();
     private WebServer server;
 
     StreamServer(File offline) {
         this.offline = offline;
     }
 
-    void start() {
-        try {
-            server = new WebServer();
-            server.start();
-        } catch (IOException e) {
-            Log.e(TAG, "Server not started", e);
-        }
+    /** @return where it answers, to be followed by {@code ?id=...} */
+    String start() throws IOException {
+        server = new WebServer();
+        server.start();
+        return "http://" + HOST + ":" + server.getListeningPort() + "/" + secret + "/";
     }
 
     void stop() {
@@ -78,7 +95,7 @@ public class StreamServer {
 
     private class WebServer extends NanoHTTPD {
         WebServer() {
-            super("127.0.0.1", PORT);
+            super(HOST, 0);
         }
 
         @Override
@@ -86,19 +103,26 @@ public class StreamServer {
             if (session.getMethod() != Method.GET && session.getMethod() != Method.HEAD) {
                 return newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, TEXT, "GET only");
             }
+            if (!session.getUri().startsWith("/" + secret)) {
+                return newFixedLengthResponse(Response.Status.FORBIDDEN, TEXT, "Not for you");
+            }
             String id = parameter(session, "id");
             // Also the name of a file: nothing that could lead out of its folder
             if (id == null || !id.matches("[\\w.=-]+") || id.contains("..")) {
                 return newFixedLengthResponse(Response.Status.BAD_REQUEST, TEXT, "Which track?");
             }
+            // The player goes on with the first name of a track, even once it is found
+            String waiting = id;
             if (id.startsWith(WAITING)) {
                 try {
-                    id = SurfacesPlugin.findTrack(id);
+                    id = SurfacesPlugin.findTrack(waiting);
                 } catch (IOException e) {
-                    Log.w(TAG, "Not looked for: " + id, e);
+                    Log.w(TAG, "Not looked for: " + waiting, e);
+                    streams.put(waiting, new StreamInfo("network", "Not looked for: " + e));
                     return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, TEXT, "network");
                 }
                 if (id == null) {
+                    streams.put(waiting, new StreamInfo("gone", "Not found on YouTube Music"));
                     return newFixedLengthResponse(Response.Status.NOT_FOUND, TEXT, "missing");
                 }
             }
@@ -124,13 +148,19 @@ public class StreamServer {
                         : fromNetwork(id, "low".equals(parameter(session, "q")), start, end, isPartial);
             } catch (MusicSource.Unavailable e) {
                 Log.w(TAG, "No audio for " + id + ": " + e.getMessage());
-                streams.put(id, new StreamInfo(null, 0, 0, false, e.reason));
+                fail(waiting, id, e.reason, e.getMessage());
                 return newFixedLengthResponse(Response.Status.NOT_FOUND, TEXT, e.reason);
             } catch (IOException e) {
                 Log.w(TAG, "Could not read " + id, e);
-                streams.put(id, new StreamInfo(null, 0, 0, false, "network"));
+                fail(waiting, id, "network", "Not read: " + e);
                 return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, TEXT, "network");
             }
+        }
+
+        private void fail(String asked, String id, String reason, String details) {
+            StreamInfo info = new StreamInfo(reason, details);
+            streams.put(asked, info);
+            streams.put(id, info);
         }
 
         private String parameter(IHTTPSession session, String name) {
@@ -144,16 +174,16 @@ public class StreamServer {
             if (start >= size) return outOfRange(size);
             String mimeType = AudioFiles.mimeTypeOf(file);
             long last = end < 0 || end >= size ? size - 1 : end;
-            streams.put(id, new StreamInfo(AudioFiles.nameOf(mimeType), 0, size, true, null));
+            streams.put(id, new StreamInfo(AudioFiles.nameOf(mimeType), 0, size, true));
             return answer(new FilePart(file, start), mimeType, start, last, size, isPartial);
         }
 
         private Response fromNetwork(String id, boolean isLow, long start, long end,
                                      boolean isPartial) throws IOException, MusicSource.Unavailable {
-            RemoteAudio audio = new RemoteAudio(id,
+            TrackAudio audio = new TrackAudio(id,
                     isLow ? MusicSource.Quality.LOW : MusicSource.Quality.HIGH, start, end);
             streams.put(id, new StreamInfo(audio.audio().format, audio.audio().kbps, audio.total(),
-                    false, null));
+                    false));
             return answer(audio, audio.audio().mimeType, start, audio.end(), audio.total(),
                     isPartial);
         }

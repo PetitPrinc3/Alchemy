@@ -274,6 +274,66 @@ Marée haute,Olga Verne,,,Album,,3'''),
     expect(titles(tuneMyMusic.albums), ['Olga Verne: Marée haute']);
   });
 
+  test('everything that Exportify gives, in any language', () {
+    const String heads =
+        '"URI du titre","Nom du titre","URI(s) de l\'artiste","Nom(s) de l\'artiste",'
+        '"URI de l\'album","Nom de l\'album","URI(s) de l\'artiste de l\'album",'
+        '"Nom(s) de l\'artiste de l\'album","Date de sortie de l\'album",'
+        '"URL de l\'image de l\'album","Numéro de disque","Numéro du titre",'
+        '"Durée du titre (ms)","URL de prévisualisation du titre","Explicite",'
+        '"Popularité","ISRC","Ajouté par","Ajouté le"';
+    String row(String title, String artists, {String kind = 'track'}) =>
+        '"spotify:$kind:1","$title","spotify:artist:1","$artists",'
+        '"spotify:album:1","Marée","spotify:artist:1","Ida","2020","https://i",'
+        '"1","2","200500","","false","50","FRZ119900123","","2026-01-01"';
+    final ForeignLibrary library = readExports([
+      (
+        'spotify_playlists.zip',
+        writeZip({
+          'liked.csv': '$heads\n${row('Halo', r'Tyler\, The Creator, Olga')}\n',
+          'route_66.csv': '$heads\n${row('Sel', 'Ida, Olga')}\n'
+              '${row('Une heure', 'Radio', kind: 'episode')}\n',
+          'vide.csv': heads,
+          'saved_albums.csv':
+              '"URI de l\'album","Nom de l\'album","a","b","c","d","e","f","g",'
+              '"h","i","j"\n"spotify:album:1","Marée haute","spotify:artist:1",'
+              '"Olga Verne","album","2020","9","","","1","","2026"\n',
+        }),
+      ),
+    ]);
+    expect(library.service, Service.spotify);
+    expect(titles(library.tracks), ['Tyler, The Creator + Olga: Halo']);
+    expect(library.tracks.single.isrc, 'FRZ119900123');
+    expect(library.tracks.single.duration?.inMilliseconds, 200500);
+    expect(titles(library.albums), ['Olga Verne: Marée haute']);
+    expect(library.playlists.single.title, 'Route 66');
+    expect(titles(library.playlists.single.tracks), ['Ida + Olga: Sel']);
+  });
+
+  test('the library of Alchemy 2', () {
+    final ForeignLibrary library = readExports([
+      file(
+        'alchemy_library.csv',
+        '\uFEFF"Track name","Artist name","Album","Playlist name","Type","ISRC","Duration (ms)"\r\n'
+            '"Halo ""deluxe"" (Live)","Ida; Tyler, The Creator","Marée","","Favorite","FRZ119900123","200000"\r\n'
+            '"Sel","Anouk","","Route","Playlist","",""\r\n'
+            '"Lilas","Mina","Lilas","","Album","",""\r\n'
+            '"Olga","Olga","","","Artist","",""\r\n'
+            '"Grand Angle","","","","Podcast","",""\r\n',
+      ),
+    ]);
+    expect(titles(library.tracks), [
+      'Ida + Tyler, The Creator: Halo "deluxe" (Live)',
+    ]);
+    expect(library.tracks.single.isrc, 'FRZ119900123');
+    expect(library.tracks.single.duration?.inSeconds, 200);
+    expect(library.playlists.single.title, 'Route');
+    expect(titles(library.playlists.single.tracks), ['Anouk: Sel']);
+    expect(titles(library.albums), ['Mina: Lilas']);
+    expect(library.artists, ['Olga']);
+    expect(library.shows.single.title, 'Grand Angle');
+  });
+
   test('something else', () {
     for (final (String, Uint8List) other in [
       file('notes.txt', 'pain\nlait'),

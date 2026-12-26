@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
+import 'package:logging/logging.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -27,6 +28,7 @@ import 'blind_test.dart';
 import 'components.dart';
 import 'details_screens.dart';
 import 'elements.dart';
+import 'settings/equalizer_screen.dart';
 import 'theme.dart';
 import 'tiles.dart';
 import 'versions_screen.dart';
@@ -107,6 +109,20 @@ class MenuSheet {
   // TRACK
   //===================
 
+  /// The song of a clip is known in a moment, with its album.
+  Future<void> _songMenu(Track clip, BuildContext context, List<Widget> options,
+      Function? onRemove) async {
+    Track? song;
+    try {
+      song = await waiting.findTrack(clip);
+    } catch (e) {
+      Logger.root.info('No song for ${clip.title}: $e');
+    }
+    if (!context.mounted) return;
+    defaultTrackMenu(song ?? Waiting.videoOf(clip),
+        context: context, options: options, onRemove: onRemove);
+  }
+
   //Default track options
   void defaultTrackMenu(
     Track track, {
@@ -115,6 +131,10 @@ class MenuSheet {
     Function? onRemove,
   }) {
     track = waiting.now(track);
+    if (Waiting.isClip(track.id)) {
+      unawaited(_songMenu(track, context, options, onRemove));
+      return;
+    }
     if (Waiting.owns(track.id)) {
       // Nothing can be done with it before it is found
       unawaited(chooseVersion(context, track));
@@ -666,6 +686,14 @@ class MenuSheet {
       cache.sleepTimerTime = null;
     });
   }
+
+  Widget sound(BuildContext context) => _option(
+        context,
+        icon: LineIcons.equalizer,
+        title: 'Equalizer'.i18n,
+        onTap: () => mainNavigatorKey.currentState?.push(MaterialPageRoute<void>(
+            builder: (context) => const EqualizerScreen())),
+      );
 
   Widget wakelock(BuildContext context) => _option(
         context,

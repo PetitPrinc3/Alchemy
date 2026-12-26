@@ -1,4 +1,5 @@
 import 'definitions.dart';
+import 'youtube_podcasts.dart';
 
 /// Which podcasts the user wants to hear about, and how often to look.
 class EpisodeAlerts {
@@ -62,6 +63,10 @@ class EpisodeAlerts {
   EpisodeAlerts setAll(bool value) =>
       copyWith(all: value, exceptions: const {});
 
+  static String? _addressOf(Show show) => YouTubePodcasts.owns(show.id)
+      ? YouTubePodcasts.listOf(show.id!)
+      : show.feed;
+
   /// What the Android side needs to look by itself, see `EpisodeCheck.java`.
   /// [latestOf] gives the last episodes that the app knows of a podcast: those
   /// are not new for the user.
@@ -75,13 +80,18 @@ class EpisodeAlerts {
     'agent': agent,
     'shows': [
       for (final Show show in followed)
-        // Without a feed, it was not found yet: it comes from another service
-        if (show.feed != null && isOn(show.id))
+        // Without an address, it was not found yet: it comes from another service
+        if (_addressOf(show) case final String address when isOn(show.id))
           {
             'id': show.id,
             'name': show.name ?? '',
-            'feed': show.feed,
+            'feed': address,
             'image': show.image?.thumb ?? '',
+            // YouTube does not tell the exact date of an episode
+            if (YouTubePodcasts.owns(show.id))
+              'seen': [
+                for (final ShowEpisode e in latestOf(show.id!)) ?e.id,
+              ],
             'last': latestOf(show.id!).fold<int>(0, (last, episode) {
               final int date = episode.date?.millisecondsSinceEpoch ?? 0;
               return date > last ? date : last;

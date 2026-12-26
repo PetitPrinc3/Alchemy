@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../service/equalizer.dart';
 import '../settings.dart';
 import 'cache.dart';
 import 'definitions.dart';
@@ -142,11 +143,12 @@ class Backup {
     if (withHistory) await _restoreHistory();
     if (withSettings && hasSettings) {
       settings = Settings.fromJson({
-        ...settings.toJson(),
+        ...jsonDecode(jsonEncode(settings.toJson())) as Map<String, dynamic>,
         for (final MapEntry(:key, :value) in _map('settings').entries)
           if (!notCopied.contains(key)) '$key': value,
       });
       await settings.save();
+      equalizer.choose(settings.equalizer);
     }
     if (withDownloads) await _downloadAgain();
   }

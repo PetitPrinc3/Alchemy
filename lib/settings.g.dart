@@ -32,6 +32,12 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..offlineQuality =
           $enumDecodeNullable(_$AudioQualityEnumMap, json['offlineQuality']) ??
           AudioQuality.HIGH
+      ..sameVolume = json['sameVolume'] as bool? ?? true
+      ..crossfade = (json['crossfade'] as num?)?.toInt() ?? 0
+      ..podcastSpeed = (json['podcastSpeed'] as num?)?.toDouble() ?? 1
+      ..equalizer = json['equalizer'] == null
+          ? const EqualizerChoice()
+          : EqualizerChoice.fromJson(json['equalizer'] as Map<String, dynamic>)
       ..downloadFilename =
           json['downloadFilename'] as String? ?? '%artist% - %title%'
       ..albumFolder = json['albumFolder'] as bool? ?? true
@@ -105,6 +111,10 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'wifiQuality': _$AudioQualityEnumMap[instance.wifiQuality]!,
   'mobileQuality': _$AudioQualityEnumMap[instance.mobileQuality]!,
   'offlineQuality': _$AudioQualityEnumMap[instance.offlineQuality]!,
+  'sameVolume': instance.sameVolume,
+  'crossfade': instance.crossfade,
+  'podcastSpeed': instance.podcastSpeed,
+  'equalizer': instance.equalizer,
   'downloadPath': instance.downloadPath,
   'downloadFilename': instance.downloadFilename,
   'albumFolder': instance.albumFolder,

@@ -374,7 +374,10 @@ class UserLibrary extends ChangeNotifier {
           {'id': a.id, 'name': a.name},
       ];
 
-  static Map<String, dynamic> plainTrack(Track track) => {
+  static Map<String, dynamic> plainTrack(Track track) =>
+      _plainTrack(Waiting.videoOf(track));
+
+  static Map<String, dynamic> _plainTrack(Track track) => {
         'id': track.id,
         'title': track.title,
         'duration': track.duration.inMicroseconds,

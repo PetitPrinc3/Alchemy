@@ -3,13 +3,17 @@ import 'package:logging/logging.dart';
 import 'package:spotify/spotify.dart' as spotify;
 import 'package:url_launcher/url_launcher_string.dart';
 
+import '../api/catalog.dart';
 import '../api/deezer_import.dart';
 import '../api/definitions.dart';
+import '../api/music_links.dart';
 import '../api/spotify.dart';
+import '../api/waiting.dart';
 import '../exports/foreign_library.dart';
 import '../fonts/line_icons.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
+import '../utils/track_match.dart';
 import 'components.dart';
 import 'elements.dart';
 import 'menu.dart';
@@ -132,7 +136,41 @@ class _SpotifyLoginState extends State<SpotifyLogin> {
       );
 }
 
-/// The link of a public playlist of Deezer or Spotify. Works without [session].
+/// The public playlist that a link of Deezer, Spotify or YouTube leads to, or
+/// null if it is something else.
+Future<(Service, ForeignPlaylist)?> readPlaylistLink(
+  String link, {
+  SpotifyAPIWrapper? session,
+}) async {
+  final MusicLink? youtube = readYouTubeLink(link);
+  if (youtube != null) {
+    if (youtube.type != LinkType.PLAYLIST) return null;
+    final Playlist list = await catalog.wholePlaylist(youtube.id!);
+    return (
+      Service.youtube,
+      ForeignPlaylist(list.title ?? 'YouTube', [
+        for (final Track track in list.tracks!)
+          MusicMatch(
+            id: Waiting.videoOf(track).id,
+            title: track.title ?? '',
+            artists: [for (final Artist a in track.artists ?? []) ?a.name],
+            duration: track.duration,
+          ),
+      ]),
+    );
+  }
+  final ForeignPlaylist? deezer = await readDeezerLink(link);
+  if (deezer != null) return (Service.deezer, deezer);
+  final List<String>? uri =
+      (await SpotifyScrapper.resolveUrl(link))?.split(':');
+  if (uri == null || uri[1] != 'playlist') return null;
+  return (
+    Service.spotify,
+    await session?.playlist(uri[2]) ?? await SpotifyScrapper.playlist(uri[2]),
+  );
+}
+
+/// The link of a public playlist. Works without [session].
 class LinkImport extends StatefulWidget {
   final SpotifyAPIWrapper? session;
   const LinkImport({this.session, super.key});
@@ -151,24 +189,12 @@ class _LinkImportState extends State<LinkImport> {
     super.dispose();
   }
 
-  Future<(Service, ForeignPlaylist)> _read(String link) async {
-    final ForeignPlaylist? deezer = await readDeezerLink(link);
-    if (deezer != null) return (Service.deezer, deezer);
-    final List<String>? uri =
-        (await SpotifyScrapper.resolveUrl(link))?.split(':');
-    if (uri == null || uri[1] != 'playlist') throw const FormatException();
-    return (
-      Service.spotify,
-      await widget.session?.playlist(uri[2]) ??
-          await SpotifyScrapper.playlist(uri[2]),
-    );
-  }
-
   Future<void> _import() async {
     setState(() => _isBusy = true);
     try {
       final (Service service, ForeignPlaylist playlist) =
-          await _read(_url.text.trim());
+          await readPlaylistLink(_url.text.trim(), session: widget.session) ??
+              (throw const FormatException('Not a playlist'));
       if (mounted) await importPlaylist(context, service, playlist);
     } catch (e) {
       Logger.root.info('Link refused: $e');

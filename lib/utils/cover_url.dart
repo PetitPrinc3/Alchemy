@@ -16,6 +16,9 @@ abstract final class CoverUrl {
   // https://i.ytimg.com/vi/ID/hqdefault.jpg?sqp=...
   static final RegExp _video = RegExp(r'\.ytimg\.com/vi(?:_webp)?/([\w-]+)/');
 
+  /// Whether it is a frame of a video rather than a cover.
+  static bool isVideo(String? url) => url?.contains(_video) ?? false;
+
   static bool _isApple(String url) => url.contains('.mzstatic.com/');
 
   /// The same image, [size] pixels wide if it exists at that size.

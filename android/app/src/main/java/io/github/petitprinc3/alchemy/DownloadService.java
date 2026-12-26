@@ -4,6 +4,7 @@ import android.app.Service;
 import android.content.ContentValues;
 import android.content.Intent;
 import android.database.Cursor;
+import android.database.SQLException;
 import android.database.sqlite.SQLiteDatabase;
 import android.media.MediaScannerConnection;
 import android.os.Bundle;
@@ -237,6 +238,15 @@ public class DownloadService extends Service {
     /** Called by a task, from its own thread. */
     void onProgress() {
         main.post(this::sendProgress);
+    }
+
+    /** Called by a task, from its own thread. Read by the app, to play it at the level of the rest. */
+    void keepLoudness(String id, double lufs) {
+        try {
+            DownloadsDatabase.keepLoudness(db, id, lufs);
+        } catch (SQLException e) {
+            logger.warn("Level of " + id + " not kept: " + e);
+        }
     }
 
     private void collect() {

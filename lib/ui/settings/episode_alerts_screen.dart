@@ -7,6 +7,7 @@ import '../../api/episode_alerts.dart';
 import '../../api/music_library.dart';
 import '../../api/podcasts.dart';
 import '../../api/user_library.dart';
+import '../../api/youtube_podcasts.dart';
 import '../../fonts/line_icons.dart';
 import '../../service/alerts.dart';
 import '../../startup.dart';
@@ -96,7 +97,7 @@ class _EpisodeAlertsScreenState extends State<EpisodeAlertsScreen>
       final EpisodeAlerts choice = alerts.choice;
       final List<Show> shows = [
         for (final Show show in userLibrary.shows)
-          if (Podcasts.owns(show.id)) show,
+          if (Podcasts.owns(show.id) || YouTubePodcasts.owns(show.id)) show,
       ];
       final bool isUsed = alerts.shows.isNotEmpty;
       return AlchemyPage(

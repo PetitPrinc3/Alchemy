@@ -19,6 +19,7 @@ import '../utils/connectivity.dart';
 import '../utils/text_search.dart';
 import '../utils/service_keys.dart';
 import 'catcher_screen.dart';
+import 'awaited.dart';
 import 'components.dart';
 import 'elements.dart';
 import 'home_screen.dart';
@@ -245,7 +246,7 @@ class _SearchScreenState extends State<SearchScreen> {
       // Next to the music of a search, not the podcasts of another
       if (_scope == _Scope.all) _podcasts = SearchResults();
     });
-    // Apple counts the requests: not one for each letter
+    // Not one request for each letter
     if (isTyped) await Future<void>.delayed(const Duration(milliseconds: 450));
     if (!mounted || id != _searchId) return;
     SearchResults? found;
@@ -683,10 +684,14 @@ class _SearchScreenState extends State<SearchScreen> {
     final List<Widget> first = [
       if (best != null && best is! ShowEpisode) ...[
         SectionTitle('Top result'.i18n),
-        _BestResult(
-          best,
-          onTap: () => best is Track ? _playTrack(best) : _open(best),
-        ),
+        if (best is Track)
+          Awaited(
+            best,
+            builder: (context, track) =>
+                _BestResult(track, onTap: () => _playTrack(track)),
+          )
+        else
+          _BestResult(best, onTap: () => _open(best)),
       ],
       ..._section<Track>(
         'Tracks'.i18n,

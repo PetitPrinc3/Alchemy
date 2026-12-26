@@ -96,19 +96,22 @@ Android knows version 3 as `ceci.nest.pas.une.pipe`, and version 2 as `definitel
 
 *   `lib/api`: where everything comes from. `music_library.dart` is what the screens talk to: it answers from the device first, then from `catalog.dart`.
     *   `music_pages.dart` says what a page of YouTube Music gives. `innertube_pages.dart` gets it from InnerTubeX, through `packages/alchemy_music`; `youtube_music.dart` and `youtube_parser.dart` are its backup.
-    *   `podcasts.dart` and `lyrics_finder.dart` do the same for podcasts and lyrics.
+    *   `clips.dart` puts songs in the place of music videos: a video has no cover. `video_title.dart` works out what each one is about.
+    *   `podcasts.dart` finds podcasts on YouTube Music with `youtube_podcasts.dart`, reads the feeds of the others, and asks Apple's directory when YouTube has nothing.
+    *   `lyrics_finder.dart` does the same for lyrics.
     *   `podcast_news.dart` keeps the last episodes of the podcasts in the library, `episode_progress.dart` where each one was left: the home screen shows both. `episode_alerts.dart` holds which ones tell about their new episodes, and `EpisodeCheck.java` looks for them while the app is closed.
     *   `user_library.dart` holds the favorites and the playlists, `offline_library.dart` is the database of the downloads, `phone_library.dart` holds the music files of the phone.
     *   `importer.dart` adds the library of another service at once. `waiting.dart` finds each of its tracks on YouTube Music later, when it is on the screen or about to play.
     *   `listening.dart` sums up what is listened to, `tastes.dart` works out what the user likes, `made_lists.dart` makes playlists of it.
     *   `backup.dart` puts everything in one file, `library_csv.dart` makes one for other apps.
-*   `lib/exports`: reads the files that Deezer, Spotify, Apple and Google give to their users. `export_reader.dart` recognizes them by what they hold. The names of their columns come from people who published them: if yours is refused, that is where to look.
-*   `android/app/src/main/java`: `MusicSource.java` gets the address of the audio from NewPipe Extractor, `StreamServer.java` hands it to the player, `DownloadService.java` downloads it. `EpisodeCheck.java` is started by Android from time to time: `FeedReader.java` reads feeds as `rss_feed.dart` does, and has to give the same dates and ids.
+*   `lib/exports`: reads the files that Deezer, Spotify, Apple and Google give to their users. `export_reader.dart` recognizes them by what they hold. The names of their columns come from people who published them: if yours is refused, that is where to look. `csv_export.dart` reads those of [Exportify](https://github.com/watsonbox/exportify) and of version 2.
+*   `android/app/src/main/java`: `MusicSource.java` gets the address of the audio from NewPipe Extractor, `StreamServer.java` hands it to the player, `DownloadService.java` downloads it. `Loudness.java` reads how loud each track is in the same answer of YouTube: if it changes, tracks play at a guessed volume, and nothing else breaks. `EpisodeCheck.java` is started by Android from time to time: `FeedReader.java` reads feeds as `rss_feed.dart` does, and has to give the same dates and ids. `ShareActivity.java` receives the links and the files that other apps share, for `shared.dart`.
 *   `lib/utils/network.dart`: whether the network answers, and why not.
 *   `lib/service`: the player and its notification. `startup.dart` starts them without any screen, for Android Auto and the widgets.
+    *   `sound.dart` holds the numbers: volumes, fades, curves of the equalizer. `decks.dart` has the two players that a fade needs, `loudness.dart` finds how loud each track is, `equalizer.dart` sets the equalizer of the phone.
 *   `lib/ui`: the screens. They are all made of `components.dart` and `tiles.dart`.
 *   `packages/alchemy_music`: the Android side of InnerTubeX. It gives plain names to what the library finds, and nothing else.
-*   `packages/alchemy_surfaces`: the Android side of the widgets, the wallpaper, the covers of Android Auto and the music files of the phone.
+*   `packages/alchemy_surfaces`: the Android side of the widgets, the wallpaper, the covers of Android Auto, the equalizer and the music files of the phone.
 
 `flutter test` runs the tests on your computer, without a network: `test/data` has pages of YouTube Music as they were in 2026.
 

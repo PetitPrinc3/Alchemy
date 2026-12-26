@@ -41,6 +41,7 @@ import 'ui/settings/updates_screen.dart';
 import 'ui/welcome_screen.dart';
 import 'ui/expandable_player.dart';
 import 'ui/search.dart';
+import 'ui/shared.dart';
 import 'ui/theme.dart';
 import 'utils/connectivity.dart';
 import 'utils/navigator_keys.dart';
@@ -272,11 +273,15 @@ class _MainScreenState extends State<MainScreen>
   }
 
   /// Waits for the pages when the app opens on this one.
-  Future<void> _push(Widget page) async {
+  Future<void> _screensReady() async {
     await _initialization;
     for (int i = 0; i < 60 && customNavigatorKey.currentState == null; i++) {
       await WidgetsBinding.instance.endOfFrame;
     }
+  }
+
+  Future<void> _push(Widget page) async {
+    await _screensReady();
     await customNavigatorKey.currentState
         ?.push(MaterialPageRoute<void>(builder: (context) => page));
   }
@@ -288,6 +293,13 @@ class _MainScreenState extends State<MainScreen>
     await localLibraryReady;
     await _push(ShowScreen(userLibrary.shows
         .firstWhere((show) => show.id == id, orElse: () => Show(id: id))));
+  }
+
+  Future<void> _openShared(String screen) async {
+    await localLibraryReady;
+    await _screensReady();
+    final Widget? page = await pageOfShared(screen);
+    if (page != null) await _push(page);
   }
 
   /// Shortcut of a widget, or notification
@@ -306,7 +318,9 @@ class _MainScreenState extends State<MainScreen>
       default:
         inBackground(
           'shortcut',
-          () => screen.startsWith(_podcastScreen)
+          () => screen.startsWith(sharedScreen)
+              ? _openShared(screen)
+              : screen.startsWith(_podcastScreen)
               ? _openPodcast(screen.substring(_podcastScreen.length))
               : _startPreload(screen),
         );

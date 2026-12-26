@@ -16,6 +16,7 @@ void main() {
   /// Days since each episode, by podcast
   late Map<String, List<int>> feeds;
   bool canCompare = true;
+  bool hasDates = true;
 
   Future<FeedNews?> read(Show show, {String? etag, String? modified}) async {
     asked.add('${show.id} ${etag ?? 'all'}');
@@ -31,7 +32,9 @@ void main() {
           ShowEpisode(
             id: '${show.id}_$day',
             title: 'Day $day',
-            date: DateTime(2026, 12, 23).subtract(Duration(days: day)),
+            date: hasDates
+                ? DateTime(2026, 12, 23).subtract(Duration(days: day))
+                : null,
           ),
       ],
     );
@@ -67,7 +70,7 @@ void main() {
       'pod_9': [5],
     };
     asked.clear();
-    canCompare = true;
+    canCompare = hasDates = true;
     now = DateTime(2026, 12, 23, 12);
   });
   tearDown(() => directory.deleteSync(recursive: true));
@@ -131,5 +134,21 @@ void main() {
     followed.add(Show(id: 'pod_1', name: 'Daily', feed: 'https://1'));
     await running;
     expect(ids(news), ['pod_1_0', 'pod_1_1', 'pod_9_5']);
+  });
+
+  test('without dates, new is what was not there before', () async {
+    canCompare = hasDates = false;
+    followed = [Show(id: 'MPSP1', name: 'Vidéo')];
+    feeds['MPSP1'] = [1, 2];
+    final PodcastNews news = await open();
+    await news.refresh();
+    expect(ids(news), isEmpty);
+    feeds['MPSP1'] = [0, 1, 2];
+    now = now.add(const Duration(hours: 5));
+    await news.refresh();
+    expect(ids(news), ['MPSP1_0']);
+    now = now.add(const Duration(days: 2));
+    await news.refresh();
+    expect(news.latest().single.$1.date, DateTime(2026, 12, 23, 17));
   });
 }

@@ -26,7 +26,7 @@ class InnerTubePages implements MusicPages {
   final String Function() country;
   final PageRequest _request;
 
-  Future<JsonView> _ask(String page, Map<String, Object?> about,
+  Future<JsonView> ask(String page, Map<String, Object?> about,
       {String? language}) async {
     if (isRequestBlocked?.call() ?? false) throw const OfflineException();
     try {
@@ -140,7 +140,7 @@ class InnerTubePages implements MusicPages {
   @override
   Future<List<Object>> search(String query, {MusicFilter? filter}) async {
     final JsonView found =
-        await _ask('search', {'query': query, 'filter': filter?.name});
+        await ask('search', {'query': query, 'filter': filter?.name});
     return [
       for (final Object item in _all<Object>(found))
         // Among everything, the artist of a song is not always told
@@ -151,7 +151,7 @@ class InnerTubePages implements MusicPages {
   @override
   Future<List<String>> suggestions(String query) async => [
         for (final JsonView text
-            in (await _ask('suggestions', {'query': query})).items)
+            in (await ask('suggestions', {'query': query})).items)
           ?text.string,
       ];
 
@@ -159,7 +159,7 @@ class InnerTubePages implements MusicPages {
 
   @override
   Future<Album> album(String id) async {
-    final JsonView page = await _ask('album', {'id': id});
+    final JsonView page = await ask('album', {'id': id});
     final Album album = _album(page);
     album.tracks = _tracks(page['songs'],
         album: Album(id: id, title: album.title, image: album.image));
@@ -172,7 +172,7 @@ class InnerTubePages implements MusicPages {
 
   @override
   Future<Playlist> playlist(String id, {int limit = 100}) async {
-    final JsonView page = await _ask('playlist', {'id': id, 'limit': limit});
+    final JsonView page = await ask('playlist', {'id': id, 'limit': limit});
     final List<Track> tracks = _tracks(page['songs']);
     return _playlist(page)
       ..id = id
@@ -219,7 +219,7 @@ class InnerTubePages implements MusicPages {
 
   @override
   Future<Artist> artist(String id) async {
-    final JsonView page = await _ask('artist', {'id': id});
+    final JsonView page = await ask('artist', {'id': id});
     final String? about = page['description'].string;
     final Artist artist = _artist(page)
       ..fans = readCount(page['fans'].string)
@@ -243,7 +243,7 @@ class InnerTubePages implements MusicPages {
 
   @override
   Future<List<Album>> discography(String artistId) async {
-    final JsonView page = await _ask('artist', {'id': artistId});
+    final JsonView page = await ask('artist', {'id': artistId});
     final Artist by = _artist(page);
     final Map<String?, Album> albums = {};
     for (final (int i, JsonView section) in _releases(page).indexed) {
@@ -252,7 +252,7 @@ class InnerTubePages implements MusicPages {
           ? [section]
           : [
               section,
-              ...(await _ask('sections', {
+              ...(await ask('sections', {
                 'id': more.id,
                 'params': more.params,
                 'whole': true,
@@ -271,7 +271,7 @@ class InnerTubePages implements MusicPages {
 
   @override
   Future<List<Track>> songsOf(String artistId, {int limit = 100}) async {
-    final JsonView songs = _songs(await _ask('artist', {'id': artistId}));
+    final JsonView songs = _songs(await ask('artist', {'id': artistId}));
     final String? list = _more(songs)?.id;
     return list != null && list.startsWith('VL')
         ? (await playlist(list.substring(2), limit: limit)).tracks!
@@ -281,7 +281,7 @@ class InnerTubePages implements MusicPages {
   @override
   Future<List<PageSection>> sections(BrowseTarget target,
       {int pages = 1, String? language}) async {
-    final JsonView page = await _ask(
+    final JsonView page = await ask(
       'sections',
       {'id': target.id, 'params': target.params, 'pages': pages},
       language: language,
@@ -299,9 +299,9 @@ class InnerTubePages implements MusicPages {
 
   @override
   Future<List<Track>> radio(String trackId, {int limit = 50}) async =>
-      _tracks(await _ask('queue', {'track': trackId, 'limit': limit}));
+      _tracks(await ask('queue', {'track': trackId, 'limit': limit}));
 
   @override
   Future<List<Track>> mix(String playlistId, {int limit = 50}) async =>
-      _tracks(await _ask('queue', {'playlist': playlistId, 'limit': limit}));
+      _tracks(await ask('queue', {'playlist': playlistId, 'limit': limit}));
 }

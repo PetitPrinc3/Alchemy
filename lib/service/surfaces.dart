@@ -185,8 +185,11 @@ class Surfaces {
     return _look = (key, path, colors);
   }
 
-  /// Gives the player the address of every track.
-  Future<void> startServer() => _native.startServer();
+  String? _streams;
+
+  /// Where the player finds every track, once the local server is started.
+  Future<String> streamAddress() async =>
+      _streams ??= await _native.startServer();
 
   Future<bool> addWidget(String name) => _native.addWidget(name);
   Future<bool> isWallpaperSet() => _native.isWallpaperSet();

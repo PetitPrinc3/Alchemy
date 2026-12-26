@@ -1,7 +1,9 @@
 package io.github.petitprinc3.alchemy;
 
+import org.schabi.newpipe.extractor.ListExtractor;
 import org.schabi.newpipe.extractor.MediaFormat;
 import org.schabi.newpipe.extractor.NewPipe;
+import org.schabi.newpipe.extractor.Page;
 import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException;
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException;
@@ -9,14 +11,19 @@ import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException;
 import org.schabi.newpipe.extractor.exceptions.PaidContentException;
 import org.schabi.newpipe.extractor.exceptions.PrivateContentException;
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException;
+import org.schabi.newpipe.extractor.exceptions.SignInConfirmNotBotException;
 import org.schabi.newpipe.extractor.localization.ContentCountry;
+import org.schabi.newpipe.extractor.localization.DateWrapper;
 import org.schabi.newpipe.extractor.localization.Localization;
+import org.schabi.newpipe.extractor.playlist.PlaylistInfo;
 import org.schabi.newpipe.extractor.services.youtube.ItagItem;
 import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper;
+import org.schabi.newpipe.extractor.services.youtube.linkHandler.YoutubeStreamLinkHandlerFactory;
 import org.schabi.newpipe.extractor.stream.AudioStream;
 import org.schabi.newpipe.extractor.stream.AudioTrackType;
 import org.schabi.newpipe.extractor.stream.DeliveryMethod;
 import org.schabi.newpipe.extractor.stream.StreamExtractor;
+import org.schabi.newpipe.extractor.stream.StreamInfoItem;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -160,14 +167,50 @@ final class MusicSource {
             throw new Unavailable("age", e);
         } catch (PaidContentException | PrivateContentException e) {
             throw new Unavailable("paid", e);
-        } catch (ReCaptchaException e) {
+        } catch (ReCaptchaException | SignInConfirmNotBotException e) {
             throw new Unavailable("blocked", e);
         } catch (ContentNotAvailableException e) {
             throw new Unavailable("gone", e);
         } catch (IOException e) {
             throw new Unavailable("network", e);
-        } catch (Exception e) {
+        } catch (Exception | LinkageError | StackOverflowError e) {
+            // The last two would close the app: they come from the code of the players of YouTube,
+            // or from two libraries that do not go together
             throw new Unavailable("changed", e);
+        }
+    }
+
+    // ---- Podcasts ----
+
+    /** Of a hundred videos each. The new ones come first, unless their author chose otherwise. */
+    private static final int PAGES = 3;
+
+    /** The episodes of a podcast: on YouTube, it is a playlist. */
+    static List<FeedReader.Episode> episodes(String playlist) throws IOException {
+        prepare();
+        try {
+            PlaylistInfo first = PlaylistInfo.getInfo(ServiceList.YouTube, playlist);
+            List<StreamInfoItem> items = new ArrayList<>(first.getRelatedItems());
+            Page next = first.getNextPage();
+            for (int i = 1; i < PAGES && Page.isValid(next); i++) {
+                ListExtractor.InfoItemsPage<StreamInfoItem> page =
+                        PlaylistInfo.getMoreItems(ServiceList.YouTube, playlist, next);
+                items.addAll(page.getItems());
+                next = page.getNextPage();
+            }
+            List<FeedReader.Episode> episodes = new ArrayList<>();
+            for (StreamInfoItem item : items) {
+                DateWrapper date = item.getUploadDate();
+                episodes.add(FeedReader.Episode.ofVideo(
+                        YoutubeStreamLinkHandlerFactory.getInstance().getId(item.getUrl()),
+                        item.getName(), date == null
+                                ? System.currentTimeMillis() : date.getInstant().toEpochMilli()));
+            }
+            return episodes;
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception | LinkageError | StackOverflowError e) {
+            throw new IOException("Playlist not read: " + e, e);
         }
     }
 

@@ -15,6 +15,7 @@ import 'api/download.dart';
 import 'api/episode_alerts.dart';
 import 'main.dart';
 import 'service/audio_service.dart';
+import 'service/sound.dart';
 import 'ui/cached_image.dart';
 import 'ui/theme.dart';
 import 'utils/json_file.dart';
@@ -82,6 +83,21 @@ class Settings {
   late AudioQuality mobileQuality;
   @JsonKey(defaultValue: AudioQuality.HIGH)
   late AudioQuality offlineQuality;
+
+  //Sound
+  /// Every track as loud as the others
+  @JsonKey(defaultValue: true)
+  bool sameVolume = true;
+
+  /// Seconds that a track takes to fade into the next one, 0 not to
+  @JsonKey(defaultValue: 0)
+  int crossfade = 0;
+
+  @JsonKey(defaultValue: 1)
+  double podcastSpeed = 1;
+
+  @JsonKey(defaultValue: EqualizerChoice.new)
+  EqualizerChoice equalizer = const EqualizerChoice();
 
   //Download options
   String? downloadPath;

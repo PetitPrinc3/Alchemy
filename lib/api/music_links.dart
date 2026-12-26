@@ -1,4 +1,6 @@
 import 'definitions.dart';
+import 'podcasts.dart';
+import 'youtube_podcasts.dart';
 
 /// Where to share an item from.
 String linkTo(Object item) {
@@ -9,8 +11,10 @@ String linkTo(Object item) {
     Album(:final id) => page('/browse/$id'),
     Artist(:final id) => page('/channel/$id'),
     Playlist(:final id) => page('/playlist', {'list': id ?? ''}),
-    Show(:final id) =>
-      'https://podcasts.apple.com/podcast/id${id?.split('_').last}',
+    Show(:final id) when YouTubePodcasts.owns(id) => page('/browse/$id'),
+    Show(:final id) when Podcasts.appleIdOf(id) != null =>
+      'https://podcasts.apple.com/podcast/id${Podcasts.appleIdOf(id)}',
+    Show(:final feed) => feed ?? '',
     ShowEpisode(:final url) => url ?? '',
     _ => '',
   };
@@ -51,12 +55,16 @@ MusicLink? readYouTubeLink(String url) {
     'shorts' ||
     'live' when path.length > 1 =>
       MusicLink(type: LinkType.TRACK, id: path[1]),
+    'podcast' when path.length > 1 =>
+      MusicLink(type: LinkType.TRACK, id: path[1]),
     'channel' when path.length > 1 =>
       MusicLink(type: LinkType.ARTIST, id: path[1]),
     'browse' when path.length > 1 && path[1].startsWith('MPRE') =>
       MusicLink(type: LinkType.ALBUM, id: path[1]),
     'browse' when path.length > 1 && path[1].startsWith('VL') =>
       MusicLink(type: LinkType.PLAYLIST, id: path[1].substring(2)),
+    'browse' when path.length > 1 && YouTubePodcasts.owns(path[1]) =>
+      MusicLink(type: LinkType.SHOW, id: path[1]),
     'browse' when path.length > 1 && path[1].startsWith('UC') =>
       MusicLink(type: LinkType.ARTIST, id: path[1]),
     _ => null,

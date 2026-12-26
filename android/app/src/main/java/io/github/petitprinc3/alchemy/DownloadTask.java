@@ -64,7 +64,8 @@ final class DownloadTask extends Thread {
     }
 
     private void download() throws Exception {
-        boolean isForUser = !download.isPrivate && !download.isEpisode();
+        String video = download.video();
+        boolean isForUser = !download.isPrivate && video != null;
         File target = new File(isForUser ? download.path + ".m4a" : download.path);
         result = target;
         if (target.exists()) {
@@ -76,15 +77,17 @@ final class DownloadTask extends Thread {
             throw new IOException("Cannot create the folder of " + target);
         }
         File raw = new File(service.getCacheDir(), download.id + ".part");
-        if (download.isEpisode()) {
+        if (video == null) {
             readEpisode(raw);
         } else {
-            readTrack(raw, !isForUser ? settings.offlineQuality : MusicSource.Quality.AAC);
+            readTrack(video, raw, !isForUser ? settings.offlineQuality : MusicSource.Quality.AAC);
         }
         download.state = Download.State.POST;
         service.onProgress();
         if (!isForUser) {
             move(raw, target);
+            Double loudness = video == null ? null : Loudness.of(video);
+            if (loudness != null) service.keepLoudness(target.getName(), loudness);
             return;
         }
 
@@ -94,7 +97,9 @@ final class DownloadTask extends Thread {
             AudioTags.toPlainMp4(raw, plain);
             JSONObject meta = new JSONObject(download.meta == null ? "{}" : download.meta);
             byte[] cover = readCover(meta);
-            JSONObject lyrics = settings.lyrics || settings.has("lyrics") ? readLyrics(meta) : null;
+            boolean hasLyrics = !download.isEpisode()
+                    && (settings.lyrics || settings.has("lyrics"));
+            JSONObject lyrics = hasLyrics ? readLyrics(meta) : null;
             try {
                 AudioTags.write(plain, meta, cover, lyrics, settings);
             } catch (Exception | LinkageError e) {
@@ -110,11 +115,11 @@ final class DownloadTask extends Thread {
 
     // ---- Audio ----
 
-    private void readTrack(File to, MusicSource.Quality quality) throws Exception {
+    private void readTrack(String id, File to, MusicSource.Quality quality) throws Exception {
         long start = to.length();
         if (start > 0) {
             download.received = start;
-            MusicSource.Audio audio = MusicSource.find(download.trackId, quality);
+            MusicSource.Audio audio = MusicSource.find(id, quality);
             if (audio.size > 0 && start == audio.size) return;
             // Another file than the one it began with
             if (audio.size == 0 || start > audio.size) {
@@ -122,7 +127,7 @@ final class DownloadTask extends Thread {
                 start = 0;
             }
         }
-        try (RemoteAudio audio = new RemoteAudio(download.trackId, quality, start, -1)) {
+        try (RemoteAudio audio = new RemoteAudio(id, quality, start, -1)) {
             download.size = audio.total();
             copy(audio, to, start);
         }

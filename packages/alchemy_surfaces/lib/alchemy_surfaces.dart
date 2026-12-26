@@ -90,8 +90,10 @@ class AlchemySurfaces {
   Future<void> update(PlayerSnapshot? snapshot) =>
       _channel.invokeMethod('update', snapshot?._toMap());
 
-  /// Local server that the player reads from.
-  Future<void> startServer() => _channel.invokeMethod('startServer');
+  /// Local server that the player reads from. Gives its address, the same one
+  /// until the app is closed.
+  Future<String> startServer() async =>
+      (await _channel.invokeMethod<String>('startServer'))!;
 
   /// Asks the launcher to add a widget: `player` or `shortcuts`. False if the
   /// launcher cannot, in which case the user adds it by hand.

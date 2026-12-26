@@ -32,6 +32,7 @@ import 'settings/about_screen.dart';
 import 'settings/appearance_settings.dart';
 import 'settings/downloads_settings.dart';
 import 'settings/episode_alerts_screen.dart';
+import 'settings/equalizer_screen.dart';
 import 'settings/keys_screen.dart';
 import 'settings/lastfm_login.dart';
 import 'settings/privacy_screen.dart';
@@ -115,6 +116,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await FlutterDisplayMode.setPreferredMode(modes[mode]);
   }
 
+  // ---- Playback ----
+
+  AudioPlayerHandler get _player => GetIt.I<AudioPlayerHandler>();
+
+  static String _fadeName(int seconds) =>
+      seconds == 0 ? 'Off'.i18n : '$seconds s';
+
+  Future<void> _chooseCrossfade() async {
+    final int? seconds = await chooseOne<int>(
+      context,
+      title: 'Fade between tracks'.i18n,
+      selected: settings.crossfade,
+      choices: [
+        for (final int s in [0, 2, 4, 6, 8, 12]) Choice(s, _fadeName(s)),
+      ],
+    );
+    if (seconds != null) await _change(() => settings.crossfade = seconds);
+  }
+
   // ---- Widgets and lock screen ----
 
   Future<void> _addWidget(String name) async {
@@ -181,7 +201,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       settings.lastFMUsername = null;
       settings.lastFMPassword = null;
     });
-    await GetIt.I<AudioPlayerHandler>().disableLastFM();
+    await _player.disableLastFM();
   }
 
   @override
@@ -280,9 +300,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: 'Playback'.i18n,
             children: [
               GroupRow(
-                icon: LineIcons.equalizer,
+                icon: LineIcons.audio_setting,
                 title: 'Audio quality'.i18n,
                 onTap: () => _open(const QualitySettings()),
+              ),
+              GroupRow(
+                icon: LineIcons.equalizer,
+                title: 'Equalizer'.i18n,
+                value: settings.equalizer.isOn
+                    ? curveName(settings.equalizer.curve)
+                    : 'Off'.i18n,
+                onTap: () => _open(const EqualizerScreen()),
+              ),
+              SwitchRow(
+                icon: LineIcons.volume,
+                title: 'Same volume for every track'.i18n,
+                subtitle: 'The loudest ones are turned down'.i18n,
+                value: settings.sameVolume,
+                onChanged: (v) async {
+                  await _change(() => settings.sameVolume = v);
+                  await _player.applySound();
+                },
+              ),
+              GroupRow(
+                icon: LineIcons.crossfade,
+                title: 'Fade between tracks'.i18n,
+                subtitle: 'Except within an album'.i18n,
+                value: _fadeName(settings.crossfade),
+                onTap: _chooseCrossfade,
               ),
               SwitchRow(
                 icon: LineIcons.bell,

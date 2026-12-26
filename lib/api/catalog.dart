@@ -7,7 +7,9 @@ import '../exports/foreign_library.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../utils/track_match.dart';
+import '../utils/video_title.dart';
 import 'cache.dart';
+import 'clips.dart';
 import 'definitions.dart';
 import 'http_client.dart';
 import 'innertube_pages.dart';
@@ -25,6 +27,7 @@ import 'track_finder.dart';
 import 'user_library.dart';
 import 'waiting.dart';
 import 'youtube_music.dart';
+import 'youtube_podcasts.dart';
 
 String _language() =>
     (settings.locale ?? PlatformDispatcher.instance.locale).languageCode;
@@ -35,16 +38,24 @@ String _country() {
   return country?.length == 2 ? country! : 'US';
 }
 
+final InnerTubePages _pages =
+    InnerTubePages(language: _language, country: _country);
+
 final Catalog catalog = Catalog(
   music: SteadyMusic(
-    InnerTubePages(language: _language, country: _country),
+    _pages,
     YouTubeMusic(httpClient, language: _language, country: _country),
   ),
-  podcasts: Podcasts(httpClient, country: _country),
+  podcasts: Podcasts(
+    httpClient,
+    country: _country,
+    language: _language,
+    youtube: YouTubePodcasts(_pages.ask, language: _language),
+  ),
 );
 
-/// Everything there is to listen to: music from YouTube Music, podcasts from
-/// their own feeds. Nobody has to sign in, and nothing is sent about the user:
+/// Everything there is to listen to: music and podcasts from YouTube Music, and
+/// podcasts from their own feeds. Nobody has to sign in, and nothing is sent about the user:
 /// what is made for them is made here, from their own library.
 class Catalog {
   Catalog({required this.music, required this.podcasts});
@@ -70,14 +81,17 @@ class Catalog {
     if (all.isEmpty && songs.isEmpty && failure != null) throw failure!;
     // Songs before videos: same music, without the scenes in between
     final Map<String?, Track> tracks = {
-      for (final Track t in [
+      for (final Track t in preferSongs(enough: 1000, [
         ...songs.whereType<Track>().take(10),
         ...all.whereType<Track>(),
-      ])
+      ]))
         t.id: t,
     };
+    final Object? best = all.firstOrNull ?? songs.firstOrNull;
     return SearchResults(
-      bestResult: all.firstOrNull ?? songs.firstOrNull,
+      bestResult: best is Track && isClip(best)
+          ? songAmong(songs.whereType<Track>(), best) ?? Waiting.clip(best)
+          : best,
       tracks: tracks.values.toList(),
       // The best result often comes twice
       albums: {for (final a in all.whereType<Album>()) a.id: a}.values.toList(),
@@ -88,8 +102,7 @@ class Catalog {
     );
   }
 
-  /// Apple refuses more than about twenty requests a minute: what it already
-  /// answered is not asked again.
+  /// What was already answered is not asked again.
   final Map<String, SearchResults> _podcasts = {};
 
   /// Podcasts, and episodes of any of them.
@@ -106,6 +119,13 @@ class Catalog {
       read(podcasts.search(query, limit: 10)),
       read(podcasts.searchEpisodes(query)),
     ).wait;
+    final Map<String?, ImageDetails?> covers = {
+      for (final Show show in shows) show.id: show.image,
+    };
+    // Rather than a frame of their video
+    for (final ShowEpisode episode in episodes) {
+      episode.image = covers[episode.show?.id] ?? episode.image;
+    }
     final SearchResults results = SearchResults(shows: shows, episodes: episodes);
     if (failure == null) {
       _podcasts[query] = results;
@@ -146,6 +166,22 @@ class Catalog {
     ],
   );
 
+  /// The song that a music video was made for, or null.
+  Future<Track?> songOf(Track video) async {
+    for (final MusicMatch wanted in songsOfVideo(
+      video.title ?? '',
+      artists: [for (final Artist a in video.artists ?? []) ?a.name],
+      duration: video.duration == Duration.zero ? null : video.duration,
+    )) {
+      final Set<String> queries = TrackFinder.queriesFor(wanted);
+      if (queries.isEmpty) continue;
+      final MusicMatch? song =
+          bestMatch(wanted, await finder.tracks(queries.first));
+      if (song?.item case final Track found) return found;
+    }
+    return null;
+  }
+
   // ---- Pages ----
 
   /// A track with all that is known about it.
@@ -157,13 +193,19 @@ class Catalog {
 
   Future<Album> album(String id) => music.album(id);
 
-  Future<Artist> artist(String id) => music.artist(id);
+  Future<Artist> artist(String id) async {
+    final Artist artist = await music.artist(id);
+    return artist..topTracks = asSongs(artist.topTracks);
+  }
 
   static const int firstTracks = 100;
 
   Future<Playlist> playlist(String id, {int limit = firstTracks}) async {
-    if (!isMix(id)) return music.playlist(id, limit: limit);
-    final List<Track> tracks = await music.mix(id);
+    if (!isMix(id)) {
+      final Playlist playlist = await music.playlist(id, limit: limit);
+      return playlist..tracks = asSongs(playlist.tracks ?? const []);
+    }
+    final List<Track> tracks = preferSongs(await music.mix(id));
     return Playlist(id: id, tracks: tracks, trackCount: tracks.length);
   }
 
@@ -179,10 +221,10 @@ class Catalog {
   Future<List<Album>> discography(String artistId) =>
       music.discography(artistId);
 
-  Future<List<Track>> songsOf(String artistId, {int limit = 100}) =>
-      music.songsOf(artistId, limit: limit);
+  Future<List<Track>> songsOf(String artistId, {int limit = 100}) async =>
+      asSongs(await music.songsOf(artistId, limit: limit));
 
-  Future<Show> show(String id, {Show? known}) =>
+  Stream<Show> show(String id, {Show? known}) =>
       podcasts.show(id, known: known);
 
   // ---- Home ----
@@ -297,7 +339,8 @@ class Catalog {
   }
 
   static HomePageItem? _homeItem(Object item) => switch (item) {
-        Track() => HomePageItem(type: HomePageItemType.TRACK, value: item),
+        Track() => HomePageItem(
+            type: HomePageItemType.TRACK, value: asSongs([item]).single),
         Album() => HomePageItem(type: HomePageItemType.ALBUM, value: item),
         Artist() => HomePageItem(type: HomePageItemType.ARTIST, value: item),
         Playlist() when isMix(item.id) => HomePageItem(
@@ -403,8 +446,10 @@ class Catalog {
       final String? name = track.artists?.firstOrNull?.name;
       if (name == null || name.isEmpty) continue;
       final Track? known = byArtist[artistKey(name)];
-      // Better with a cover, and already found
-      if (known == null || (Waiting.owns(known.id) && !Waiting.owns(track.id))) {
+      // Better already found, and with a cover rather than a frame of a video
+      if (known == null ||
+          (Waiting.owns(known.id) && !Waiting.owns(track.id)) ||
+          (isClip(known) && !isClip(track) && !Waiting.owns(track.id))) {
         byArtist[artistKey(name)] = track;
       }
     }
@@ -458,7 +503,7 @@ class Catalog {
       for (final List<Track> list in lists)
         for (final Track t in list) t.id: t,
     };
-    return _mixer().build(pool.values.toList(), length: 60);
+    return _mixer().build(preferSongs(pool.values, enough: 40), length: 60);
   }
 
   Future<List<List<Track>>> _aroundTastes() async {
@@ -514,13 +559,21 @@ class Catalog {
   }
 
   /// Tracks that go with one, itself first.
-  Future<List<Track>> radio(String trackId) => music.radio(trackId);
+  Future<List<Track>> radio(String trackId) async {
+    final List<Track> tracks = await music.radio(trackId);
+    // The one that was asked for stays what it is
+    final bool isFirst = tracks.firstOrNull?.id == trackId;
+    return [
+      if (isFirst) tracks.first,
+      ...preferSongs(tracks.skip(isFirst ? 1 : 0)),
+    ];
+  }
 
   Future<List<Track>> mix(String id) async {
     final String? seed = waitingSeedOf(id);
-    if (seed == null) return music.mix(id);
+    if (seed == null) return preferSongs(await music.mix(id));
     final Object? found = await waiting.find(seed);
-    return found is Track ? music.mix('$_radio${found.id}') : const [];
+    return found is Track ? mix('$_radio${found.id}') : const [];
   }
 
   /// Tracks of an artist and of those close to them.
@@ -530,12 +583,12 @@ class Catalog {
     if (songs.isEmpty) return const [];
     final List<List<Track>> around = await _all([
       for (final Track seed in (List.of(songs)..shuffle(_random)).take(2))
-        () => music.radio(seed.id!, limit: 25),
+        () => music.radio(Waiting.videoOf(seed).id!, limit: 25),
     ]);
     final Map<String?, Track> pool = {
       for (final Track t in [...songs, ...around.expand((l) => l)]) t.id: t,
     };
-    return _mixer().build(pool.values.toList(), length: 60);
+    return _mixer().build(preferSongs(pool.values, enough: 40), length: 60);
   }
 
   // ---- Links ----

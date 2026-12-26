@@ -27,14 +27,15 @@ Alchemy plays music from YouTube, podcasts and the files of your phone. There is
 
 *   Search the whole catalog of YouTube Music, and play any track without ads;
 *   Like, save, and add your favorite tracks to your own playlists, without an account;
-*   Bring your music with you: favorites, playlists and years of listening from Deezer, Spotify, Apple Music and YouTube Music, read on your phone from the copy of your data that each of them has to give you;
+*   Bring your music with you: favorites, playlists and years of listening from Deezer, Spotify, Apple Music and YouTube Music, read on your phone from a file, at once for most of them, or from the link of a playlist that you share with Alchemy;
 *   Listen to Flow, an endless mix, or pick a mood: YouTube gives the tracks, your phone sorts them by your tastes;
 *   Get playlists made for you, on your phone: discoveries of the week, forgotten tracks, your top of each year, and a recap of your year in music;
 *   Sing along to the songs you love with synchronized lyrics;
+*   Set the sound your way: every track at the same volume, fades between tracks, an equalizer to draw with a finger, and the speed of the podcasts;
 *   Download tracks, playlists, and albums for offline listening, or to a folder with their tags;
 *   Keep going without a network: library, search, lyrics, mixes and blind tests all work offline;
 *   Play the music files of your phone next to the rest: same player, same search, and playlists that mix both;
-*   Search podcasts and their episodes, and follow them from their own feeds: the home screen shows their new episodes and those you did not finish. Each one picks up where you left it, and you can jump 10 seconds back or forward;
+*   Search podcasts and their episodes on YouTube Music, or paste the address of any feed: the home screen shows their new episodes and those you did not finish. Each one picks up where you left it, and you can jump 10 seconds back or forward;
 *   Get a notification for the new episodes of the podcasts you choose, as often as you like;
 *   Play from the home screen with two widgets, from your car with Android Auto, and from the notification;
 *   Set the liquid of the player as an animated wallpaper: it rises with the song on your lock screen;
@@ -110,7 +111,7 @@ Get Alchemy running: Follow [these instructions](./HOWTO.md) to compile it yours
 
 ## :lock: Privacy
 
-**Alchemy** has no server and collects nothing. It asks YouTube, LRCLIB, Apple's podcast directory and the feeds of the podcasts for what you search and listen to: they see your IP address, like any site you visit. YouTube gets no account and no cookie that identifies you, and the number it gives to each visitor is forgotten every three hours.
+**Alchemy** has no server and collects nothing. It asks YouTube, LRCLIB and the feeds of some podcasts for what you search and listen to, and Apple's directory for the podcasts that YouTube does not have: they see your IP address, like any site you visit. YouTube gets no account and no cookie that identifies you, and the number it gives to each visitor is forgotten every three hours.
 
 Your library, your history and your tastes stay on your phone, and out of the backups of your Google account. The files of other services are read there too. Deezer and Spotify are only contacted when you give the link of a playlist, Last.fm and ACRCloud once you give their keys, and Google Fonts if you choose another font. GitHub is asked once a day for new versions of the app, and the podcasts you choose for their new episodes even when the app is closed: both can be turned off in the settings.
 

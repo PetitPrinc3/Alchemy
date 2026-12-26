@@ -66,6 +66,14 @@ final class Download {
         return url != null;
     }
 
+    private static final String VIDEO = "https://music.youtube.com/watch?v=";
+
+    /** What to ask YouTube for, or null for a file that a podcast gives as it is. */
+    String video() {
+        if (url == null) return trackId;
+        return url.startsWith(VIDEO) ? url.substring(VIDEO.length()) : null;
+    }
+
     static Download fromCursor(Cursor cursor) {
         return new Download(cursor.getInt(0), cursor.getString(1), cursor.getInt(2) == 1,
                 State.of(cursor.getInt(3)), cursor.getString(4), cursor.getString(5),

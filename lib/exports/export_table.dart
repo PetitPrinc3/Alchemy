@@ -93,6 +93,13 @@ class ExportTable {
   /// "Ida, Olga" are two artists. "Tyler, The Creator" is one, like "Earth, Wind
   /// & Fire".
   static List<String> splitArtists(String names) {
+    // Exportify says which commas are part of a name: "Tyler\, The Creator"
+    if (names.contains(r'\,')) {
+      return [
+        for (final String name in names.split(RegExp(r'(?<!\\),\s*')))
+          if (name.isNotEmpty) name.replaceAll(r'\,', ','),
+      ];
+    }
     final List<String> parts = names
         .split(names.contains(';') ? RegExp(r'\s*;\s*') : RegExp(r',\s+'))
         .where((a) => a.isNotEmpty)

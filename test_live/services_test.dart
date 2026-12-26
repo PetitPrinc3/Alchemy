@@ -155,7 +155,16 @@ void main() {
     final List<Show> top = await podcasts.popular(limit: 10);
     tell(top.take(3).map((s) => s.name).join(', '));
     expect(top.length, 10);
-    final Show show = await podcasts.show(top.first.id!);
+    Show? found;
+    for (final Show one in top) {
+      try {
+        found = await podcasts.show(one.id!).last;
+        break;
+      } on HiddenFeed {
+        tell('${one.name} : flux masqué');
+      }
+    }
+    final Show show = found!;
     tell('${show.name} : ${show.episodes?.length} épisodes, '
         '${show.episodes?.first.title}, ${show.episodes?.first.duration}');
     expect(show.episodes, isNotEmpty);
@@ -174,7 +183,9 @@ void main() {
     int same = 0;
     for (final ShowEpisode episode in found.take(5)) {
       final Show page =
-          await podcasts.show(episode.show!.id!, known: episode.show);
+          await podcasts
+              .show(episode.show!.id!, known: episode.show)
+              .last;
       if (page.episodes!.any((e) => e.id == episode.id)) same++;
     }
     expect(same, greaterThan(0));

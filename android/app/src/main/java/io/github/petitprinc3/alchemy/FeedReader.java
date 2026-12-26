@@ -27,15 +27,26 @@ final class FeedReader {
         final String title;
         /** Milliseconds since 1970 */
         final long date;
+        private final boolean isVideo;
 
         Episode(String guid, String title, long date) {
+            this(guid, title, date, false);
+        }
+
+        private Episode(String guid, String title, long date, boolean isVideo) {
             this.guid = guid;
             this.title = title;
             this.date = date;
+            this.isVideo = isVideo;
         }
 
-        /** The one that {@code podcasts.dart} gives. */
+        static Episode ofVideo(String video, String title, long date) {
+            return new Episode(video, title, date, true);
+        }
+
+        /** The one that {@code podcasts.dart} or {@code youtube_podcasts.dart} gives. */
         String id(String show) {
+            if (isVideo) return "ep_yt_" + guid;
             try {
                 byte[] hash = MessageDigest.getInstance("MD5")
                         .digest((show + " " + guid).getBytes(StandardCharsets.UTF_8));

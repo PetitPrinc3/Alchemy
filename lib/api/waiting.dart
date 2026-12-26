@@ -22,6 +22,7 @@ class Waiting extends ChangeNotifier {
     this.onFound,
     this.onMissing,
     this.saved,
+    this.known,
   }) : _search = search;
 
   final Future<Object?> Function(LibraryKind kind, MusicMatch wanted) _search;
@@ -33,6 +34,9 @@ class Waiting extends ChangeNotifier {
 
   /// What the library knows about an item that waits
   final MusicMatch? Function(String id)? saved;
+
+  /// What an item turned out to be another day
+  final Object? Function(Object item)? known;
 
   // ---- Ids ----
 
@@ -59,6 +63,32 @@ class Waiting extends ChangeNotifier {
       ? '${prefix}v_${wanted.id}'
       : '$prefix${_hash(trackKey(wanted.title, wanted.artists.firstOrNull))}';
 
+  // ---- Clips ----
+
+  static const String _clip = '${prefix}c_';
+
+  /// A music video, which waits for the song it was made for. It is found in any
+  /// case: without a song, it is the video itself.
+  static Track clip(Track video) => _copy(video, '$_clip${video.id}');
+
+  static bool isClip(String? id) => id?.startsWith(_clip) ?? false;
+
+  /// The video behind a [clip].
+  static Track videoOf(Track clip) => isClip(clip.id)
+      ? _copy(clip, clip.id!.substring(_clip.length))
+      : clip;
+
+  static Track _copy(Track track, String id) => Track(
+    id: id,
+    title: track.title,
+    album: track.album,
+    artists: track.artists,
+    duration: track.duration,
+    image: track.image,
+    explicit: track.explicit,
+    diskNumber: track.diskNumber,
+  );
+
   static String _hash(String key) =>
       md5.convert(utf8.encode(key)).toString().substring(0, 16);
 
@@ -79,8 +109,8 @@ class Waiting extends ChangeNotifier {
   T now<T extends Object>(T item) {
     final String? id = _idOf(item);
     if (!owns(id)) return item;
-    final Object? found = _found[id];
-    if (found is T) return found;
+    final Object? found = _found[id] ?? known?.call(item);
+    if (found is T) return _found[id!] = found;
     _wanted[id!] ??= saved?.call(id) ?? _describe(item);
     return item;
   }
@@ -98,6 +128,14 @@ class Waiting extends ChangeNotifier {
       for (final Artist a in artists ?? const []) ?a.name,
     ];
     return switch (item) {
+      // Only its address: YouTube knows the rest
+      Track(id: final String id, :final title)
+          when isClip(id) && (title ?? '').isEmpty =>
+        _fromId(id)!,
+      Track(:final id) when isClip(id) => MusicMatch(
+        title: item.title!,
+        item: videoOf(item),
+      ),
       Track() => MusicMatch(
         title: item.title ?? '',
         artists: names(item.artists),
@@ -247,9 +285,14 @@ class Waiting extends ChangeNotifier {
   }
 
   /// The address of a video says enough.
-  static MusicMatch? _fromId(String id) => id.startsWith('${prefix}v_')
-      ? MusicMatch(id: id.substring('${prefix}v_'.length), title: '')
-      : null;
+  static MusicMatch? _fromId(String id) {
+    for (final String start in const ['${prefix}v_', _clip]) {
+      if (id.startsWith(start)) {
+        return MusicMatch(id: id.substring(start.length), title: '');
+      }
+    }
+    return null;
+  }
 
   /// Finds many, one after the other: to download them. Stops at the first
   /// failure of the network.

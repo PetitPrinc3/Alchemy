@@ -8,9 +8,11 @@ import com.metrolist.innertubex.pages.ArtistItem
 import com.metrolist.innertubex.pages.ArtistRef
 import com.metrolist.innertubex.pages.BrowseLink
 import com.metrolist.innertubex.pages.BrowsePage
+import com.metrolist.innertubex.pages.EpisodeItem
 import com.metrolist.innertubex.pages.ItemsPage
 import com.metrolist.innertubex.pages.PageContinuation
 import com.metrolist.innertubex.pages.PlaylistItem
+import com.metrolist.innertubex.pages.PodcastItem
 import com.metrolist.innertubex.pages.SearchFilter
 import com.metrolist.innertubex.pages.Section
 import com.metrolist.innertubex.pages.SongItem
@@ -18,10 +20,12 @@ import com.metrolist.innertubex.pages.YTItem
 import com.metrolist.innertubex.pages.albumPage
 import com.metrolist.innertubex.pages.artistPage
 import com.metrolist.innertubex.pages.browsePage
+import com.metrolist.innertubex.pages.moreEpisodes
 import com.metrolist.innertubex.pages.moreItems
 import com.metrolist.innertubex.pages.moreQueue
 import com.metrolist.innertubex.pages.moreSections
 import com.metrolist.innertubex.pages.playlistPage
+import com.metrolist.innertubex.pages.podcastPage
 import com.metrolist.innertubex.pages.searchPage
 import com.metrolist.innertubex.pages.watchQueue
 import io.ktor.client.HttpClient
@@ -86,8 +90,10 @@ internal class MusicPages(private val http: HttpClient) {
             "album" -> music.album(needed("id"))
             "artist" -> music.artist(needed("id"))
             "playlist" -> music.playlist(needed("id"), number("limit", 100))
+            "podcast" -> music.podcast(needed("id"), number("limit", 100))
             "sections" -> music.sections(
                 needed("id"), text("params"), number("pages", 1), about["whole"] == true)
+            "chips" -> music.browsePage(needed("id")).chips.mapNotNull(::itemOf)
             "queue" -> music.queue(text("track"), text("playlist"), number("limit", 50))
             else -> throw IllegalArgumentException("Unknown page: $page")
         }
@@ -102,6 +108,8 @@ internal class MusicPages(private val http: HttpClient) {
             "albums" -> SearchFilter.ALBUMS
             "artists" -> SearchFilter.ARTISTS
             "playlists" -> SearchFilter.COMMUNITY_PLAYLISTS
+            "podcasts" -> SearchFilter.PODCASTS
+            "episodes" -> SearchFilter.EPISODES
             else -> throw IllegalArgumentException("Unknown filter: $filter")
         }
         return searchPage(query, only).items.mapNotNull(::itemOf)
@@ -161,6 +169,16 @@ internal class MusicPages(private val http: HttpClient) {
             "count" to page.countText,
             "isWhole" to (rows.continuation == null),
             "songs" to rows.items.filterIsInstance<SongItem>().map(::itemOf),
+        )
+    }
+
+    private suspend fun InnerTube.podcast(id: String, limit: Int): Map<String, Any?> {
+        val page = podcastPage(id) ?: throw EmptyPageException("podcast $id")
+        val rows = everything(page.episodes, limit) { moreEpisodes(it) }
+        return itemOf(page.podcast).orEmpty() + mapOf(
+            "description" to page.description,
+            "isWhole" to (rows.continuation == null),
+            "episodes" to rows.items.map(::itemOf),
         )
     }
 
@@ -229,8 +247,16 @@ internal class MusicPages(private val http: HttpClient) {
                 "subtitle" to item.subtitle,
             )
             is BrowseLink -> mapOf("type" to "link", "params" to item.params, "color" to item.color)
-            // Podcasts come from their own feeds
-            else -> return null
+            is PodcastItem -> mapOf("type" to "podcast", "author" to item.author?.name)
+            is EpisodeItem -> mapOf(
+                "type" to "episode",
+                "author" to item.author?.name,
+                "podcast" to item.podcastId,
+                "seconds" to item.durationSeconds,
+                "length" to item.durationText,
+                "subtitle" to item.subtitle,
+                "description" to item.description,
+            )
         }
     }
 

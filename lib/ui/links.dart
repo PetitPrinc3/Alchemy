@@ -14,7 +14,14 @@ import 'menu.dart';
 Future<bool> openLink(String url) async {
   final MusicLink? link = await catalog.parseLink(url);
   final String? id = link?.id;
-  if (id == null) return false;
+  if (id == null) {
+    // The feed of a podcast, or the page of one
+    final Show? show = await catalog.podcasts.at(url);
+    if (show == null) return false;
+    unawaited(customNavigatorKey.currentState
+        ?.push(MaterialPageRoute(builder: (context) => ShowScreen(show))));
+    return true;
+  }
 
   final Widget page;
   switch (link!.type) {

@@ -60,6 +60,45 @@ Future<_Chosen> _readFiles(List<_File> files) async {
   return (library: readExports(contents), copy: null);
 }
 
+/// What these files hold, ready to be shown. Null if there is no music in them,
+/// and the user knows it. They are deleted from the app in any case.
+Future<Widget?> readLibraryFiles(List<XFile> files) async {
+  try {
+    final _Chosen chosen = await compute(_readFiles, <_File>[
+      for (final XFile file in files)
+        if (file.path.isNotEmpty && File(file.path).existsSync())
+          (name: file.name, path: file.path, bytes: null)
+        else
+          (name: file.name, path: null, bytes: await file.readAsBytes()),
+    ]);
+    return chosen.copy == null
+        ? ReviewScreen(chosen.library!)
+        : CopyScreen(chosen.copy!);
+  } on FormatException catch (e) {
+    Logger.root.info('Files refused: $e');
+    toast('There is no music in this file.'.i18n);
+  } catch (e, st) {
+    Logger.root.warning('Files not read', e, st);
+    toast("This file can't be read.".i18n);
+  } finally {
+    await _forget(files);
+  }
+  return null;
+}
+
+/// Android gives a copy of what is chosen. These files also hold addresses and
+/// payments: it does not stay in the app.
+Future<void> _forget(List<XFile> files) async {
+  try {
+    final String copies = (await getTemporaryDirectory()).path;
+    for (final XFile file in files) {
+      if (p.isWithin(copies, file.path)) await File(file.path).delete();
+    }
+  } catch (e) {
+    Logger.root.info('Copy not deleted: $e');
+  }
+}
+
 /// A button that lets the user choose files, then shows what is in them.
 class _OpenFilesButton extends StatefulWidget {
   const _OpenFilesButton();
@@ -76,44 +115,10 @@ class _OpenFilesButtonState extends State<_OpenFilesButton> {
     final List<XFile> files = await openFiles();
     if (files.isEmpty || !mounted) return;
     setState(() => _isReading = true);
-    try {
-      final _Chosen chosen = await compute(_readFiles, <_File>[
-        for (final XFile file in files)
-          if (file.path.isNotEmpty && File(file.path).existsSync())
-            (name: file.name, path: file.path, bytes: null)
-          else
-            (name: file.name, path: null, bytes: await file.readAsBytes()),
-      ]);
-      if (!mounted) return;
-      await push(
-        context,
-        chosen.copy == null
-            ? ReviewScreen(chosen.library!)
-            : CopyScreen(chosen.copy!),
-      );
-    } on FormatException catch (e) {
-      Logger.root.info('Files refused: $e');
-      toast('There is no music in this file.'.i18n);
-    } catch (e, st) {
-      Logger.root.warning('Files not read', e, st);
-      toast("This file can't be read.".i18n);
-    } finally {
-      await _forget(files);
-      if (mounted) setState(() => _isReading = false);
-    }
-  }
-
-  /// Android gives a copy of what is chosen. These files also hold addresses and
-  /// payments: it does not stay in the app.
-  static Future<void> _forget(List<XFile> files) async {
-    try {
-      final String copies = (await getTemporaryDirectory()).path;
-      for (final XFile file in files) {
-        if (p.isWithin(copies, file.path)) await File(file.path).delete();
-      }
-    } catch (e) {
-      Logger.root.info('Copy not deleted: $e');
-    }
+    final Widget? page = await readLibraryFiles(files);
+    if (!mounted) return;
+    setState(() => _isReading = false);
+    if (page != null) await push(context, page);
   }
 
   @override
@@ -132,7 +137,21 @@ class _OpenFilesButtonState extends State<_OpenFilesButton> {
 
 // ---- Where from ----
 
-/// How to get the file of a service.
+/// One way to get the library out of a service.
+class _Way {
+  const _Way(this.steps, {this.title, this.address, this.note});
+
+  final String? title;
+
+  /// In their order
+  final List<String> steps;
+
+  /// Where the first one happens
+  final String? address;
+  final String? note;
+}
+
+/// What a service allows: the fastest way first.
 class _Guide {
   const _Guide({
     required this.name,
@@ -140,9 +159,7 @@ class _Guide {
     required this.color,
     required this.onColor,
     required this.brings,
-    required this.steps,
-    this.address,
-    this.note,
+    required this.ways,
   });
 
   final String name;
@@ -152,14 +169,10 @@ class _Guide {
 
   /// What comes with it
   final String brings;
-
-  /// In their order
-  final List<String> steps;
-
-  /// Where to ask for the file
-  final String? address;
-  final String? note;
+  final List<_Way> ways;
 }
+
+const String _withHistory = 'With the history, in a few days';
 
 const _Guide _phone = _Guide(
   name: 'Another phone with Alchemy',
@@ -167,9 +180,11 @@ const _Guide _phone = _Guide(
   color: PhoneColors.mint,
   onColor: PhoneColors.onMint,
   brings: 'Everything: library, history, settings',
-  steps: [
-    'On the other phone, open Settings, then "Copy and transfer", and send the copy to this one.',
-    'Open the file here.',
+  ways: [
+    _Way([
+      'On the other phone, open Settings, then "Copy and transfer", and send the copy to this one.',
+      'Open the file here.',
+    ]),
   ],
 );
 
@@ -180,11 +195,25 @@ const Map<Service, _Guide> _guides = {
     color: Color(0xFFB9A5F5),
     onColor: Color(0xFF241552),
     brings: 'Favorites, playlists, history',
-    address: 'https://www.deezer.com/account',
-    steps: [
-      'On deezer.com, in a browser, open the settings of your account, then "My information", and ask for your personal data.',
-      'Deezer sends you an Excel file by email. It can take a week.',
-      'Open the file here, as it is.',
+    ways: [
+      _Way(
+        [
+          'In Alchemy 2, signed in to Deezer, open Settings, then "Export my library".',
+          'Share the file with this app, or open it here.',
+        ],
+        title: 'At once, from Alchemy 2',
+        note:
+            'A public playlist can also come from its link: share it with Alchemy from the Deezer app. Deezer only shows its first tracks.',
+      ),
+      _Way(
+        [
+          'On deezer.com, in a browser, open the settings of your account, then "My information", and ask for your personal data.',
+          'Deezer prepares an Excel file. It can take several days.',
+          'Open the file here, as it is.',
+        ],
+        title: _withHistory,
+        address: 'https://www.deezer.com/account',
+      ),
     ],
   ),
   Service.spotify: _Guide(
@@ -193,11 +222,26 @@ const Map<Service, _Guide> _guides = {
     color: Color(0xFF7BD389),
     onColor: Color(0xFF0F3A1D),
     brings: 'Library, playlists, history',
-    address: 'https://www.spotify.com/account/privacy/',
-    steps: [
-      'On the privacy page of your account, ask for "Account data". Ask for "Extended streaming history" too: it goes back to your first day, and takes longer.',
-      'Spotify sends you a link by email a few days later. Download the ZIP files.',
-      'Open them here, together or one after the other.',
+    ways: [
+      _Way(
+        [
+          'On exportify.app, sign in to Spotify, then tap "Export All".',
+          'Open the ZIP file here: your favorites, albums and playlists are in it.',
+        ],
+        title: 'In a few minutes, with Exportify',
+        address: 'https://exportify.app',
+        note:
+            'Exportify is a free project whose code is public. It works in your browser, without keeping anything.',
+      ),
+      _Way(
+        [
+          'On the privacy page of your account, ask for "Account data". Ask for "Extended streaming history" too: it goes back to your first day, and takes longer.',
+          'Spotify sends you a link by email a few days later. Download the ZIP files.',
+          'Open them here, together or one after the other.',
+        ],
+        title: _withHistory,
+        address: 'https://www.spotify.com/account/privacy/',
+      ),
     ],
   ),
   Service.apple: _Guide(
@@ -206,14 +250,24 @@ const Map<Service, _Guide> _guides = {
     color: Color(0xFFFF8AA8),
     onColor: Color(0xFF4B0E22),
     brings: 'Library, playlists, history',
-    address: 'https://privacy.apple.com',
-    steps: [
-      'On privacy.apple.com, ask for a copy of your data, and only choose "Apple Media Services information".',
-      'Apple writes to you a few days later. Download the ZIP file.',
-      'Open the file here, as it is.',
+    ways: [
+      _Way(
+        [
+          'In the Music app of a Mac or in iTunes, choose File, Library, Export Library.',
+          'Open the file here.',
+        ],
+        title: 'At once, with a computer',
+      ),
+      _Way(
+        [
+          'On privacy.apple.com, ask for a copy of your data, and only choose "Apple Media Services information".',
+          'Apple writes to you a few days later. Download the ZIP file.',
+          'Open the file here, as it is.',
+        ],
+        title: _withHistory,
+        address: 'https://privacy.apple.com',
+      ),
     ],
-    note:
-        'Faster with a computer: in the Music app of a Mac or in iTunes, File, Library, Export Library. The file it makes can be opened here at once.',
   ),
   Service.youtube: _Guide(
     name: 'YouTube Music',
@@ -221,11 +275,22 @@ const Map<Service, _Guide> _guides = {
     color: Color(0xFFFF9F7C),
     onColor: Color(0xFF4E1A0B),
     brings: 'Library, playlists, history',
-    address: 'https://takeout.google.com',
-    steps: [
-      'On Google Takeout, deselect everything, then choose YouTube and YouTube Music. In its options, only keep the history, the playlists and the songs of your library, and ask for the history in JSON.',
-      'Google sends you a link by email. Download the ZIP file.',
-      'Open the file here, as it is.',
+    ways: [
+      _Way(
+        [
+          'In YouTube Music, share a playlist with Alchemy. A private one has to be made public or unlisted first.',
+        ],
+        title: 'At once, one playlist after the other',
+      ),
+      _Way(
+        [
+          'On Google Takeout, deselect everything, then choose YouTube and YouTube Music. In its options, only keep the history, the playlists and the songs of your library, and ask for the history in JSON.',
+          'Google sends you a link by email. Download the ZIP file.',
+          'Open the file here, as it is.',
+        ],
+        title: 'Everything, in a few hours',
+        address: 'https://takeout.google.com',
+      ),
     ],
   ),
   Service.other: _Guide(
@@ -234,9 +299,11 @@ const Map<Service, _Guide> _guides = {
     color: Color(0xFF8FB3FF),
     onColor: Color(0xFF10265C),
     brings: 'Any CSV file',
-    steps: [
-      'Look for an export in your app, or use a site that moves playlists: most of them can make a CSV file.',
-      'Open the file here.',
+    ways: [
+      _Way([
+        'Look for an export in your app, or use a site that moves playlists: most of them can make a CSV file.',
+        'Open the file here.',
+      ]),
     ],
   ),
 };
@@ -296,36 +363,37 @@ class _GuideScreen extends StatelessWidget {
   Widget build(BuildContext context) => AlchemyPage(
     title: guide.name.i18n,
     children: [
-      Group(
-        note: guide.note?.i18n,
-        children: [
-          for (final (int i, String step) in guide.steps.indexed)
-            _StepRow(
-              i + 1,
-              step.i18n,
-              color: guide.color,
-              onColor: guide.onColor,
-            ),
-        ],
-      ),
-      if (guide.address case final String address)
+      for (final (int i, _Way way) in guide.ways.indexed) ...[
         Group(
+          title: way.title?.i18n,
+          note: way.note?.i18n,
           children: [
-            GroupRow(
-              icon: LineIcons.open_new,
-              title: 'Ask for the file'.i18n,
-              subtitle: Uri.parse(address).host,
-              onTap: () => launchUrlString(
-                address,
-                mode: LaunchMode.externalApplication,
+            for (final (int i, String step) in way.steps.indexed)
+              _StepRow(
+                i + 1,
+                step.i18n,
+                color: guide.color,
+                onColor: guide.onColor,
               ),
-            ),
+            if (way.address case final String address)
+              GroupRow(
+                icon: LineIcons.open_new,
+                title: 'Open the page'.i18n,
+                subtitle: Uri.parse(address).host,
+                onTap: () => launchUrlString(
+                  address,
+                  mode: LaunchMode.externalApplication,
+                ),
+              ),
           ],
         ),
-      const _OpenFilesButton(),
+        // Right after the first way that gives a file
+        if (i == (guide.ways.first.steps.length > 1 ? 0 : 1))
+          const _OpenFilesButton(),
+      ],
       if (service == Service.spotify)
         Group(
-          title: 'Without waiting'.i18n,
+          title: 'With your own key'.i18n,
           children: [
             GroupRow(
               icon: LineIcons.lock,

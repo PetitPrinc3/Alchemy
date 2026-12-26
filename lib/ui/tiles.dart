@@ -645,7 +645,7 @@ class ShowTile extends StatelessWidget {
         height: isLarge ? 72 : 66,
         image: show.image,
         title: show.name ?? '',
-        subtitle: show.description,
+        subtitle: (show.authors ?? '').isEmpty ? show.description : show.authors,
         padding: padding,
         trailing: trailing,
         onTap: onTap ?? () => openItem(context, show),

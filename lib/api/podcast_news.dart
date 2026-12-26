@@ -167,6 +167,21 @@ class PodcastNews extends ChangeNotifier {
             (feed.$1.canBeCompared ? _often : _rarely);
   }
 
+  /// YouTube does not always say when an episode came: it is as old as the first
+  /// time it was seen here. Those of a podcast that was just followed are not
+  /// new.
+  void _date(List<ShowEpisode> episodes, FeedNews? known) {
+    if (known == null) return;
+    final Map<String?, DateTime?> dates = {
+      for (final ShowEpisode e in known.episodes) e.id: e.date,
+    };
+    for (final ShowEpisode episode in episodes) {
+      episode.date ??= dates.containsKey(episode.id)
+          ? dates[episode.id]
+          : _now();
+    }
+  }
+
   /// Whether there is something new.
   Future<bool> _check(Show show) async {
     try {
@@ -185,6 +200,7 @@ class PodcastNews extends ChangeNotifier {
       );
       final FeedNews? latest = news ?? known;
       if (latest == null) return false;
+      if (news != null) _date(news.episodes, known);
       _feeds[id] = (latest, _now());
       return news != null;
     } catch (e) {

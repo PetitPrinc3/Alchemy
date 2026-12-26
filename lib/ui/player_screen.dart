@@ -19,6 +19,7 @@ import '../api/music_library.dart';
 import '../api/music_links.dart';
 import '../api/phone_library.dart';
 import '../service/audio_service.dart';
+import '../settings.dart';
 import '../translations.i18n.dart';
 import 'cached_image.dart';
 import 'components.dart';
@@ -28,6 +29,7 @@ import 'liquid.dart';
 import 'lyrics.dart';
 import 'menu.dart';
 import 'settings/quality_settings.dart';
+import 'speed_sheet.dart';
 import 'theme.dart';
 import 'tiles.dart';
 
@@ -76,7 +78,11 @@ void openPlayingMenu(BuildContext context, {VoidCallback? onNavigate}) {
   if (item == null) return;
   final MenuSheet menu = MenuSheet(navigateCallback: onNavigate);
   _openMenuOf(context, item, menu,
-      options: [menu.sleepTimer(context), menu.wakelock(context)]);
+      options: [
+        menu.sleepTimer(context),
+        menu.sound(context),
+        menu.wakelock(context),
+      ]);
 }
 
 /// The menu of a track or of an episode, whatever is in the queue.
@@ -267,16 +273,16 @@ class PlayerControls extends StatelessWidget {
             final MediaItem? item = audioHandler.mediaItem.value;
             return Row(
               children: [
-                // Nobody writes the lyrics of a podcast
-                if (item == null || !AudioPlayerHandler.isPodcast(item)) ...[
-                  Expanded(
-                    child: item == null
-                        ? const SizedBox(height: 50)
-                        : LyricsButton(item,
-                            key: ValueKey('lyrics_${item.id}')),
-                  ),
-                  const SizedBox(width: 10),
-                ],
+                Expanded(
+                  child: item == null
+                      ? const SizedBox(height: 50)
+                      // Nobody writes the lyrics of a podcast
+                      : AudioPlayerHandler.isPodcast(item)
+                          ? const SpeedButton()
+                          : LyricsButton(item,
+                              key: ValueKey('lyrics_${item.id}')),
+                ),
+                const SizedBox(width: 10),
                 Expanded(
                   child: PlayerPillButton(
                     icon: LineIcons.queue,
@@ -675,6 +681,29 @@ class _SeekBarState extends State<SeekBar> {
       ],
     );
   }
+}
+
+/// Speed of the episode, and the way to change it.
+class SpeedButton extends StatefulWidget {
+  const SpeedButton({super.key});
+
+  @override
+  State<SpeedButton> createState() => _SpeedButtonState();
+}
+
+class _SpeedButtonState extends State<SpeedButton> {
+  @override
+  Widget build(BuildContext context) => Semantics(
+        label: 'Speed of the podcasts'.i18n,
+        child: PlayerPillButton(
+          icon: LineIcons.speed,
+          label: speedName(settings.podcastSpeed),
+          onPressed: () async {
+            await chooseSpeed(context);
+            if (mounted) setState(() {});
+          },
+        ),
+      );
 }
 
 class LyricsButton extends StatefulWidget {

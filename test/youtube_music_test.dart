@@ -125,13 +125,13 @@ void main() {
     final Show found = (await podcasts.search('ondes')).single;
     expect(found.id, 'pod_7');
     expect(found.image?.thumb, endsWith('/180x180bb.jpg'));
-    final Show show = await podcasts.show('pod_7', known: found);
+    final Show show = await podcasts.show('pod_7', known: found).last;
     expect(show.episodes!.single.title, 'One');
     expect(show.episodes!.single.id, startsWith('ep_'));
     expect(show.episodes!.single.url, 'https://pod.example/1.mp3');
     // The feed was known: no need to look for it again
     expect(hosts, ['itunes.apple.com', 'pod.example']);
-    await podcasts.show('pod_7');
+    await podcasts.show('pod_7').last;
     expect(hosts.length, 4);
   });
 }

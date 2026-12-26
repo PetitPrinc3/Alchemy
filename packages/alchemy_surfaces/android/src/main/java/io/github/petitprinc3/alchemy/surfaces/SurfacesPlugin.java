@@ -42,6 +42,7 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
     private String screen;
     private boolean isReady;
     private PhoneMusic phoneMusic;
+    private Sound sound;
     /** The one of the app that runs, or null. */
     private static volatile SurfacesPlugin running;
 
@@ -92,14 +93,18 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
 
     /** Opens the app on {@code downloads}, {@code search}, {@code player}... */
     public static PendingIntent open(Context context, String screen) {
+        return PendingIntent.getActivity(context, 0, intent(context, screen),
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    /** The same, to start now. */
+    public static Intent intent(Context context, String screen) {
         Intent intent = context.getPackageManager()
                 .getLaunchIntentForPackage(context.getPackageName());
         if (intent == null) intent = new Intent();
-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        return intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra(SCREEN, screen)
                 .setData(Uri.fromParts("alchemy", screen, null));
-        return PendingIntent.getActivity(context, 0, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     /**
@@ -140,6 +145,7 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
         channel = new MethodChannel(binding.getBinaryMessenger(), "alchemy/surfaces");
         channel.setMethodCallHandler(this);
         phoneMusic = new PhoneMusic(context, binding.getBinaryMessenger());
+        sound = new Sound(context, binding.getBinaryMessenger());
         // Replaced by "alchemy.playback": a channel cannot be renamed
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.getSystemService(NotificationManager.class)
@@ -151,6 +157,7 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
     public void onDetachedFromEngine(FlutterPluginBinding binding) {
         channel.setMethodCallHandler(null);
         phoneMusic.dispose();
+        sound.dispose();
         if (running == this) running = null;
         if (!isReady) return;
         isReady = false;
@@ -202,10 +209,11 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
                 result.success(null);
                 break;
             case "startServer":
-                if (context instanceof SurfacesHost) {
-                    ((SurfacesHost) context).startServer();
+                try {
+                    result.success(((SurfacesHost) context).startServer());
+                } catch (IOException | ClassCastException e) {
+                    result.error("SERVER", String.valueOf(e), null);
                 }
-                result.success(null);
                 break;
             case "addWidget":
                 result.success(addWidget("shortcuts".equals(call.arguments)

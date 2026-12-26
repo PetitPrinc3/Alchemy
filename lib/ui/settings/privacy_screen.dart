@@ -148,7 +148,7 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
             if (settings.showLyrics) ('LRCLIB', 'The lyrics of what plays.'),
             (
               'Apple Podcasts',
-              'What you search, unless you only look for music. The episodes come from who makes them.',
+              'The podcasts that you search and that YouTube does not have. Their episodes come from who makes them.',
             ),
             ('Deezer, Spotify', 'Only when you give the link of a playlist.'),
             if (alerts.shows.isNotEmpty)

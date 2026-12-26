@@ -692,6 +692,15 @@ String formatSize(int bytes) {
       '${letters[unit]}${isFrench ? 'o' : 'B'}';
 }
 
+/// "1.5", or "1,5": one digit after the point at most
+String formatNumber(double value) {
+  final String number = value.toStringAsFixed(1).replaceFirst('.0', '');
+  // The other languages with a comma are not told apart for the sizes either
+  return I18n.locale.languageCode == 'fr'
+      ? number.replaceAll('.', ',')
+      : number;
+}
+
 /// Round button with one sign, beside a field or on a card.
 class CircleButton extends StatelessWidget {
   final IconData icon;
@@ -1045,6 +1054,59 @@ class SearchField extends StatelessWidget {
         );
 }
 
+/// One of several choices, seen all at once.
+class ChoicePill extends StatelessWidget {
+  final String label;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  /// On a sheet, which has the color of the pills
+  final bool isOnSurface;
+  const ChoicePill(
+    this.label, {
+    required this.isSelected,
+    required this.onTap,
+    this.isOnSurface = false,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final AlchemyPalette palette = AlchemyPalette.of(context);
+    return Semantics(
+      selected: isSelected,
+      button: true,
+      child: Material(
+        color: isSelected
+            ? palette.text
+            : isOnSurface
+                ? palette.raised
+                : palette.surface,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: 17),
+            child: Center(
+              widthFactor: 1,
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: isSelected ? palette.background : palette.text,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Filters, one tap each. Scrolls when there are many.
 class ChipRow<T> extends StatelessWidget {
   final Map<T, String> labels;
@@ -1058,49 +1120,24 @@ class ChipRow<T> extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final AlchemyPalette palette = AlchemyPalette.of(context);
-    return SizedBox(
-      height: 44,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: pageMargin),
-        children: [
-          for (final MapEntry(key: value, value: label) in labels.entries)
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: Semantics(
-                selected: value == selected,
-                button: true,
-                child: Material(
-                  color: value == selected ? palette.text : palette.surface,
-                  shape: const StadiumBorder(),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => onSelected(value),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 17),
-                      child: Center(
-                        child: Text(
-                          label,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w600,
-                            color: value == selected
-                                ? palette.background
-                                : palette.text,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+  Widget build(BuildContext context) => SizedBox(
+        height: 44,
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: pageMargin),
+          children: [
+            for (final MapEntry(key: value, value: label) in labels.entries)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoicePill(
+                  label,
+                  isSelected: value == selected,
+                  onTap: () => onSelected(value),
                 ),
               ),
-            ),
-        ],
-      ),
-    );
-  }
+          ],
+        ),
+      );
 }
 
 /// Thin strip at the top of the app while it is offline: why, and what to do.

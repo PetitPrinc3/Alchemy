@@ -11,8 +11,12 @@ class QueueOrder extends DefaultShuffleOrder {
   void move(int from, int to) {
     final List<int> next = List.of(indices);
     next.insert(to, next.removeAt(from));
-    _next = next;
+    take(next);
   }
+
+  /// Prepares this order, to apply instead of a random one the next time that the
+  /// player shuffles. It also does when it loads a queue.
+  void take(List<int> order) => _next = List.of(order);
 
   @override
   void shuffle({int? initialIndex}) {

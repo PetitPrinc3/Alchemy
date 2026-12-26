@@ -26,7 +26,10 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 import io.github.petitprinc3.alchemy.surfaces.SurfacesPlugin;
 
@@ -55,8 +58,9 @@ public final class EpisodeCheck extends JobService {
     }
 
     /**
-     * @param json {@code {hours, wifi, agent, shows: [{id, name, feed, image, last}]}}, where
-     *             {@code last} is the date of the last episode that the user could see in the app
+     * @param json {@code {hours, wifi, agent, shows: [{id, name, feed, image, last, seen}]}}, where
+     *             {@code last} is the date of the last episode that the user could see in the app,
+     *             and {@code seen} the last ones of a podcast of YouTube, which has no exact dates
      */
     static void configure(Context context, String json) throws JSONException {
         JSONObject wanted = new JSONObject(json);
@@ -70,7 +74,7 @@ public final class EpisodeCheck extends JobService {
                 JSONObject state = known.optJSONObject(id);
                 if (state == null) state = new JSONObject();
                 long last = Math.max(state.optLong("last"), show.optLong("last"));
-                kept.put(id, state.put("last", last));
+                kept.put(id, state.put("last", last).put("seen", show.optJSONArray("seen")));
             }
             memory(context).edit()
                     .putString("wanted", json)
@@ -159,6 +163,7 @@ public final class EpisodeCheck extends JobService {
 
     private static int check(Context context, JSONObject show, String agent, int most)
             throws IOException, JSONException {
+        if (isPlaylist(show)) return checkPlaylist(context, show, agent, most);
         String id = show.getString("id");
         JSONObject state = known(context).optJSONObject(id);
         if (state == null) state = new JSONObject();
@@ -208,6 +213,65 @@ public final class EpisodeCheck extends JobService {
         }
     }
 
+    // ---- Podcasts of YouTube ----
+
+    /** More would be a waste: only the last ones can be new. */
+    private static final int MOST_KNOWN = 1000;
+
+    private static boolean isPlaylist(JSONObject show) {
+        return show.optString("feed").startsWith("https://www.youtube.com/playlist?");
+    }
+
+    /** New is what was not on the list the last time: dates are only "3 days ago" there. */
+    private static int checkPlaylist(Context context, JSONObject show, String agent, int most)
+            throws IOException, JSONException {
+        String id = show.getString("id");
+        List<FeedReader.Episode> episodes = MusicSource.episodes(show.getString("feed"));
+        Set<String> known = rememberList(context, id, episodes);
+        // The first time, or removed meanwhile
+        if (known == null) return 0;
+        int told = 0;
+        Bitmap cover = null;
+        for (FeedReader.Episode episode : episodes) {
+            if (told == Math.min(MOST_OF_A_SHOW, most)) break;
+            if (known.contains(episode.id(id))) continue;
+            if (told == 0) cover = cover(show.optString("image"), agent);
+            tell(context, show, episode, cover);
+            told++;
+        }
+        return told;
+    }
+
+    /** Gives the episodes known until now, or null if these are the first ones. */
+    private static Set<String> rememberList(Context context, String id,
+            List<FeedReader.Episode> episodes) throws JSONException {
+        synchronized (EpisodeCheck.class) {
+            JSONObject known = known(context);
+            JSONObject state = known.optJSONObject(id);
+            if (state == null || episodes.isEmpty()) return null;
+            JSONArray before = state.optJSONArray("listed");
+            // An answer can be cut short: what is not in it is not forgotten
+            Set<String> listed = new LinkedHashSet<>();
+            for (FeedReader.Episode episode : episodes) listed.add(episode.id(id));
+            addAll(listed, before);
+            JSONArray kept = new JSONArray();
+            for (String episode : listed) {
+                if (kept.length() < MOST_KNOWN) kept.put(episode);
+            }
+            state.put("listed", kept);
+            memory(context).edit().putString("known", known.toString()).apply();
+            if (before == null) return null;
+            Set<String> seen = new HashSet<>();
+            addAll(seen, before);
+            addAll(seen, state.optJSONArray("seen"));
+            return seen;
+        }
+    }
+
+    private static void addAll(Set<String> to, JSONArray from) {
+        for (int i = 0; from != null && i < from.length(); i++) to.add(from.optString(i));
+    }
+
     /** Follows the redirections from http to https, which Android does not. */
     private static HttpURLConnection open(String address, String agent, String etag,
             String modified) throws IOException {
@@ -246,10 +310,14 @@ public final class EpisodeCheck extends JobService {
             JSONObject show = shows.getJSONObject(i);
             HttpURLConnection connection = null;
             try {
-                connection = open(show.getString("feed"), agent, "", "");
                 List<FeedReader.Episode> episodes;
-                try (InputStream feed = connection.getInputStream()) {
-                    episodes = FeedReader.readSince(feed, 0);
+                if (isPlaylist(show)) {
+                    episodes = MusicSource.episodes(show.getString("feed"));
+                } else {
+                    connection = open(show.getString("feed"), agent, "", "");
+                    try (InputStream feed = connection.getInputStream()) {
+                        episodes = FeedReader.readSince(feed, 0);
+                    }
                 }
                 if (episodes.isEmpty()) continue;
                 tell(context, show, episodes.get(0), cover(show.optString("image"), agent));
