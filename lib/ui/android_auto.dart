@@ -29,7 +29,7 @@ class AndroidAuto {
 
   AudioPlayerHandler get _player => GetIt.I<AudioPlayerHandler>();
 
-  String _package = 'ceci.nest.pas.une.pipe';
+  String _package = 'definitely.not.refreezer';
 
   /// Get media items for parent id
   Future<List<MediaItem>> getScreen(String parentId) async {

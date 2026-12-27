@@ -47,10 +47,10 @@ android {
     defaultConfig {
         // You can update the following values to match your application needs.
         // For more information, see: https://docs.flutter.dev/deployment/android#reviewing-the-gradle-build-configuration.
-        // The name of the app for Android. Version 2 was "definitely.not.deezer": this one plays
-        // from YouTube the way NewPipe does, and is not a pipe either. With another name, it
-        // would be another app, which starts with an empty library.
-        applicationId "ceci.nest.pas.une.pipe"
+        // The name of the app for Android. Version 2 was "definitely.not.deezer", and this one is
+        // definitely not the app that Alchemy comes from either. With another name, it would be
+        // another app, which starts with an empty library.
+        applicationId "definitely.not.refreezer"
         minSdk flutter.minSdkVersion
         targetSdk 35
         versionCode flutterVersionCode.toInteger()

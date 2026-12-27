@@ -90,7 +90,7 @@ The app looks for the latest release of the repository once a day, and compares 
 
 ## The name of the app for Android
 
-Android knows version 3 as `ceci.nest.pas.une.pipe`, and version 2 as `definitely.not.deezer`: both can be installed side by side. It is `applicationId` in `android/app/build.gradle`, the only place to change it. Do it before you start to use the app: under another name it is another app, with an empty library. *Settings > Copy and transfer* moves what you have from one to the other.
+Android knows version 3 as `definitely.not.refreezer`, and version 2 as `definitely.not.deezer`: both can be installed side by side. It is `applicationId` in `android/app/build.gradle`, the only place to change it. Do it before you start to use the app: under another name it is another app, with an empty library. *Settings > Copy and transfer* moves what you have from one to the other.
 
 ## How the project is organized
 
