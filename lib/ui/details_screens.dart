@@ -17,6 +17,7 @@ import '../api/music_library.dart';
 import '../api/music_links.dart';
 import '../api/offline_library.dart';
 import '../api/phone_library.dart';
+import '../api/playlist_cover.dart';
 import '../api/user_library.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
@@ -534,19 +535,22 @@ class _PlaylistDetailsState extends State<PlaylistDetails>
     }
   }
 
-  /// The first track gives its cover to a playlist, once it is found.
+  /// The tracks give their covers to a playlist of the user, as they are found.
   ImageDetails? get _image {
     final ImageDetails? image = _playlist.image ?? widget.playlist.image;
-    final Track? first = _playlist.tracks?.firstOrNull;
-    return image?.full != null || first == null
-        ? image
-        : waiting.now(first).image;
+    return _isMine || image?.full == null
+        ? coverOf(_playlist.tracks ?? const [], now: waiting.now) ??
+            image
+        : image;
   }
 
   String? _shownImage;
 
+  static String? _keyOf(ImageDetails? image) =>
+      (image?.parts ?? [?image]).map((part) => part.full).join(' ');
+
   void _onFound() {
-    if (_image?.full != _shownImage) setState(() {});
+    if (_keyOf(_image) != _shownImage) setState(() {});
   }
 
   @override
@@ -592,9 +596,10 @@ class _PlaylistDetailsState extends State<PlaylistDetails>
   Widget build(BuildContext context) {
     final Playlist playlist = _playlist;
     final List<Track> shown = _shown;
-    _shownImage = _image?.full;
+    final ImageDetails? image = _image;
+    _shownImage = _keyOf(image);
     return DetailPage(
-      image: _image,
+      image: image,
       cover: _isMade
           ? (size) => MadeCover(widget.playlist.id!, size: size)
           : null,

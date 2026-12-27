@@ -36,4 +36,6 @@ dependencies {
     implementation "com.github.MetrolistGroup.innertubex:innertubex:$innerTubeXVersion"
     // At least this version: android/build.gradle takes the one of InnerTubeX
     implementation 'io.ktor:ktor-client-okhttp:3.6.2'
+    implementation 'io.ktor:ktor-client-content-negotiation:3.6.2'
+    implementation 'io.ktor:ktor-serialization-kotlinx-json:3.6.2'
 }

@@ -19,4 +19,13 @@ public interface SurfacesHost {
      * @param video where its audio comes from
      */
     Double loudness(String id, String video);
+
+    /**
+     * Why YouTube does not give the audio of a video, in a word, or null if it does. Waits for the
+     * network: not for the main thread.
+     */
+    String refusal(String video);
+
+    /** Asks again where to read a track that is refused, the next time it is played. */
+    void forgetOther(String id);
 }

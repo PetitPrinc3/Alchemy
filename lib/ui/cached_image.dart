@@ -229,6 +229,17 @@ class CachedImage extends StatelessWidget {
     );
   }
 
+  /// Ready to be drawn, before it is on screen. A failure says nothing: another
+  /// image takes its place.
+  Future<void> load(BuildContext context) => precacheImage(
+        ResizeImage(
+          imagesDatabase.getProvider(url),
+          width: _decodeWidth(context),
+        ),
+        context,
+        onError: (_, _) {},
+      );
+
   Widget _fallback(int decodeWidth, {bool full = true}) => Image.asset(
         url.contains('artist')
             ? (full ? 'assets/artist.jpg' : 'assets/artist_thumb.jpg')

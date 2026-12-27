@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../api/cache.dart';
 import '../../api/catalog.dart';
 import '../../api/listening.dart';
+import '../../api/version_finder.dart';
 import '../../fonts/line_icons.dart';
 import '../../service/alerts.dart';
 import '../../settings.dart';
@@ -145,6 +146,11 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
               'YouTube Music',
               'What you search, open and play. No account, and a new visitor every three hours.',
             ),
+            if (usesGoogleAccount)
+              (
+                'Google',
+                'Your account, for the tracks with an age limit: YouTube knows which ones you play. They are listed in the settings, with the refused tracks.',
+              ),
             if (settings.showLyrics) ('LRCLIB', 'The lyrics of what plays.'),
             (
               'Apple Podcasts',

@@ -23,7 +23,8 @@ final class TrackAudio extends InputStream {
         this.quality = quality;
         TrackStart known = TrackStart.of(id, quality);
         if (known == null || !known.has(first)) {
-            remote = new RemoteAudio(id, quality, first, last);
+            remote = new RemoteAudio(id, quality, first, last,
+                    RemoteAudio.Patience.PLAYER);
             known = TrackStart.keep(id, quality, remote.audio(), remote.total());
         }
         start = known;
@@ -67,7 +68,8 @@ final class TrackAudio extends InputStream {
 
     private void open() throws IOException {
         try {
-            remote = new RemoteAudio(id, quality, position, end);
+            remote = new RemoteAudio(id, quality, position, end,
+                    RemoteAudio.Patience.PLAYER);
         } catch (MusicSource.Unavailable e) {
             throw new IOException(e);
         }

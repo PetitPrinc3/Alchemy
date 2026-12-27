@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:logging/logging.dart';
 
@@ -20,7 +22,11 @@ Future<void> chooseVersion(BuildContext context, Track track) =>
 
 class VersionsScreen extends StatefulWidget {
   final Track track;
-  const VersionsScreen(this.track, {super.key});
+
+  /// What to do with the choice. By default, it takes the place of the track in
+  /// the library.
+  final Future<void> Function(Track found)? onChosen;
+  const VersionsScreen(this.track, {this.onChosen, super.key});
 
   @override
   State<VersionsScreen> createState() => _VersionsScreenState();
@@ -65,6 +71,8 @@ class _VersionsScreenState extends State<VersionsScreen> {
       final Map<String?, Track> found = {
         for (final Track t in [...songs, ...all.whereType<Track>()]) t.id: t,
       };
+      // The one that YouTube refuses is no choice
+      if (widget.onChosen != null) found.remove(widget.track.id);
       setState(() => _found = found.values.toList());
     } catch (e) {
       Logger.root.info('Versions not loaded: $e');
@@ -74,6 +82,12 @@ class _VersionsScreenState extends State<VersionsScreen> {
 
   void _choose(Track found) {
     final String id = widget.track.id!;
+    if (widget.onChosen case final Future<void> Function(Track) choose) {
+      unawaited(choose(found));
+      toast('This version plays from now on'.i18n);
+      Navigator.of(context).pop();
+      return;
+    }
     Waiting.owns(id) ? waiting.choose(id, found) : userLibrary.swap(id, found);
     toast('%s is in your library'.i18n.replaceFirst('%s', found.title ?? ''));
     Navigator.of(context).pop();

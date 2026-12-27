@@ -2,14 +2,9 @@ package io.github.petitprinc3.alchemy.surfaces;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
-import android.graphics.BitmapShader;
 import android.graphics.Canvas;
-import android.graphics.ComposeShader;
-import android.graphics.LinearGradient;
 import android.graphics.Matrix;
 import android.graphics.Paint;
-import android.graphics.PorterDuff;
-import android.graphics.Shader;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSession;
@@ -30,9 +25,9 @@ import java.util.concurrent.Executors;
  * The card of the player, in the notifications and on the lock screen.
  *
  * <p>Since Android 13, the system draws it alone: an app no longer chooses its layout nor its
- * colors, both come from the artwork. So the artwork made for it is not the bare cover but a scene
- * of its size: the flask on the left, under the text, the cover on the right, and the liquid. The
- * system then takes its colors, buttons included, from the ones of the app.
+ * colors, both come from the artwork, that it cuts to a wide strip. So the artwork made for it has
+ * the size of the card, for the cover to be seen: see {@link CardArt}. Without a cover, the card is
+ * filled with the liquid of the app.
  *
  * <p>Only this card reads {@code METADATA_KEY_ART} first. The cover itself stays where the car, a
  * watch or a speaker look for it.
@@ -143,35 +138,35 @@ final class MediaCard {
 
     private static Bitmap paint(String cover, int glass, int liquid) {
         Bitmap source = cover == null ? null : decode(cover);
+        if (source != null) {
+            int side = CardArt.sideFor(HEIGHT);
+            int[] colors = squareOf(source, side);
+            return Bitmap.createBitmap(CardArt.compose(colors, side, WIDTH, HEIGHT),
+                    WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
+        }
         Bitmap scene = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(scene);
         // Between the two colors, for the system to find them in its buttons
         int base = WaveRenderer.mix(glass, liquid, 0.3f);
         canvas.drawColor(base);
-        if (source != null) paintCover(canvas, source);
-        // The liquid, over the foot of the cover. Without one, there is more of it
-        new WaveRenderer().pour(canvas, WIDTH, HEIGHT, source == null ? 0.5f : 0.3f,
-                source == null ? 16 : 9, 330, 1.1f, base, liquid);
+        new WaveRenderer().pour(canvas, WIDTH, HEIGHT, 0.5f, 16, 330, 1.1f, base, liquid);
         return scene;
     }
 
-    /** As high as the card, on the right. It comes out of the flask. */
-    private static void paintCover(Canvas canvas, Bitmap source) {
-        BitmapShader image =
-                new BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+    /** The middle of the image, when it is not a square. */
+    private static int[] squareOf(Bitmap source, int side) {
         float scale = Math.max(
-                (float) HEIGHT / source.getHeight(), (float) HEIGHT / source.getWidth());
-        float left = WIDTH - HEIGHT;
+                (float) side / source.getHeight(), (float) side / source.getWidth());
         Matrix place = new Matrix();
         place.setScale(scale, scale);
-        place.postTranslate(left + (HEIGHT - source.getWidth() * scale) / 2,
-                (HEIGHT - source.getHeight() * scale) / 2);
-        image.setLocalMatrix(place);
-        LinearGradient fade = new LinearGradient(left, 0, left + HEIGHT * 0.62f, 0,
-                0x00FFFFFF, 0xFFFFFFFF, Shader.TileMode.CLAMP);
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        paint.setShader(new ComposeShader(fade, image, PorterDuff.Mode.SRC_IN));
-        canvas.drawRect(left, 0, WIDTH, HEIGHT, paint);
+        place.postTranslate((side - source.getWidth() * scale) / 2,
+                (side - source.getHeight() * scale) / 2);
+        Bitmap square = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888);
+        new Canvas(square).drawBitmap(source, place, new Paint(Paint.FILTER_BITMAP_FLAG));
+        int[] colors = new int[side * side];
+        square.getPixels(colors, 0, side, 0, 0, side, side);
+        square.recycle();
+        return colors;
     }
 
     private static Bitmap decode(String path) {
@@ -181,7 +176,7 @@ final class MediaCard {
         options.inJustDecodeBounds = false;
         options.inSampleSize = 1;
         while (Math.min(options.outWidth, options.outHeight) / (options.inSampleSize * 2)
-                >= HEIGHT) {
+                >= CardArt.sideFor(HEIGHT)) {
             options.inSampleSize *= 2;
         }
         return BitmapFactory.decodeFile(path, options);

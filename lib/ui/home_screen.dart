@@ -19,7 +19,6 @@ import '../settings.dart';
 import '../startup.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
-import 'cached_image.dart';
 import 'components.dart';
 import 'details_screens.dart';
 import 'downloaded_screen.dart';
@@ -386,10 +385,10 @@ class _QuickAccess extends StatelessWidget {
             Playlist(:final String id) when MadeLists.owns(id) =>
               MadeCover(id, size: 56, radius: 0),
             Playlist() =>
-              CoverOf(item, builder: (context, image) => _cover(image)),
-            Album(:final image) => _cover(image),
-            Artist(:final image) => _cover(image),
-            _ => _cover(null),
+              CoverOf(item, builder: _cover),
+            Album(:final image) => _cover(context, image),
+            Artist(:final image) => _cover(context, image),
+            _ => _cover(context, null),
           },
           onTap: () => openItem(context, item),
           onHold: () => switch (item) {
@@ -425,8 +424,8 @@ class _QuickAccess extends StatelessWidget {
     );
   }
 
-  static Widget _cover(ImageDetails? image) =>
-      CachedImage(url: image?.thumb ?? '', width: 56, height: 56);
+  static Widget _cover(BuildContext context, ImageDetails? image) =>
+      Cover.pictureOf(context, image, 56);
 
   Widget _tile(
     BuildContext context, {

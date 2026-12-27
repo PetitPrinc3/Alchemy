@@ -44,7 +44,7 @@ class LogoPainter extends CustomPainter {
   static const Color _liquid = Color(0xFF33A4E0);
 
   /// Traced on the original drawing, on a grid where the flask is 1000 high
-  static final Path _flask = Path()
+  static final Path flask = Path()
     ..moveTo(211, 0)
     ..lineTo(559, 0)
     ..lineTo(559, 46)
@@ -86,14 +86,14 @@ class LogoPainter extends CustomPainter {
 
     canvas
       ..drawPath(
-        _flask,
+        flask,
         Paint()
           ..color = _outline
           ..style = PaintingStyle.stroke
           ..strokeJoin = StrokeJoin.round
           ..strokeWidth = _line * 2,
       )
-      ..drawPath(_flask, Paint()..color = _glass);
+      ..drawPath(flask, Paint()..color = _glass);
 
     final double time = phase?.value ?? 0;
     final double surface = 1000 - level * 1000;
@@ -112,11 +112,11 @@ class LogoPainter extends CustomPainter {
       ..close();
     canvas
       ..save()
-      ..clipPath(_flask)
+      ..clipPath(flask)
       ..drawPath(wave, Paint()..color = _liquid)
       // A rim of glass stays around the liquid
       ..drawPath(
-        _flask,
+        flask,
         Paint()
           ..color = _glass
           ..style = PaintingStyle.stroke

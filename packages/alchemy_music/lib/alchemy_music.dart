@@ -57,3 +57,64 @@ abstract final class InnerTubeX {
     }
   }
 }
+
+/// Where the Google account of the user stands.
+class AccountState {
+  const AccountState({this.isSignedIn = false, this.name, this.problem});
+
+  final bool isSignedIn;
+  final String? name;
+
+  /// Why YouTube no longer takes it, or null: `signedOut` or `unverified`
+  final String? problem;
+}
+
+/// The Google account of the user, for the tracks that YouTube only gives to
+/// adults. Its session stays on the side of Android: see GoogleAccount.kt.
+abstract final class AccountChannel {
+  static const MethodChannel _channel = MethodChannel('alchemy/account');
+
+  static Future<AccountState> _state(String method, [Object? about]) async {
+    final Map<String, Object?>? state =
+        await _channel.invokeMapMethod<String, Object?>(method, about);
+    return AccountState(
+      isSignedIn: state?['isSignedIn'] == true,
+      name: state?['name'] as String?,
+      problem: state?['problem'] as String?,
+    );
+  }
+
+  static Future<AccountState> state() => _state('state');
+
+  /// Whether to call it when YouTube refuses a track because of its age limit.
+  static Future<AccountState> use(bool value) => _state('use', value);
+
+  static Future<AccountState> signOut() => _state('signOut');
+
+  /// Opens the page of Google. Null once it is done, or `cancelled`, `noPage` if
+  /// this phone cannot show it, `notKept` if the session could not be saved.
+  static Future<String?> signIn({
+    required String title,
+    required String close,
+    required String wait,
+    required int background,
+    required int text,
+    required int secondary,
+    required int accent,
+    required bool isDark,
+  }) =>
+      _channel.invokeMethod<String>('signIn', {
+        'title': title,
+        'close': close,
+        'wait': wait,
+        'background': background,
+        'text': text,
+        'secondary': secondary,
+        'accent': accent,
+        'isDark': isDark,
+      });
+
+  /// Why YouTube does not give [video] to this account, or null if it does.
+  static Future<String?> check(String video) =>
+      _channel.invokeMethod<String>('check', video);
+}

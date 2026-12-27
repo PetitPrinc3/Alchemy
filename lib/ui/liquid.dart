@@ -498,6 +498,60 @@ class RipplePainter extends CustomPainter {
   bool shouldRepaint(RipplePainter old) => old.isDragging != isDragging;
 }
 
+/// The row of the playing track, in a list: it fills up with the music, as the
+/// player does.
+class PlayingRowPainter extends CustomPainter {
+  PlayingRowPainter({required this.clock, required this.color})
+      : super(repaint: clock);
+
+  final PlaybackClock clock;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final RRect outline = RRect.fromRectAndRadius(
+      Rect.fromLTRB(8, 1, size.width - 8, size.height - 1),
+      const Radius.circular(20),
+    );
+    final Paint paint = Paint()..color = color.withValues(alpha: 0.1);
+    canvas
+      ..save()
+      ..clipRRect(outline)
+      ..drawRRect(outline, paint);
+    // Some from the start: a row that is still empty has to move as well. Never
+    // behind the title, which has the same color.
+    final double surface = size.height * (0.84 - 0.3 * clock.level);
+    // Flatter once paused
+    final double height = 1.2 + 3 * clock.ripple;
+    for (final (double alpha, double lift, double length, int way) in const [
+      (0.1, 5, 150, -1),
+      (0.2, 0, 112, 1),
+    ]) {
+      final Path liquid = Path()..moveTo(0, size.height);
+      final double swell = clock.phase * 1.7 * way;
+      for (double x = 0; x <= size.width + 4; x += 4) {
+        final double q = x / length * 2 * pi;
+        liquid.lineTo(
+          x,
+          surface -
+              lift +
+              height *
+                  (0.72 * sin(q + swell * 1.15) +
+                      0.28 * sin(q * 1.7 - swell * 0.8)),
+        );
+      }
+      liquid
+        ..lineTo(size.width + 4, size.height)
+        ..close();
+      canvas.drawPath(liquid, paint..color = color.withValues(alpha: alpha));
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(PlayingRowPainter old) => old.color != color;
+}
+
 /// The bottom of the screen: tabs, on a panel with round shoulders which also
 /// carries the mini bar. The size is shared with the player, drawn above.
 abstract final class BottomPanel {

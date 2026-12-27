@@ -17,6 +17,7 @@ import android.os.Looper;
 import android.provider.MediaStore;
 
 import java.io.IOException;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -59,11 +60,31 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
      * @throws IOException if nobody can tell now
      */
     public static String findTrack(String id) throws IOException {
+        return ask("find", id);
+    }
+
+    /**
+     * Asks the app for another video of a track that YouTube refuses. Waits for the answer, like
+     * {@link #findTrack}.
+     *
+     * @param reason  why, see {@link SurfacesHost#refusal}
+     * @param refused the last one it gave, if it is refused as well, or null
+     * @return null if there is none
+     */
+    public static String findOther(String id, String reason, String refused) throws IOException {
+        Map<String, Object> about = new HashMap<>();
+        about.put("id", id);
+        about.put("reason", reason);
+        about.put("refused", refused);
+        return ask("findOther", about);
+    }
+
+    private static String ask(String method, Object about) throws IOException {
         SurfacesPlugin plugin = running;
         if (plugin == null) throw new IOException("The app is not ready");
         CompletableFuture<String> answer = new CompletableFuture<>();
         new Handler(Looper.getMainLooper()).post(() ->
-                plugin.channel.invokeMethod("find", id, new MethodChannel.Result() {
+                plugin.channel.invokeMethod(method, about, new MethodChannel.Result() {
                     @Override
                     public void success(Object found) {
                         answer.complete((String) found);
@@ -215,6 +236,13 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
                     result.error("SERVER", String.valueOf(e), null);
                 }
                 break;
+            case "refusal":
+                refusal((String) call.arguments, result);
+                break;
+            case "forgetOther":
+                ((SurfacesHost) context).forgetOther((String) call.arguments);
+                result.success(null);
+                break;
             case "addWidget":
                 result.success(addWidget("shortcuts".equals(call.arguments)
                         ? ShortcutsWidget.class : PlayerWidget.class));
@@ -232,6 +260,14 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
             default:
                 result.notImplemented();
         }
+    }
+
+    private void refusal(String video, MethodChannel.Result result) {
+        Handler main = new Handler(Looper.getMainLooper());
+        new Thread(() -> {
+            String reason = ((SurfacesHost) context).refusal(video);
+            main.post(() -> result.success(reason));
+        }, "refusal").start();
     }
 
     private boolean addWidget(Class<?> widget) {

@@ -4,12 +4,15 @@ import 'package:flutter/material.dart';
 
 import '../api/definitions.dart';
 import '../api/download.dart';
+import '../api/other_versions.dart';
+import '../api/version_finder.dart';
 import '../fonts/line_icons.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
 import 'components.dart';
 import 'elements.dart';
 import 'log_screen.dart';
+import 'refused.dart';
 import 'theme.dart';
 import 'tiles.dart';
 
@@ -210,10 +213,35 @@ class DownloadTile extends StatelessWidget {
         DownloadState.DOWNLOADING =>
           '${formatSize(download.received)} / ${formatSize(download.size)}',
         DownloadState.POST => 'Post processing...'.i18n,
-        DownloadState.UNAVAILABLE => 'No longer available'.i18n,
-        DownloadState.ERROR => 'Failed'.i18n,
-        _ => download.isPrivate ? 'Offline'.i18n : 'External'.i18n,
+        DownloadState.UNAVAILABLE => refusalName(download.reason),
+        DownloadState.ERROR => download.reason == 'blocked'
+            ? 'YouTube refuses this network for now'.i18n
+            : 'Failed'.i18n,
+        _ => [
+            download.isPrivate ? 'Offline'.i18n : 'External'.i18n,
+            if (download.isReplaced) 'other version'.i18n,
+          ].join(', '),
       };
+
+  void _open(BuildContext context) {
+    final Refused? known = otherVersions.about(download.trackId);
+    if (known != null || OtherVersions.canHelp(download.reason)) {
+      showRefused(
+        context,
+        known ??
+            Refused(
+              original: Track(
+                id: download.trackId,
+                title: download.title,
+                image: ImageDetails(fullUrl: download.image),
+              ),
+              reason: download.reason,
+            ),
+      );
+    } else {
+      push(context, const DownloadLogViewer());
+    }
+  }
 
   Future<void> _remove(BuildContext context) async {
     final bool isSure = await confirm(
@@ -229,13 +257,14 @@ class DownloadTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool hasFailed = download.state == DownloadState.ERROR ||
-        download.state == DownloadState.UNAVAILABLE;
     return MediaRow(
       image: ImageDetails(fullUrl: download.image),
       title: download.title ?? '',
       subtitle: _subtitle,
-      onTap: hasFailed ? () => push(context, const DownloadLogViewer()) : null,
+      badges: [if (download.isReplaced) const OtherVersionIcon()],
+      onTap: download.hasFailed || download.isReplaced
+          ? () => _open(context)
+          : null,
       onHold: _isActive ? null : () => _remove(context),
       trailing: SizedBox.square(
         dimension: 48,

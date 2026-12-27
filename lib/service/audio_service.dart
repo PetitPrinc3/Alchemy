@@ -1218,6 +1218,9 @@ class AudioPlayerHandler extends BaseAudioHandler
   bool _isRecovering = false;
   int _failures = 0;
 
+  /// Called with a track that could not be played, and why.
+  void Function(Track track, String reason)? onRefused;
+
   /// A track could not be played. The player alone would just stop there.
   Future<void> _onPlaybackError(PlayerException error) async {
     final MediaItem? item = queue.value
@@ -1256,6 +1259,13 @@ class AudioPlayerHandler extends BaseAudioHandler
         'country' => 'Not available in your country'.i18n,
         'age' => 'YouTube asks for an account, because of the age limit'.i18n,
         'paid' => 'Only for those who pay for it'.i18n,
+        'signedOut' =>
+          'Sign in again to your Google account, in the settings'.i18n,
+        'unverified' =>
+          'YouTube does not know the age of your Google account'.i18n,
+        'account' => 'YouTube refuses it, even with your account'.i18n,
+        'unread' =>
+          'Your account is fine, but its sound could not be read'.i18n,
         'blocked' =>
           'YouTube refuses this network for now. Try another one, or later.'
               .i18n,
@@ -1291,6 +1301,10 @@ class AudioPlayerHandler extends BaseAudioHandler
       }
       for (int i = failed + 1; i < items.length && next == null; i++) {
         if (musicLibrary.isPlayable(items[i].id)) next = i;
+      }
+      if (reason != null) {
+        onRefused?.call(
+            waiting.now(Track.fromMediaItem(items[failed])), reason);
       }
       final String message =
           "'%s' can't be played".i18n.replaceFirst('%s', items[failed].title);

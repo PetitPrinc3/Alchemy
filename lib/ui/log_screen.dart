@@ -112,9 +112,10 @@ class _LogViewerState extends State<_LogViewer> {
                   // The latest lines are the ones that matter
                   reverse: true,
                   padding: const EdgeInsets.all(pageMargin),
-                  itemCount: lines.length,
+                  itemCount: lines.length + 1,
                   itemBuilder: (context, i) {
-                    final String line = lines[lines.length - 1 - i];
+                    if (i == 0) return const MiniBarSpace();
+                    final String line = lines[lines.length - i];
                     return Padding(
                       padding: const EdgeInsets.symmetric(vertical: 4),
                       child: SelectableText(

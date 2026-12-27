@@ -27,6 +27,7 @@ import 'podcast_news.dart';
 import 'scrobbles.dart';
 import 'tastes.dart';
 import 'user_library.dart';
+import 'version_finder.dart';
 import 'waiting.dart';
 
 final MusicLibrary musicLibrary = MusicLibrary();
@@ -68,6 +69,7 @@ class MusicLibrary extends ChangeNotifier {
     }));
     await podcastNews.open(JsonFile(p.join(folder, 'podcasts.json')));
     await clipSongs.open();
+    await otherVersions.open(JsonFile(p.join(folder, 'refused.json')));
     scrobbles = Scrobbles(JsonFile(p.join(folder, 'scrobbles.json')));
     await scrobbles.load();
     network.onOnline.addAll([scrobbles.flush, downloadManager.repair]);

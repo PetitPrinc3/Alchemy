@@ -117,6 +117,7 @@ class YouTubeMusic implements MusicPages {
 
   static const Map<MusicFilter, String> _filters = {
     MusicFilter.songs: 'EgWKAQIIAWoMEA4QChADEAQQCRAF',
+    MusicFilter.videos: 'EgWKAQIQAWoMEA4QChADEAQQCRAF',
     MusicFilter.albums: 'EgWKAQIYAWoMEA4QChADEAQQCRAF',
     MusicFilter.artists: 'EgWKAQIgAWoMEA4QChADEAQQCRAF',
     MusicFilter.playlists: 'EgeKAQQoAEABagwQDhAKEAMQBBAJEAU=',

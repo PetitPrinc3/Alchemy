@@ -1,5 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
+import 'dart:math';
+import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,22 +12,27 @@ import '../api/cache.dart';
 import '../api/catalog.dart';
 import '../api/definitions.dart';
 import '../api/download.dart';
+import '../api/recognition.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
+import '../settings.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
+import '../utils/cover_colors.dart';
 import '../utils/service_keys.dart';
-import '../utils/track_match.dart';
+import 'cached_image.dart';
 import 'components.dart';
 import 'elements.dart';
+import 'liquid.dart';
 import 'player_screen.dart';
+import 'ripples.dart';
+import 'settings/keys_screen.dart';
 import 'theme.dart';
 import 'tiles.dart';
-import 'wave.dart';
 
 enum _Step { idle, listening, searching, found }
 
-/// Finds the name of the music around. The liquid rises with what is heard.
+/// Finds the name of the music around.
 class CatcherScreen extends StatefulWidget {
   const CatcherScreen({super.key});
 
@@ -35,25 +41,37 @@ class CatcherScreen extends StatefulWidget {
 }
 
 class _CatcherScreenState extends State<CatcherScreen>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   static const MethodChannel _native =
       MethodChannel('io.github.petitprinc3.alchemy/native');
 
-  late final AnimationController _pulse = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1500),
-  );
   StreamSubscription<dynamic>? _subscription;
+
+  late final Ripples _ripples = Ripples(this);
+
+  /// Of the song that was found
+  late final AnimationController _arrival = AnimationController(
+    vsync: this,
+    duration: Duration(milliseconds: (RipplesPainter.length * 1000).round()),
+  )..addStatusListener(_onArrival);
 
   _Step _step = _Step.idle;
   bool _isHumming = false;
   bool? _isConfigured;
-  double _volume = 0;
 
   /// The recognition told that it is running
   bool _hasStarted = false;
   String? _message;
+
+  /// What can be done about it
+  ({String label, VoidCallback onTap})? _action;
+
+  /// Still there while it leaves
   Track? _track;
+  Color _flood = LiquidColors.plain.liquid;
+
+  /// Loudest sound since it listens. Zero is not a quiet room: it is no sound.
+  double _loudest = 0;
 
   @override
   void initState() {
@@ -65,11 +83,18 @@ class _CatcherScreenState extends State<CatcherScreen>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _ripples.isStill = MediaQuery.disableAnimationsOf(context);
+  }
+
+  @override
   void dispose() {
+    _ripples.dispose();
+    _arrival.dispose();
     _subscription?.cancel();
     if (_step == _Step.listening) _native.invokeMethod<void>('acrCancel');
     _native.invokeMethod<void>('acrRelease');
-    _pulse.dispose();
     super.dispose();
   }
 
@@ -95,28 +120,58 @@ class _CatcherScreenState extends State<CatcherScreen>
     return isDone;
   }
 
-  void _show(_Step step, {String? message, Track? track}) {
+  void _show(
+    _Step step, {
+    String? message,
+    ({String label, VoidCallback onTap})? action,
+    Track? track,
+  }) {
     if (!mounted) return;
     setState(() {
       _step = step;
       _message = message;
-      _track = track;
-      if (step != _Step.listening) _volume = 0;
+      _action = action;
+      if (track != null) _track = track;
     });
-    if (step == _Step.listening || step == _Step.searching) {
-      if (!_pulse.isAnimating) _pulse.repeat();
-    } else {
-      _pulse.reset();
+    _ripples
+      ..volume = 0
+      ..mood = switch (step) {
+        _Step.idle => RippleMood.calm,
+        _Step.listening => RippleMood.listening,
+        _Step.searching => RippleMood.searching,
+        _Step.found => RippleMood.found,
+      };
+    if (step == _Step.found) {
+      _ripples.isStill ? _arrival.value = 1 : _arrival.forward(from: 0);
+    } else if (_arrival.value > 0) {
+      _arrival.animateBack(0, duration: const Duration(milliseconds: 320));
     }
   }
 
-  void _stop([String? message]) => _show(_Step.idle, message: message);
+  void _onArrival(AnimationStatus status) {
+    if (status == AnimationStatus.completed) {
+      _ripples.rest();
+    } else if (status == AnimationStatus.dismissed) {
+      setState(() => _track = null);
+    }
+  }
+
+  bool get _isBusy => _step == _Step.listening || _step == _Step.searching;
+
+  void _stop([
+    String? message,
+    ({String label, VoidCallback onTap})? action,
+  ]) =>
+      _show(_Step.idle, message: message, action: action);
 
   void _onEvent(dynamic event) {
     if (event is! Map || !mounted) return;
     switch (event['eventType']) {
       case 'acrVolume':
-        _volume = ((event['volume'] as num?)?.toDouble() ?? 0).clamp(0, 1);
+        final double volume =
+            ((event['volume'] as num?)?.toDouble() ?? 0).clamp(0, 1);
+        _loudest = max(_loudest, volume);
+        if (_step == _Step.listening) _ripples.volume = volume;
       case 'acrState':
         final dynamic state = event['data'];
         _isConfigured = state?['initialized'] as bool? ?? _isConfigured;
@@ -124,7 +179,7 @@ class _CatcherScreenState extends State<CatcherScreen>
           _hasStarted = true;
         } else if (_step == _Step.listening && _hasStarted) {
           // Ended without an answer
-          _stop('Nothing recognized. Get closer to the sound.'.i18n);
+          _nothing();
         }
       case 'acrResult':
         if (_step == _Step.listening) {
@@ -167,6 +222,7 @@ class _CatcherScreenState extends State<CatcherScreen>
     // Otherwise it would recognize the app
     await GetIt.I<AudioPlayerHandler>().pause();
     _hasStarted = false;
+    _loudest = 0;
     _show(_Step.listening);
     try {
       await _native.invokeMethod<void>('acrStart');
@@ -177,30 +233,89 @@ class _CatcherScreenState extends State<CatcherScreen>
   }
 
   Future<void> _onResult(String? json) async {
+    final Recognition answer = Recognition.read(json);
+    switch (answer) {
+      case Recognized(:final List<HeardSong> songs):
+        await _open(songs);
+      case NothingRecognized():
+        _nothing();
+      case RecognitionFailure():
+        // The only place that says why, whatever the screen makes of it
+        Logger.root.warning('ACRCloud: ${answer.code} ${answer.details}');
+        _fail(answer);
+    }
+  }
+
+  void _nothing() => _loudest > 0
+      ? _stop('Nothing recognized. Get closer to the sound.'.i18n)
+      // Android gives silence, and no error, to an app that may not listen
+      : _fail(const RecognitionFailure(RecognitionProblem.silence));
+
+  void _fail(RecognitionFailure failure) {
+    final RecognitionProblem problem = failure.problem;
+    final String reason = switch (problem) {
+      RecognitionProblem.key =>
+        'ACRCloud refuses the key. Check it, and its secret.'.i18n,
+      RecognitionProblem.limit =>
+        'This ACRCloud account reached its limit, or its trial is over.'.i18n,
+      RecognitionProblem.service =>
+        'ACRCloud does not answer. Check the connection, and the host.'.i18n,
+      RecognitionProblem.microphone =>
+        'The microphone could not be used. Another app may have it.'.i18n,
+      RecognitionProblem.silence =>
+        'The microphone hears nothing. Check that Android lets apps use it.'
+            .i18n,
+      RecognitionProblem.other =>
+        'The recognition did not work. Try again.'.i18n,
+    };
+    _stop(
+      failure.code == null ? reason : '$reason (${failure.code})',
+      problem == RecognitionProblem.key ||
+              problem == RecognitionProblem.limit ||
+              problem == RecognitionProblem.service
+          ? (label: 'My keys'.i18n, onTap: _openKeys)
+          : null,
+    );
+  }
+
+  Future<void> _openKeys() async {
+    await push(context, const AcrCloudKeysScreen());
+    if (!mounted) return;
+    _stop();
+    await _configure();
+  }
+
+  /// Shows the song that was recognized, once it is found on YouTube Music.
+  Future<void> _open(List<HeardSong> songs) async {
     Track? track;
+    bool isThere = true;
     try {
-      final dynamic result = jsonDecode(json ?? '{}');
-      final dynamic metadata =
-          result['status']?['code'] == 0 ? result['metadata'] : null;
-      final dynamic music = (metadata?['music'] as List?)?.firstOrNull;
-      final dynamic humming = (metadata?['humming'] as List?)?.firstOrNull;
-      if (music != null) {
-        // Some answers come with the video
-        final Object? video =
-            music['external_metadata']?['youtube']?['vid'];
-        track = await _find(music) ??
-            (video is String ? await catalog.track(video) : null);
-      } else if (humming != null) {
-        track = await _find(humming);
-      }
+      track = await findHeard(
+        songs,
+        find: catalog.finder.findTrack,
+        load: catalog.track,
+      );
+      isThere = track != null;
     } catch (e) {
       Logger.root.warning('Recognized track not loaded: $e');
     }
     if (!mounted || _step != _Step.searching) return; // Cancelled meanwhile
     if (track == null) {
-      _stop('Nothing recognized. Get closer to the sound.'.i18n);
+      // Its name is what was asked: it is given in any case
+      final HeardSong song = songs.first;
+      final String name = [song.title, if (song.artists.isNotEmpty) song.artists]
+          .join(' – ');
+      _stop(
+        '$name\n${isThere ? 'YouTube Music did not answer.'.i18n : 'Not found on YouTube Music.'.i18n}',
+        (
+          label: 'Copy'.i18n,
+          onTap: () => Clipboard.setData(ClipboardData(text: name)),
+        ),
+      );
       return;
     }
+    await _prepare(track);
+    if (!mounted || _step != _Step.searching) return;
     unawaited(HapticFeedback.mediumImpact());
     _show(_Step.found, track: track);
     cache.recognitionHistory
@@ -209,274 +324,524 @@ class _CatcherScreenState extends State<CatcherScreen>
     await cache.save();
   }
 
-  /// The recognized title, among those of YouTube Music.
-  Future<Track?> _find(dynamic music) async {
-    final String title = music['title'] ?? '';
-    if (title.isEmpty) return null;
-    final int? length = music['duration_ms'] as int?;
-    final MusicMatch? found = await catalog.finder.findTrack(MusicMatch(
-      title: title,
-      artists: [
-        for (final dynamic artist in music['artists'] as List? ?? const [])
-          if (artist['name'] is String) artist['name'] as String,
-      ],
-      duration: length == null ? null : Duration(milliseconds: length),
-    ));
-    return found?.item as Track?;
+  /// The cover and its color, for them to be there from the first frame. Not
+  /// for long: the name of the song is what matters.
+  Future<void> _prepare(Track track) async {
+    Color flood = LiquidColors.plain.liquid;
+    final String url = track.image?.full ?? '';
+    try {
+      await Future.wait([
+        CachedImage(url: url, width: 262).load(context),
+        if (settings.colorGradientBackground)
+          imagesDatabase.colorsOf(track.image?.thumb ?? url).then(
+              (CoverColors colors) => flood = LiquidColors.of(colors).liquid),
+      ]).timeout(const Duration(milliseconds: 1500));
+    } catch (e) {
+      Logger.root.info('Cover of the recognized track not ready: $e');
+    }
+    _flood = flood;
   }
-
-  double get _level => switch (_step) {
-        _Step.idle => 0.16,
-        _Step.listening => 0.3 + _volume * 0.4,
-        _Step.searching => 0.5,
-        _Step.found => 0.08,
-      };
 
   @override
   Widget build(BuildContext context) {
     final AlchemyPalette palette = AlchemyPalette.of(context);
-    final bool isDark = palette.brightness == Brightness.dark;
+    final bool isFound = _step == _Step.found;
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+      value: palette.brightness == Brightness.dark || isFound
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
       child: Scaffold(
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            LiquidWave(
-              color: Color.lerp(palette.background,
-                  Theme.of(context).primaryColor, isDark ? 0.5 : 0.4)!,
-              level: () => _level,
-            ),
-            SafeArea(
-              child: Column(
-                children: [
-                  _topBar(),
-                  Expanded(
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 420),
-                      switchInCurve: Curves.easeOutCubic,
-                      child: _track == null
-                          ? _catcher(palette)
-                          : _found(_track!, palette),
+        body: LayoutBuilder(
+          builder: (context, constraints) {
+            final _Places places = _Places(
+              constraints.biggest,
+              MediaQuery.paddingOf(context),
+              MediaQuery.textScalerOf(context).scale(1),
+            );
+            return Stack(
+              children: [
+                Positioned.fill(
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: RipplesPainter(
+                        ripples: _ripples,
+                        arrival: _arrival,
+                        isLeaving: !isFound,
+                        center: places.disk,
+                        scale: places.scale,
+                        background: palette.background,
+                        color: Theme.of(context).primaryColor,
+                        ink: palette.text,
+                        flood: _flood,
+                      ),
                     ),
                   ),
-                ],
+                ),
+                if (!isFound) ...[_button(places), _words(places, palette)],
+                if (_track case final Track track) ..._found(track, places),
+                Positioned(
+                  left: places.padding.left,
+                  right: places.padding.right,
+                  top: places.padding.top,
+                  child: _topBar(isFound ? Colors.white : palette.text),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _topBar(Color color) {
+    final bool isIdle = _step == _Step.idle;
+    return IconTheme.merge(
+      data: IconThemeData(color: color),
+      child: SizedBox(
+        height: 60,
+        child: Row(
+          children: [
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: _isBusy ? 'Cancel'.i18n : 'Close'.i18n,
+              icon: const Icon(LineIcons.cross),
+              iconSize: 20,
+              color: color,
+              onPressed: _isBusy
+                  ? _toggle
+                  : _step == _Step.found
+                      ? _stop
+                      : () => Navigator.of(context, rootNavigator: true)
+                          .maybePop(),
+            ),
+            // Only the sound, once it listens
+            Expanded(
+              child: IgnorePointer(
+                ignoring: !isIdle,
+                child: ExcludeSemantics(
+                  excluding: !isIdle,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 250),
+                    opacity: isIdle ? 1 : 0,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'What is playing?'.i18n,
+                            textAlign: TextAlign.center,
+                            style: displayStyle(16),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'History'.i18n,
+                          icon: const Icon(LineIcons.arrow_time),
+                          iconSize: 22,
+                          onPressed: () =>
+                              push(context, const RecognitionHistoryScreen()),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
+            const SizedBox(width: 8),
           ],
         ),
       ),
     );
   }
 
-  Widget _topBar() => SizedBox(
-        height: 60,
-        child: Row(
-          children: [
-            const SizedBox(width: 8),
-            IconButton(
-              tooltip: 'Close'.i18n,
-              icon: const Icon(LineIcons.cross),
-              iconSize: 20,
-              onPressed: () => _track != null
-                  ? _stop()
-                  : Navigator.of(context, rootNavigator: true).maybePop(),
-            ),
-            Expanded(
-              child: Text(
-                'What is playing?'.i18n,
-                textAlign: TextAlign.center,
-                style: displayStyle(16),
-              ),
-            ),
-            IconButton(
-              tooltip: 'History'.i18n,
-              icon: const Icon(LineIcons.arrow_time),
-              iconSize: 22,
-              onPressed: () => push(context, const RecognitionHistoryScreen()),
-            ),
-            const SizedBox(width: 8),
-          ],
+  /// Over the disk, that is drawn with the rest.
+  Widget _button(_Places places) => Positioned.fromRect(
+        rect: Rect.fromCircle(center: places.disk, radius: 94 * places.scale),
+        child: Semantics(
+          button: true,
+          label: _isBusy ? 'Cancel'.i18n : 'Tap to recognize'.i18n,
+          onTap: _toggle,
+          excludeSemantics: true,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (_) => _ripples.isPressed = true,
+            onTapUp: (_) => _ripples.isPressed = false,
+            onTapCancel: () => _ripples.isPressed = false,
+            onTap: () {
+              HapticFeedback.lightImpact();
+              _toggle();
+            },
+          ),
         ),
       );
 
-  Widget _catcher(AlchemyPalette palette) => Column(
-        key: const ValueKey('catcher'),
-        children: [
-          Expanded(
-            child: Center(
-              child: FittedBox(
-                child: SizedBox.square(
-                  dimension: 300,
-                  child: CustomPaint(
-                    painter: _RingsPainter(
-                      _pulse,
-                      Theme.of(context).primaryColor,
+  Widget _words(_Places places, AlchemyPalette palette) {
+    final String title = switch (_step) {
+      _Step.listening => 'Listening...'.i18n,
+      _Step.searching => 'Looks like we found something...'.i18n,
+      _ => 'Tap to recognize'.i18n,
+    };
+    final String text = _message ??
+        switch (_step) {
+          _Step.listening => 'Make sure your device can hear clearly'.i18n,
+          _Step.searching => 'One moment...'.i18n,
+          _ when _isHumming => 'Sing or hum a few seconds of the tune.'.i18n,
+          _ => 'Identify the music playing around you.'.i18n,
+        };
+    return Positioned.fromRect(
+      rect: places.words,
+      child: Align(
+        alignment: places.isWide ? Alignment.center : Alignment.topCenter,
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SoundBars(_ripples, color: palette.text),
+              const SizedBox(height: 10),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 420),
+                reverseDuration: const Duration(milliseconds: 160),
+                switchInCurve: const Interval(0.4, 1, curve: Curves.easeOut),
+                transitionBuilder: (child, animation) => FadeTransition(
+                  opacity: animation,
+                  child: SlideTransition(
+                    position: animation.drive(
+                      Tween(begin: const Offset(0, 0.12), end: Offset.zero),
                     ),
-                    child: Center(
-                      child: Material(
-                        color: Theme.of(context).primaryColor,
-                        shape: const CircleBorder(),
-                        clipBehavior: Clip.antiAlias,
-                        child: InkWell(
-                          onTap: _toggle,
-                          child: SizedBox.square(
-                            dimension: 172,
-                            child: Icon(
-                              _step == _Step.idle
-                                  ? LineIcons.song_catcher
-                                  : LineIcons.stop,
-                              size: _step == _Step.idle ? 84 : 48,
-                              color: Theme.of(context).colorScheme.onPrimary,
-                              semanticLabel: _step == _Step.idle
-                                  ? 'Tap to recognize'.i18n
-                                  : 'Cancel'.i18n,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
+                    child: child,
                   ),
                 ),
-              ),
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 32),
-            child: Column(
-              children: [
-                Text(
-                  switch (_step) {
-                    _Step.listening => 'Listening...'.i18n,
-                    _Step.searching => 'Looks like we found something...'.i18n,
-                    _ => 'Tap to recognize'.i18n,
-                  },
-                  textAlign: TextAlign.center,
-                  style: displayStyle(18),
+                layoutBuilder: (child, former) => Stack(
+                  alignment: Alignment.topCenter,
+                  children: [...former, ?child],
                 ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 44,
-                  child: Text(
-                    _message ??
-                        (_step == _Step.listening
-                            ? 'Make sure your device can hear clearly'.i18n
-                            : _isHumming
-                                ? 'Sing or hum a few seconds of the tune.'.i18n
-                                : 'Identify the music playing around you.'
-                                    .i18n),
-                    textAlign: TextAlign.center,
-                    style: TextStyle(height: 1.35, color: palette.text),
+                child: Column(
+                  key: ValueKey('$title$text'),
+                  children: [
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        title,
+                        textAlign: TextAlign.center,
+                        style: displayStyle(18),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      text,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        height: 1.35,
+                        // An answer, not a hint
+                        color: _message == null
+                            ? palette.secondaryText
+                            : palette.text,
+                      ),
+                    ),
+                    if (_action case final action?)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 14),
+                        child: PillButton(
+                          action.label,
+                          isQuiet: true,
+                          onPressed: action.onTap,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (ServiceKey.canRecognizeHums) ...[
+                const SizedBox(height: 18),
+                IgnorePointer(
+                  ignoring: _isBusy,
+                  child: AnimatedOpacity(
+                    duration: const Duration(milliseconds: 200),
+                    opacity: _isBusy ? 0 : 1,
+                    child: _kinds(),
                   ),
                 ),
               ],
-            ),
+              SizedBox(height: 12 + (places.isWide ? 0 : places.padding.bottom)),
+            ],
           ),
-          const SizedBox(height: 20),
-          AnimatedOpacity(
-            duration: const Duration(milliseconds: 200),
-            opacity: _step == _Step.idle && ServiceKey.canRecognizeHums ? 1 : 0,
-            child: IgnorePointer(
-              ignoring: _step != _Step.idle || !ServiceKey.canRecognizeHums,
-              child: ChipRow<bool>(
-                selected: _isHumming,
-                onSelected: (value) {
+        ),
+      ),
+    );
+  }
+
+  /// What there is to recognize
+  Widget _kinds() => Wrap(
+        alignment: WrapAlignment.center,
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final (bool isHumming, String label) in [
+            (false, 'Music around'.i18n),
+            (true, 'I sing or hum'.i18n),
+          ])
+            SizedBox(
+              height: 44,
+              child: ChoicePill(
+                label,
+                isSelected: isHumming == _isHumming,
+                onTap: () {
                   setState(() {
-                    _isHumming = value;
+                    _isHumming = isHumming;
                     _isConfigured = null;
                     _message = null;
+                    _action = null;
                   });
                   _configure();
                 },
-                labels: {
-                  false: 'Music around'.i18n,
-                  true: 'I sing or hum'.i18n,
-                },
               ),
             ),
-          ),
-          const SizedBox(height: 36),
         ],
       );
 
-  Widget _found(Track track, AlchemyPalette palette) => Column(
-        key: ValueKey(track.id),
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Flexible(
-            child: FittedBox(child: Cover(track.image, size: 260)),
-          ),
-          const SizedBox(height: 26),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 32),
-            child: Text(
-              track.title ?? '',
-              textAlign: TextAlign.center,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: displayStyle(21),
+  /// The disk becomes the cover, and the rest comes up under it.
+  List<Widget> _found(Track track, _Places places) {
+    final bool isLeaving = _step != _Step.found;
+    // On the color of the cover, whatever the theme
+    const Color text = Colors.white;
+    Widget faded(Widget child) => isLeaving
+        ? IgnorePointer(child: FadeTransition(opacity: _arrival, child: child))
+        : child;
+    return [
+      AnimatedBuilder(
+        animation: _arrival,
+        builder: (context, child) {
+          final double time =
+              isLeaving ? RipplesPainter.length : _seconds(_arrival);
+          final double moved = overshoot(part(time, 0.1, 0.75));
+          final Rect disk = Rect.fromCircle(
+            center: places.disk,
+            radius: RipplesPainter.disk * places.scale,
+          );
+          final Rect rect = Rect.lerp(disk, places.cover, moved)!;
+          final double radius = lerpDouble(
+            rect.width / 2,
+            Cover.radiusFor(places.cover.width),
+            Curves.easeInOut.transform(part(time, 0.1, 0.5)),
+          )!;
+          return Positioned.fromRect(
+            rect: rect,
+            child: Opacity(
+              opacity: isLeaving ? _arrival.value : part(time, 0.04, 0.22),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(radius),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0x59080818),
+                      blurRadius: 40 * moved.clamp(0, 1),
+                      offset: Offset(0, 16 * moved),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(radius),
+                  child: FittedBox(fit: BoxFit.cover, child: child),
+                ),
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            track.artistString ?? '',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
-          ),
-          const SizedBox(height: 18),
-          ActionControls(track),
-          const SizedBox(height: 18),
-          SizedBox(
-            height: 52,
-            width: 200,
-            child: PillButton(
-              'Play'.i18n,
-              icon: LineIcons.play,
-              onPressed: () =>
-                  GetIt.I<AudioPlayerHandler>().playFromTrackList(
-                [track],
-                track.id ?? '',
-                QueueSource(
-                  id: track.id,
-                  text: 'Recognized'.i18n,
-                  source: 'track',
+          );
+        },
+        child: Cover.pictureOf(context, track.image, places.cover.width),
+      ),
+      Positioned.fromRect(
+        rect: places.song,
+        child: faded(
+          Align(
+            alignment: places.isWide ? Alignment.center : Alignment.topCenter,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 32),
+              child: IconTheme.merge(
+                data: const IconThemeData(color: text),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _Rising(
+                      _arrival,
+                      from: 0.42,
+                      child: Semantics(
+                        liveRegion: true,
+                        child: Text(
+                          track.title ?? '',
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: displayStyle(22, color: text),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    _Rising(
+                      _arrival,
+                      from: 0.5,
+                      child: Text(
+                        track.artistString ?? '',
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w600,
+                          color: text,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    _Rising(_arrival, from: 0.56, child: ActionControls(track)),
+                    const SizedBox(height: 14),
+                    _Rising(_arrival, from: 0.62, child: _play(track)),
+                    const SizedBox(height: 26),
+                    _Rising(
+                      _arrival,
+                      from: 0.68,
+                      child: const Text(
+                        'Powered by ACRCloud',
+                        style: TextStyle(fontSize: 12, color: text),
+                      ),
+                    ),
+                    SizedBox(
+                      height: 12 + (places.isWide ? 0 : places.padding.bottom),
+                    ),
+                  ],
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 32),
-          Text(
-            'Powered by ACRCloud',
-            style: TextStyle(fontSize: 12, color: palette.secondaryText),
+        ),
+      ),
+    ];
+  }
+
+  Widget _play(Track track) => FilledButton.icon(
+        style: FilledButton.styleFrom(
+          backgroundColor: Colors.white,
+          foregroundColor: Color.lerp(_flood, Colors.black, 0.45),
+          minimumSize: const Size(148, 52),
+          shape: const StadiumBorder(),
+          elevation: 0,
+          textStyle: Theme.of(context)
+              .textTheme
+              .labelLarge
+              ?.copyWith(fontSize: 15.5, fontWeight: FontWeight.w700),
+        ),
+        icon: const Icon(LineIcons.play, size: 19),
+        label: Text('Play'.i18n),
+        onPressed: () => GetIt.I<AudioPlayerHandler>().playFromTrackList(
+          [track],
+          track.id ?? '',
+          QueueSource(
+            id: track.id,
+            text: 'Recognized'.i18n,
+            source: 'track',
           ),
-          const SizedBox(height: 20),
-        ],
+        ),
       );
 }
 
-/// Circles leaving the button while it listens.
-class _RingsPainter extends CustomPainter {
-  final Animation<double> pulse;
-  final Color color;
-  _RingsPainter(this.pulse, this.color) : super(repaint: pulse);
+double _seconds(Animation<double> arrival) =>
+    arrival.value * RipplesPainter.length;
+
+/// Comes up when its turn comes.
+class _Rising extends StatelessWidget {
+  final Animation<double> arrival;
+
+  /// In seconds
+  final double from;
+  final Widget child;
+  const _Rising(this.arrival, {required this.from, required this.child});
 
   @override
-  void paint(Canvas canvas, Size size) {
-    if (!pulse.isAnimating) return;
-    final Offset center = size.center(Offset.zero);
-    for (int i = 0; i < 3; i++) {
-      final double t = (pulse.value + i / 3) % 1;
-      canvas.drawCircle(
-        center,
-        86 + 64 * Curves.easeOut.transform(t),
-        Paint()..color = color.withValues(alpha: 0.32 * (1 - t)),
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: arrival,
+        child: child,
+        builder: (context, child) {
+          final double time = _seconds(arrival);
+          return Opacity(
+            // Leaving, everything goes together
+            opacity: arrival.status == AnimationStatus.reverse
+                ? 1
+                : part(time, from, 0.28),
+            child: Transform.translate(
+              offset: arrival.status == AnimationStatus.reverse
+                  ? Offset.zero
+                  : Offset(
+                      0,
+                      18 *
+                          (1 -
+                              Curves.easeOutCubic
+                                  .transform(part(time, from, 0.6)))),
+              child: child,
+            ),
+          );
+        },
+      );
+}
+
+/// Where things are. The disk and the cover are not in the same place, and one
+/// turns into the other: both have to be known.
+class _Places {
+  factory _Places(Size size, EdgeInsets padding, double textScale) {
+    final double w = size.width, h = size.height;
+    final bool isWide = w > h;
+    final double scale = (min(w, h * 0.8) / 390).clamp(0.6, 1.3);
+    if (isWide) {
+      final Offset disk = Offset(w * 0.28, h * 0.54);
+      final Rect side = Rect.fromLTRB(
+        w * 0.5,
+        padding.top + 48,
+        w - padding.right,
+        h - padding.bottom,
+      );
+      return _Places._(
+        padding: padding,
+        isWide: true,
+        scale: scale,
+        disk: disk,
+        words: side,
+        cover: Rect.fromCenter(
+            center: disk, width: h * 0.6, height: h * 0.6),
+        song: side,
       );
     }
+    final Offset disk = Offset(w / 2, h * 0.39);
+    final double cover = min(262 * scale, h * 0.31);
+    final double coverTop = max(padding.top + 64, h * 0.355 - cover / 2);
+    // Higher when there is little room, or for larger letters. Not on the disks
+    final double words = max(
+      disk.dy + 170 * scale,
+      min(h * 0.703, h - padding.bottom - 236 * textScale),
+    );
+    return _Places._(
+      padding: padding,
+      isWide: false,
+      scale: scale,
+      disk: disk,
+      words: Rect.fromLTRB(0, words, w, h),
+      cover: Rect.fromLTWH((w - cover) / 2, coverTop, cover, cover),
+      song: Rect.fromLTRB(0, coverTop + cover + 28, w, h),
+    );
   }
 
-  @override
-  bool shouldRepaint(_RingsPainter old) => old.color != color;
+  const _Places._({
+    required this.padding,
+    required this.isWide,
+    required this.scale,
+    required this.disk,
+    required this.words,
+    required this.cover,
+    required this.song,
+  });
+
+  final EdgeInsets padding;
+  final bool isWide;
+  final double scale;
+  final Offset disk;
+  final Rect words;
+  final Rect cover;
+  final Rect song;
 }
 
 class RecognitionHistoryScreen extends StatefulWidget {

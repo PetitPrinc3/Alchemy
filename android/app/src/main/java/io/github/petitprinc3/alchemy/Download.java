@@ -11,7 +11,8 @@ final class Download {
     static final String TABLE = "Downloads";
     /** In the order of {@link #fromCursor}. */
     static final String[] COLUMNS =
-            {"id", "path", "private", "state", "trackId", "title", "image", "url", "meta"};
+            {"id", "path", "private", "state", "trackId", "title", "image", "url", "meta",
+                    "reason"};
 
     enum State {
         NONE, DOWNLOADING, POST, DONE,
@@ -40,17 +41,27 @@ final class Download {
     final String trackId;
     final String title;
     final String image;
-    /** Address of the episode of a podcast, or null */
+    /**
+     * Address of the episode of a podcast. Of the video to read instead, for a track that YouTube
+     * refuses under its own address. Null otherwise.
+     */
     final String url;
     /** What to write in the tags, as JSON */
     final String meta;
 
     volatile State state;
+    /** Why there is no audio, see {@link MusicSource.Unavailable}, or null */
+    volatile String reason;
     volatile long received;
     volatile long size;
 
+    // Only for the service. After a failure that may not last
+    int retries;
+    /** Not to be tried before that, on the clock of the service */
+    long notBefore;
+
     private Download(int id, String path, boolean isPrivate, State state, String trackId,
-                     String title, String image, String url, String meta) {
+                     String title, String image, String url, String meta, String reason) {
         this.id = id;
         this.path = path;
         this.isPrivate = isPrivate;
@@ -60,13 +71,14 @@ final class Download {
         this.image = image;
         this.url = url;
         this.meta = meta;
+        this.reason = reason;
     }
 
     boolean isEpisode() {
-        return url != null;
+        return trackId != null && trackId.startsWith("ep_");
     }
 
-    private static final String VIDEO = "https://music.youtube.com/watch?v=";
+    static final String VIDEO = "https://music.youtube.com/watch?v=";
 
     /** What to ask YouTube for, or null for a file that a podcast gives as it is. */
     String video() {
@@ -77,7 +89,8 @@ final class Download {
     static Download fromCursor(Cursor cursor) {
         return new Download(cursor.getInt(0), cursor.getString(1), cursor.getInt(2) == 1,
                 State.of(cursor.getInt(3)), cursor.getString(4), cursor.getString(5),
-                cursor.getString(6), cursor.getString(7), cursor.getString(8));
+                cursor.getString(6), cursor.getString(7), cursor.getString(8),
+                cursor.getString(9));
     }
 
     /** What the app sends becomes a row of the table. */
@@ -102,6 +115,8 @@ final class Download {
         map.put("title", title);
         map.put("image", image);
         map.put("isEpisode", isEpisode());
+        map.put("reason", reason);
+        map.put("video", video());
         return map;
     }
 }

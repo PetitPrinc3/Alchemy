@@ -57,6 +57,7 @@ final class MusicSource {
         final int kbps;
         /** 0 when unknown */
         final long size;
+        private final long found = System.nanoTime();
 
         Audio(String url, String mimeType, String format, int kbps, long size) {
             this.url = url;
@@ -64,6 +65,11 @@ final class MusicSource {
             this.format = format;
             this.kbps = kbps;
             this.size = size;
+        }
+
+        /** For how long its address has been known, in milliseconds. */
+        long age() {
+            return (System.nanoTime() - found) / 1_000_000;
         }
 
         /** The servers expect the application that asked for the address. */
@@ -76,12 +82,26 @@ final class MusicSource {
 
     /** Why there is no audio, as the app understands it. */
     static final class Unavailable extends Exception {
-        /** "gone", "country", "age", "paid", "blocked", "network" or "changed" */
+        /**
+         * "gone", "country", "age", "paid", "blocked", "network" or "changed". With the account of the
+         * user, see {@link AgeLimited}: "signedOut", "unverified", "account" or "unread"
+         */
         final String reason;
 
         Unavailable(String reason, Throwable cause) {
             super(reason + ": " + cause, cause);
             this.reason = reason;
+        }
+
+        /** Whether an account is all that is missing. */
+        boolean isAboutAge() {
+            return "age".equals(reason);
+        }
+
+        /** Whether it is about this video: another one of the same track can be there. */
+        boolean isRefusal() {
+            return "gone".equals(reason) || "country".equals(reason) || "age".equals(reason)
+                    || "paid".equals(reason);
         }
     }
 
@@ -98,6 +118,7 @@ final class MusicSource {
     private static final Pattern EXPIRES = Pattern.compile("[?&/]expire[=/](\\d+)");
     /** Seconds kept in reserve before an address expires: a long track is read slowly. */
     private static final long MARGIN = 30 * 60;
+    private static final Localization ENGLISH = new Localization("en", "US");
 
     private static final Map<String, Known> known = new ConcurrentHashMap<>();
     private static final Map<String, Object> locks = new ConcurrentHashMap<>();
@@ -129,9 +150,12 @@ final class MusicSource {
         }
     }
 
-    /** To call when an address no longer works: another network makes them all useless. */
-    static void forget(String id) {
-        known.remove(id);
+    /**
+     * To call when the address of a file no longer works: another network makes them all useless. Does
+     * nothing if somebody else already has new ones.
+     */
+    static void forget(String id, Audio refused) {
+        known.computeIfPresent(id, (key, found) -> found.files.contains(refused) ? null : found);
     }
 
     private static Known extract(String id) throws Unavailable {
@@ -139,6 +163,8 @@ final class MusicSource {
         try {
             StreamExtractor extractor = ServiceList.YouTube
                     .getStreamExtractor("https://www.youtube.com/watch?v=" + id);
+            // The reasons of a refusal are read from its words
+            extractor.forceLocalization(ENGLISH);
             extractor.fetchPage();
             List<Audio> files = new ArrayList<>();
             long expires = Long.MAX_VALUE;
@@ -170,7 +196,7 @@ final class MusicSource {
         } catch (ReCaptchaException | SignInConfirmNotBotException e) {
             throw new Unavailable("blocked", e);
         } catch (ContentNotAvailableException e) {
-            throw new Unavailable("gone", e);
+            throw new Unavailable(isAboutAge(e) ? "age" : "gone", e);
         } catch (IOException e) {
             throw new Unavailable("network", e);
         } catch (Exception | LinkageError | StackOverflowError e) {
@@ -178,6 +204,12 @@ final class MusicSource {
             // or from two libraries that do not go together
             throw new Unavailable("changed", e);
         }
+    }
+
+    /** "Sign in to confirm your age": the extractor only knows how it was said before. */
+    private static boolean isAboutAge(ContentNotAvailableException error) {
+        String message = String.valueOf(error.getMessage()).toLowerCase(Locale.ROOT);
+        return message.contains("your age") || message.contains("age-restricted");
     }
 
     // ---- Podcasts ----

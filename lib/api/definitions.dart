@@ -428,7 +428,12 @@ class ImageDetails {
   String? thumbUrl;
   String? type;
 
-  ImageDetails({this.fullUrl, this.thumbUrl, this.type});
+  /// Four other pictures to show side by side, in the place of this one. Only for
+  /// what is drawn: the rest of the world gets a single picture.
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  final List<ImageDetails>? parts;
+
+  ImageDetails({this.fullUrl, this.thumbUrl, this.type, this.parts});
 
   //Get full/thumb with fallback
   String? get full => fullUrl ?? thumbUrl;

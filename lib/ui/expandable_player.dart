@@ -378,7 +378,7 @@ class _ExpandablePlayerState extends State<ExpandablePlayer>
           visible: _expansion.value == 1,
           child: child!,
         ),
-        child: const BigAlbumArt(),
+        child: BigAlbumArt(expansion: _expansion),
       ),
     );
 

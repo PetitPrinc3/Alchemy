@@ -5,7 +5,7 @@ import 'definitions.dart';
 import 'http_client.dart';
 
 /// What a search is limited to.
-enum MusicFilter { songs, albums, artists, playlists }
+enum MusicFilter { songs, videos, albums, artists, playlists }
 
 /// YouTube Music did not answer, or not what was expected.
 class YouTubeException implements Exception {

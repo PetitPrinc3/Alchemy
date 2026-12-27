@@ -105,6 +105,7 @@ internal class MusicPages(private val http: HttpClient) {
         val only = when (filter) {
             null -> null
             "songs" -> SearchFilter.SONGS
+            "videos" -> SearchFilter.VIDEOS
             "albums" -> SearchFilter.ALBUMS
             "artists" -> SearchFilter.ARTISTS
             "playlists" -> SearchFilter.COMMUNITY_PLAYLISTS

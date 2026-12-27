@@ -11,6 +11,8 @@ import java.util.regex.Pattern;
  * audio: nothing more is asked for it.
  */
 final class Loudness {
+    /** Where YouTube says it */
+    static final String PLAYER = "/youtubei/v1/player";
     private static final int REMEMBERED = 1000;
     private static final Pattern VIDEO =
             Pattern.compile("\"videoDetails\":\\s*\\{\\s*\"videoId\":\\s*\"([\\w-]{11})\"");
@@ -34,7 +36,7 @@ final class Loudness {
 
     /** Reads an answer of YouTube, on its way to the extractor. */
     static void read(String url, String answer) {
-        if (!url.contains("/youtubei/v1/player")) return;
+        if (!url.contains(PLAYER)) return;
         Matcher level = LEVEL.matcher(answer);
         Matcher video = VIDEO.matcher(answer);
         if (level.find() && video.find()) {

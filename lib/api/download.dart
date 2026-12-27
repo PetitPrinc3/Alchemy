@@ -22,13 +22,17 @@ import '../utils/file_utils.dart';
 import '../utils/navigator_keys.dart';
 import 'catalog.dart';
 import 'definitions.dart';
+import 'google_account.dart';
 import 'http_client.dart';
 import 'library_finder.dart';
 import 'lyrics_finder.dart';
 import 'made_lists.dart';
 import 'offline_library.dart';
+import 'other_versions.dart';
 import 'phone_library.dart';
+import 'playlist_cover.dart';
 import 'user_library.dart';
+import 'version_finder.dart';
 import 'waiting.dart';
 import 'youtube_podcasts.dart';
 
@@ -88,6 +92,7 @@ class DownloadManager {
     await updateServiceSettings();
     await platform.invokeMethod('loadDownloads');
     await repair();
+    await _findRefused();
   }
 
   void _onServiceEvent(dynamic e) {
@@ -117,8 +122,9 @@ class DownloadManager {
 
   // ---- Description of what was downloaded ----
 
-  /// Tracks sent to the service. Once downloaded, their description is saved
-  /// from here instead of being asked again.
+  /// Tracks sent to the service. Their description is saved from here once they
+  /// are downloaded, instead of being asked again. It also helps to find them
+  /// elsewhere when YouTube refuses them.
   final Map<String, Track> _requested = {};
   final Map<String, (ShowEpisode, Show?)> _requestedEpisodes = {};
   final Map<String, Completer<bool>> _waiting = {};
@@ -141,6 +147,13 @@ class DownloadManager {
     } else {
       running.remove(id);
     }
+    final String? reason = update['reason'] as String?;
+    // With the Google account of the user, whether it helped or not
+    if (state == DownloadState.DONE && reason != null ||
+        state == DownloadState.UNAVAILABLE &&
+            GoogleAccount.failures.contains(reason)) {
+      _noteRefused(id, reason!);
+    }
     if (state == DownloadState.DONE) {
       if (update['private'] == true &&
           !offlineLibrary.hasTrack(id) &&
@@ -148,10 +161,92 @@ class DownloadManager {
         _describe(id, isEpisode: update['isEpisode'] == true)
             .whenComplete(() => _saving.remove(id));
       }
+      if (update['private'] != true) _requested.remove(id);
       _waiting.remove(id)?.complete(true);
+    } else if (state == DownloadState.UNAVAILABLE &&
+        update['isEpisode'] != true &&
+        OtherVersions.canHelp(reason)) {
+      _lookElsewhere(update['id'] as int, id,
+          reason: reason, video: update['video'] as String?);
     } else if (state == DownloadState.ERROR ||
         state == DownloadState.UNAVAILABLE) {
       _waiting.remove(id)?.complete(false);
+    }
+  }
+
+  // ---- What YouTube refuses ----
+
+  /// One after the other: a whole playlist can be refused
+  Future<void> _lookups = Future.value();
+  final Set<int> _lookedFor = {};
+
+  /// [video] is where it was read from, without success.
+  void _lookElsewhere(int download, String id,
+      {String? reason, String? video}) {
+    if (!_lookedFor.add(download)) return;
+    _lookups = _lookups.then((_) async {
+      final bool isFound = await _findElsewhere(download, id, reason, video);
+      _lookedFor.remove(download);
+      // Still to come, or it will not
+      if (!isFound) _waiting.remove(id)?.complete(false);
+    });
+  }
+
+  /// For the user to see what their account was used for, or why it did not help.
+  Future<void> _noteRefused(String id, String reason) async {
+    if (otherVersions.about(id)?.reason == reason) return;
+    try {
+      otherVersions.note(await describeRefused(id, _requested[id]), reason);
+      if (reason != 'age') await googleAccount.refresh();
+    } catch (e) {
+      Logger.root.info('$id is refused ($reason), unknown track: $e');
+    }
+  }
+
+  /// Downloads a track from another video. False if there is none.
+  Future<bool> _findElsewhere(
+      int download, String id, String? reason, String? refused) async {
+    try {
+      final String? video = await otherVersions.find(
+        await describeRefused(id, _requested[id]),
+        reason: reason,
+        refused: refused == id ? null : refused,
+      );
+      if (video == null) return false;
+      final bool isPaused = !running && queueSize > 0;
+      await platform
+          .invokeMethod('replaceDownload', {'id': download, 'video': video});
+      if (!isPaused) await start();
+      return true;
+    } catch (e) {
+      Logger.root.info('No other version of $id for now: $e');
+      return false;
+    }
+  }
+
+  /// Refused while the app was closed.
+  Future<void> _findRefused() async {
+    if (!await isConnected()) return;
+    final List<Download> downloads = await getDownloads();
+    // Replaced before it was written down: the user has to see it
+    for (final Download d in downloads.where((d) =>
+        d.isReplaced &&
+        d.state == DownloadState.DONE &&
+        otherVersions.about(d.trackId) == null)) {
+      try {
+        otherVersions.remember(await describeRefused(d.trackId!, null),
+            await catalog.track(d.video!));
+      } catch (e) {
+        Logger.root.info('Version of ${d.trackId} unknown: $e');
+      }
+    }
+    final Iterable<Download> refused = downloads.where((d) =>
+        d.state == DownloadState.UNAVAILABLE &&
+        !d.isEpisode &&
+        (d.reason == null || OtherVersions.canHelp(d.reason)));
+    for (final Download download in refused.take(20)) {
+      _lookElsewhere(download.id!, download.trackId!,
+          reason: download.reason, video: download.video);
     }
   }
 
@@ -428,7 +523,7 @@ class DownloadManager {
         title: playlist.title,
         tracks: found,
         trackCount: found.length,
-        image: playlist.image ?? found.firstOrNull?.image,
+        image: playlist.image ?? coverOf(found),
         library: playlist.library,
       );
     }
@@ -496,7 +591,8 @@ class DownloadManager {
     String? playlist,
     int? position,
   }) async {
-    if (isPrivate) _requested[track.id!] = track;
+    _requested[track.id!] = track;
+    final String? other = otherVersions[track.id];
     final Album? album = isPrivate ? null : await _albumOf(track);
     if (album != null) {
       // Lists do not tell the place of a track on its album
@@ -512,6 +608,7 @@ class DownloadManager {
       'trackId': track.id,
       'title': track.title,
       'image': track.image?.thumb,
+      if (other != null) 'url': 'https://music.youtube.com/watch?v=$other',
       'path': isPrivate
           ? p.join(offlinePath!, track.id)
           : ExportNames(
@@ -612,10 +709,27 @@ class DownloadManager {
   }
 
   //Restart failed downloads
-  Future retryDownloads() async {
-    //Permission
-    if (!(await checkPermission())) return;
-    await platform.invokeMethod('retryDownloads');
+  Future<void> retryDownloads() async {
+    final Iterable<Download> failed =
+        (await getDownloads()).where((d) => d.hasFailed);
+    // What is for the offline mode stays in the folder of the app: only the files
+    // of the user need a permission
+    final bool canWrite =
+        failed.every((d) => d.isPrivate) || await checkPermission();
+    otherVersions.retry();
+    await platform.invokeMethod('retryDownloads', {'onlyPrivate': !canWrite});
+  }
+
+  /// Those that YouTube refuses because of an age limit, now that there is an
+  /// account for them.
+  Future<void> retryAgeLimited() async {
+    final bool isWaiting = (await getDownloads()).any((d) =>
+        d.isPrivate &&
+        d.state == DownloadState.UNAVAILABLE &&
+        (d.reason == 'age' || GoogleAccount.failures.contains(d.reason)));
+    if (!isWaiting) return;
+    await platform.invokeMethod('retryDownloads', {'onlyPrivate': true});
+    await start();
   }
 
   //Delete downloads by state
@@ -635,6 +749,8 @@ class Download {
     this.image,
     this.isEpisode = false,
     this.state = DownloadState.NONE,
+    this.reason,
+    this.video,
   });
 
   factory Download.fromJson(Map<dynamic, dynamic> data) => Download(
@@ -645,6 +761,8 @@ class Download {
         image: data['image'] as String?,
         isEpisode: data['isEpisode'] as bool? ?? false,
         state: DownloadState.values[data['state'] as int],
+        reason: data['reason'] as String?,
+        video: data['video'] as String?,
       );
 
   final int? id;
@@ -656,10 +774,22 @@ class Download {
   final String? image;
   final bool isEpisode;
 
+  /// Where its sound is on YouTube: not always under the id of the track
+  final String? video;
+
+  /// YouTube refuses the track itself: this is another version of it
+  bool get isReplaced => !isEpisode && video != null && video != trackId;
+
   // While it is downloaded
   DownloadState state;
+
+  /// Why there is no sound, as Android says it: `age`, `country`...
+  String? reason;
   int received = 0;
   int size = 0;
+
+  bool get hasFailed =>
+      state == DownloadState.ERROR || state == DownloadState.UNAVAILABLE;
 
   /// Between 0 and 1
   double get progress => size <= 0 ? 0 : received / size;
@@ -668,6 +798,7 @@ class Download {
     received = data['received'] as int? ?? 0;
     size = data['size'] as int? ?? 0;
     state = DownloadState.values[data['state'] as int];
+    reason = data['reason'] as String?;
   }
 }
 

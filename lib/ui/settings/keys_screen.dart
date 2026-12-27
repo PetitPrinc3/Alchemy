@@ -9,7 +9,7 @@ import '../components.dart';
 import '../theme.dart';
 
 /// Keys of ACRCloud, which recognizes the music around: they are personal, and
-/// free for a small use.
+/// free during a trial.
 class AcrCloudKeysScreen extends StatelessWidget {
   const AcrCloudKeysScreen({super.key});
 
@@ -17,7 +17,7 @@ class AcrCloudKeysScreen extends StatelessWidget {
   Widget build(BuildContext context) => _KeysScreen(
         title: 'Song recognition'.i18n,
         about:
-            'ACRCloud finds the name of the music around you. It asks for a key: create a project "Audio & Video Recognition" on its site, then copy its host, key and secret here.'
+            'ACRCloud finds the name of the music around you. It asks for a key, free for the first 14 days: create a project "Audio & Video Recognition" on its site, for recorded audio, then copy its host, key and secret here.'
                 .i18n,
         site: 'https://console.acrcloud.com/',
         fields: const [

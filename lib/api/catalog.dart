@@ -19,6 +19,7 @@ import 'made_lists.dart';
 import 'music_links.dart';
 import 'music_pages.dart';
 import 'offline_mix.dart';
+import 'other_versions.dart';
 import 'phone_library.dart';
 import 'podcasts.dart';
 import 'spotify.dart';
@@ -180,6 +181,17 @@ class Catalog {
       if (song?.item case final Track found) return found;
     }
     return null;
+  }
+
+  /// Other videos of the same recording, the most alike first.
+  Future<List<Track>> othersOf(Track wanted) async {
+    final String? query = TrackFinder.queriesFor(matchOf(wanted)).firstOrNull;
+    if (query == null) return const [];
+    final List<List<Track>> found = await Future.wait([
+      searchOnly<Track>(query, MusicFilter.songs),
+      searchOnly<Track>(query, MusicFilter.videos),
+    ]);
+    return sameRecordings(wanted, songs: found.first, videos: found.last);
   }
 
   // ---- Pages ----

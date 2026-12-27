@@ -10,6 +10,7 @@ import '../utils/text_search.dart';
 import '../utils/track_match.dart';
 import 'definitions.dart';
 import 'phone_library.dart';
+import 'playlist_cover.dart';
 import 'waiting.dart';
 
 final UserLibrary userLibrary = UserLibrary();
@@ -271,6 +272,15 @@ class UserLibrary extends ChangeNotifier {
     );
   }
 
+  /// A track of the favorites or of a playlist, or null.
+  Track? track(String id) {
+    final Map<String, dynamic>? saved = [
+      ..._items[LibraryKind.tracks]!,
+      for (final _OwnPlaylist list in _playlists) ...list.tracks,
+    ].where((t) => t['id'] == id).firstOrNull;
+    return saved == null ? null : _track(saved);
+  }
+
   /// An item that waited was found.
   Future<void> replace(LibraryKind kind, String id, Object item) async {
     if (_put(id, {..._plain(item), 'from': id})) _saveSoon();
@@ -468,10 +478,7 @@ class UserLibrary extends ChangeNotifier {
       title: title,
       tracks: tracks,
       trackCount: tracks.length,
-      image: tracks
-          .map((t) => t.image)
-          .where((image) => image?.full != null)
-          .firstOrNull,
+      image: coverOf(tracks),
       duration: lengthOf(tracks),
       library: true,
     );

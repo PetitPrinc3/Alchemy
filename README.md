@@ -111,7 +111,7 @@ Get Alchemy running: Follow [these instructions](./HOWTO.md) to compile it yours
 
 ## :lock: Privacy
 
-**Alchemy** has no server and collects nothing. It asks YouTube, LRCLIB and the feeds of some podcasts for what you search and listen to, and Apple's directory for the podcasts that YouTube does not have: they see your IP address, like any site you visit. YouTube gets no account and no cookie that identifies you, and the number it gives to each visitor is forgotten every three hours.
+**Alchemy** has no server and collects nothing. It asks YouTube, LRCLIB and the feeds of some podcasts for what you search and listen to, and Apple's directory for the podcasts that YouTube does not have: they see your IP address, like any site you visit. YouTube gets no account and no cookie that identifies you, and the number it gives to each visitor is forgotten every three hours. There is one exception, off by default: if you sign in with a Google account in the settings, it is used for the tracks that YouTube refuses because of an age limit, and for nothing else. Its session is encrypted on your phone. YouTube does not provide for this use, and could suspend the account.
 
 Your library, your history and your tastes stay on your phone, and out of the backups of your Google account. The files of other services are read there too. Deezer and Spotify are only contacted when you give the link of a playlist, Last.fm and ACRCloud once you give their keys, and Google Fonts if you choose another font. GitHub is asked once a day for new versions of the app, and the podcasts you choose for their new episodes even when the app is closed: both can be turned off in the settings.
 

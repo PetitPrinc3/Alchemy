@@ -126,7 +126,7 @@ const additions = {
     'Good morning': 'Bonjour',
     'Guess the title of each extract': 'Devinez le titre de chaque extrait',
     'Guess who is playing': 'Devinez qui joue',
-    'I sing or hum': 'Je chante ou je fredonne',
+    'I sing or hum': 'Je fredonne',
     'Identify the music playing around you.':
         'Reconnaître la musique autour de vous.',
     'In progress': 'En cours',
@@ -139,7 +139,7 @@ const additions = {
     'Listening...': 'À l’écoute…',
     'Loading...': 'Chargement…',
     'Log in': 'Se connecter',
-    'Looks like we found something...': 'On dirait que c’est trouvé…',
+    'Looks like we found something...': 'On y est presque…',
     'Lyrics from %s': 'Paroles : %s',
     'Made from your downloads': 'Composé avec vos téléchargements',
     'Make sure your device can hear clearly':
@@ -320,8 +320,8 @@ const additions = {
     'Song recognition': 'Reconnaissance de titres',
     'Needs a key from ACRCloud': 'Demande une clé d’ACRCloud',
     'Needs a free key from Last.fm': 'Demande une clé gratuite de Last.fm',
-    'ACRCloud finds the name of the music around you. It asks for a key: create a project "Audio & Video Recognition" on its site, then copy its host, key and secret here.':
-        'ACRCloud trouve le nom de la musique autour de vous. Il demande une clé : créez un projet « Audio & Video Recognition » sur son site, puis copiez ici l’hôte, la clé et le secret.',
+    'ACRCloud finds the name of the music around you. It asks for a key, free for the first 14 days: create a project "Audio & Video Recognition" on its site, for recorded audio, then copy its host, key and secret here.':
+        'ACRCloud trouve le nom de la musique autour de vous. Il demande une clé, gratuite pendant 14 jours : créez un projet « Audio & Video Recognition » sur son site, pour de l’audio enregistré (« Recorded Audio »), puis copiez ici l’hôte, la clé et le secret.',
     'Last.fm keeps track of what you listen to. It asks for a key: create an API account on its site, it is free, then copy the key and the secret here.':
         'Last.fm garde la trace de vos écoutes. Il demande une clé : créez un compte d’API sur son site, c’est gratuit, puis copiez ici la clé et le secret.',
     'Get a key': 'Obtenir une clé',
@@ -644,5 +644,135 @@ const additions = {
     'Speed of the podcasts': 'Vitesse des podcasts',
     'Slower': 'Plus lentement',
     'Faster': 'Plus vite',
+    'ACRCloud refuses the key. Check it, and its secret.':
+        'ACRCloud refuse la clé. Vérifiez-la, ainsi que son secret.',
+    'This ACRCloud account reached its limit, or its trial is over.':
+        'Ce compte ACRCloud a atteint sa limite, ou son essai est terminé.',
+    'ACRCloud does not answer. Check the connection, and the host.':
+        'ACRCloud ne répond pas. Vérifiez la connexion, et l’hôte.',
+    'The microphone could not be used. Another app may have it.':
+        'Le micro n’a pas pu être utilisé. Une autre application s’en sert peut-être.',
+    'The microphone hears nothing. Check that Android lets apps use it.':
+        'Le micro n’entend rien. Vérifiez qu’Android laisse les applications l’utiliser.',
+    'YouTube Music did not answer.': 'YouTube Music n’a pas répondu.',
+    'Not found on YouTube Music.': 'Introuvable sur YouTube Music.',
+    'My keys': 'Mes clés',
+    'Refused by YouTube: age limit': 'Refusé par YouTube : limite d’âge',
+    'YouTube refuses this network for now':
+        'YouTube refuse ce réseau pour l’instant',
+    'Video by %s': 'Vidéo de %s',
+    'From “%s”': 'Sur « %s »',
+    'Open in YouTube Music': 'Ouvrir dans YouTube Music',
+    'Do not replace this track': 'Ne pas remplacer ce titre',
+    'It is skipped, as long as YouTube refuses it':
+        'Il est passé, tant que YouTube le refuse',
+    'This track is no longer replaced': 'Ce titre n’est plus remplacé',
+    'Let Alchemy choose': 'Laisser Alchemy choisir',
+    'YouTube only gives this track to accounts whose age is known.':
+        'YouTube ne donne ce titre qu’aux comptes dont il connaît l’âge.',
+    'YouTube does not give this track in your country.':
+        'YouTube ne donne pas ce titre dans votre pays.',
+    'YouTube keeps this track for those who pay for it.':
+        'YouTube réserve ce titre à ceux qui paient pour l’écouter.',
+    'YouTube does not have this track any more.': 'YouTube n’a plus ce titre.',
+    'You chose to hear this instead':
+        'Vous avez choisi d’écouter ceci à la place',
+    'Alchemy plays this instead': 'Alchemy joue ceci à la place',
+    'Other version': 'Autre version',
+    'other version': 'autre version',
+    'Another version': 'Autre version',
+    'Skipped': 'Passés',
+    'Refused tracks': 'Titres refusés',
+    'YouTube keeps some tracks for accounts whose age is known, and some countries do not get everything.':
+        'YouTube réserve certains titres aux comptes dont il connaît l’âge, et ne donne pas tout dans tous les pays.',
+    'Play another version': 'Jouer une autre version',
+    'Same title, same artist, same length. Always marked.':
+        'Même titre, même artiste, même durée. Toujours signalée.',
+    'Skip them': 'Les passer',
+    'The next track plays': 'Le titre suivant est joué',
+    'Replaced': 'Remplacés',
+    'Not replaced': 'Non remplacés',
+    'Selected': 'Sélectionné',
+    'Plays another version': 'Joue une autre version',
+    'This version plays from now on': 'Cette version sera jouée désormais',
+    'YouTube refuses “%s”: another version plays':
+        'YouTube refuse « %s » : une autre version est jouée',
+    'YouTube refuses %s tracks: other versions replace them':
+        'YouTube refuse %s titres : d’autres versions les remplacent',
+    'When YouTube has an age limit': 'Quand YouTube impose une limite d’âge',
+    'Refused by YouTube': 'Refusé par YouTube',
+    'YouTube refuses this track.': 'YouTube refuse ce titre.',
+    'Your Google session is over': 'Votre session Google est terminée',
+    'Your age is not known to YouTube': 'YouTube ne connaît pas votre âge',
+    'Refused by YouTube, even with your account':
+        'Refusé par YouTube, même avec votre compte',
+    'Play the original': 'Écouter l’original',
+    'With your Google account': 'Avec votre compte Google',
+    'Use my Google account': 'Utiliser mon compte Google',
+    'YouTube checks your age itself': 'YouTube vérifie lui-même votre âge',
+    'YouTube only gives this track to adults. Alchemy plays it with your Google account.':
+        'YouTube réserve ce titre aux adultes. Alchemy le lit avec votre compte Google.',
+    'YouTube no longer knows your Google session. Sign in again, in the settings.':
+        'YouTube ne reconnaît plus votre session Google. Reconnectez-vous dans les réglages.',
+    'YouTube only gives this track to adults, and does not know your age yet.':
+        'YouTube réserve ce titre aux adultes, et ne connaît pas encore votre âge.',
+    'YouTube did not give this track, even with your account.':
+        'YouTube n’a pas donné ce titre, même avec votre compte.',
+    'Your Google account': 'Votre compte Google',
+    'It is only used for tracks with an age limit. Everything else stays without an account.':
+        'Il ne sert qu’aux titres à limite d’âge. Tout le reste se passe sans compte.',
+    'You sign in on the page of Google: Alchemy does not see your password. The session stays on this phone, encrypted.':
+        'Vous vous connectez sur la page de Google : Alchemy ne voit pas votre mot de passe. La session reste sur ce téléphone, chiffrée.',
+    'YouTube does not provide for this: it could suspend an account that is used this way. If that matters to you, choose a secondary account.':
+        'YouTube n’a pas prévu cet usage : il pourrait suspendre un compte utilisé ainsi. Si cela vous inquiète, prenez un compte secondaire.',
+    'Go on': 'Continuer',
+    'One moment...': 'Un instant…',
+    'This phone cannot show the page of Google':
+        'Ce téléphone ne peut pas afficher la page de Google',
+    'The session could not be saved on this phone':
+        'La session n’a pas pu être enregistrée sur ce téléphone',
+    'All set: YouTube knows the age of this account':
+        'C’est prêt : YouTube connaît l’âge de ce compte',
+    'YouTube did not keep this session. Sign in again.':
+        'YouTube n’a pas gardé cette session. Reconnectez-vous.',
+    'YouTube does not know the age of your Google account':
+        'YouTube ne connaît pas l’âge de votre compte Google',
+    'YouTube did not answer. A track will tell.':
+        'YouTube n’a pas répondu. On le saura au premier titre.',
+    'Google account': 'Compte Google',
+    'Signed out: the session is erased from this phone':
+        'Déconnecté : la session est effacée de ce téléphone',
+    'Only used for tracks with an age limit, all listed below. The session stays on this phone, encrypted.':
+        'Il ne sert qu’aux titres à limite d’âge, tous listés plus bas. La session reste sur ce téléphone, chiffrée.',
+    'Signed in': 'Connecté',
+    'Asking YouTube...': 'On demande à YouTube…',
+    'This session is over': 'Cette session est terminée',
+    'YouTube does not know the age of this account':
+        'YouTube ne connaît pas l’âge de ce compte',
+    'Ready': 'Prêt',
+    'Sign in again': 'Se reconnecter',
+    'Verify my age on YouTube': 'Vérifier mon âge sur YouTube',
+    'Once only, with the same account. In Europe, Google may ask for an ID or a credit card.':
+        'Une seule fois, avec le même compte. En Europe, Google peut demander une pièce d’identité ou une carte de crédit.',
+    'Check again': 'Vérifier de nouveau',
+    'Get the originals back (%s)': 'Reprendre les originaux (%s)',
+    'Instead of the versions already downloaded':
+        'À la place des versions déjà téléchargées',
+    'Sign out': 'Se déconnecter',
+    'YouTube checks your age itself. For tracks with an age limit only.':
+        'YouTube vérifie lui-même votre âge. Seulement pour les titres à limite d’âge.',
+    'Played with your account': 'Lus avec votre compte',
+    'Sign in again to your Google account, in the settings':
+        'Reconnectez votre compte Google dans les réglages',
+    'YouTube refuses it, even with your account':
+        'YouTube le refuse, même avec votre compte',
+    'Your account, for the tracks with an age limit: YouTube knows which ones you play. They are listed in the settings, with the refused tracks.':
+        'Votre compte, pour les titres à limite d’âge : YouTube sait lesquels vous écoutez. Ils sont listés dans les réglages, avec les titres refusés.',
+    'Your account is fine, but its sound could not be read':
+        'Votre compte est accepté, mais le son n’a pas pu être lu',
+    'Sound not read, although your account is fine':
+        'Son non lu, bien que votre compte soit accepté',
+    'YouTube accepted your account, but Alchemy could not read the sound. The application log says why.':
+        'YouTube a accepté votre compte, mais Alchemy n’a pas pu lire le son. Le journal de l’application dit pourquoi.',
   },
 };

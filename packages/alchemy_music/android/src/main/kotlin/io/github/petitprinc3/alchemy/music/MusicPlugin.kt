@@ -2,6 +2,8 @@ package io.github.petitprinc3.alchemy.music
 
 import com.metrolist.innertubex.InnerTubeHttpException
 import io.flutter.embedding.engine.plugins.FlutterPlugin
+import io.flutter.embedding.engine.plugins.activity.ActivityAware
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.ktor.client.HttpClient
@@ -16,8 +18,9 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 
 /** A plugin, and not a part of the activity: Android Auto opens the app without its screens. */
-class MusicPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
+class MusicPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, ActivityAware {
     private lateinit var channel: MethodChannel
+    private lateinit var account: AccountCalls
     private lateinit var scope: CoroutineScope
     private var http: HttpClient? = null
     private var pages: MusicPages? = null
@@ -26,10 +29,21 @@ class MusicPlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         channel = MethodChannel(binding.binaryMessenger, "alchemy/music")
         channel.setMethodCallHandler(this)
+        account = AccountCalls(binding.applicationContext, binding.binaryMessenger, scope)
     }
+
+    override fun onAttachedToActivity(binding: ActivityPluginBinding) = account.attach(binding)
+
+    override fun onReattachedToActivityForConfigChanges(binding: ActivityPluginBinding) =
+        account.attach(binding)
+
+    override fun onDetachedFromActivity() = account.attach(null)
+
+    override fun onDetachedFromActivityForConfigChanges() = account.attach(null)
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         channel.setMethodCallHandler(null)
+        account.dispose()
         scope.cancel()
         pages?.close()
         http?.close()

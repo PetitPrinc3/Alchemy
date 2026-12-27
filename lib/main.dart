@@ -18,9 +18,12 @@ import 'package:quick_actions/quick_actions.dart';
 
 import 'api/definitions.dart';
 import 'api/download.dart';
+import 'api/google_account.dart';
 import 'api/listening.dart';
 import 'api/music_library.dart';
+import 'api/other_versions.dart';
 import 'api/user_library.dart';
+import 'api/version_finder.dart';
 import 'service/alerts.dart';
 import 'service/audio_service.dart';
 import 'service/surfaces.dart';
@@ -36,6 +39,7 @@ import 'ui/downloaded_screen.dart';
 import 'ui/home_screen.dart';
 import 'ui/migration_screen.dart';
 import 'ui/links.dart';
+import 'ui/menu.dart';
 import 'ui/settings_screen.dart';
 import 'ui/settings/updates_screen.dart';
 import 'ui/welcome_screen.dart';
@@ -256,13 +260,45 @@ class _MainScreenState extends State<MainScreen>
     inBackground('quick actions', _prepareQuickActions);
     inBackground('deep links', _setupDeepLinks);
     inBackground('shortcut', _loadPreloadInfo);
-    if (mounted) surfaces.onOpen = _openFromWidget;
+    if (mounted) {
+      surfaces.onOpen = _openFromWidget;
+      GetIt.I<AudioPlayerHandler>().onRefused = _onRefused;
+      _replacements = otherVersions.found.listen(_onReplaced);
+    }
     if (widget.opensImporter) inBackground('import', _openImporter);
     inBackground('new episodes', () async {
       await localLibraryReady;
       alerts.start();
     });
     inBackground('update check', updater.checkDaily);
+    inBackground('google account',
+        () => googleAccount.use(settings.refusedTracks == RefusedTracks.account));
+  }
+
+  /// With the Google account of the user: what is wrong is for the settings.
+  void _onRefused(Track track, String reason) {
+    if (!GoogleAccount.failures.contains(reason)) return;
+    otherVersions.note(track, reason);
+    inBackground('google account', googleAccount.refresh);
+  }
+
+  StreamSubscription<Refused>? _replacements;
+  final List<Refused> _replaced = [];
+
+  /// A whole playlist can be downloaded: said once for all of them.
+  void _onReplaced(Refused about) {
+    _replaced.add(about);
+    if (_replaced.length > 1) return;
+    Timer(const Duration(milliseconds: 1500), () {
+      toast(_replaced.length == 1
+          ? 'YouTube refuses “%s”: another version plays'
+              .i18n
+              .replaceFirst('%s', _replaced.first.original.title ?? '')
+          : 'YouTube refuses %s tracks: other versions replace them'
+              .i18n
+              .replaceFirst('%s', '${_replaced.length}'));
+      _replaced.clear();
+    });
   }
 
   Future<void> _openImporter() async {
@@ -384,6 +420,8 @@ class _MainScreenState extends State<MainScreen>
   @override
   void dispose() {
     surfaces.onOpen = null;
+    GetIt.I<AudioPlayerHandler>().onRefused = null;
+    _replacements?.cancel();
     _urlLinkStream?.cancel();
     _lifeCycleListener.dispose();
     selectedTab.removeListener(_onTab);

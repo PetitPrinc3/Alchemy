@@ -10,6 +10,7 @@ import '../api/made_lists.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
 import '../api/phone_library.dart';
+import '../api/playlist_cover.dart';
 import '../api/user_library.dart';
 import '../fonts/line_icons.dart';
 import '../main.dart';
@@ -292,7 +293,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               PlaylistDetails(Playlist(
                 id: '1',
                 title: 'Your Top Tracks'.i18n,
-                image: _topTracks.first.image,
+                image: coverOf(_topTracks),
                 tracks: _topTracks,
               )),
             ),

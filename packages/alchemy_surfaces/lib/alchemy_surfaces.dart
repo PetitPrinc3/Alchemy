@@ -66,11 +66,18 @@ class AlchemySurfaces {
   /// [onFind] when the player reaches a track of another service: gives its id on
   /// YouTube Music, or null if it is not there.
   ///
+  /// [onFindOther] when YouTube refuses a track: gives another video of it, or
+  /// null. `reason` is the one of [refusal], and `refused` the last video it
+  /// gave, if it is refused as well.
+  ///
   /// Call it once the player can answer: what was tapped before comes then.
   Future<void> listen({
     required void Function(String screen) onOpen,
     required Future<void> Function(String command) onCommand,
     required Future<String?> Function(String id) onFind,
+    required Future<String?> Function(
+            String id, String? reason, String? refused)
+        onFindOther,
   }) async {
     _channel.setMethodCallHandler((call) async {
       switch (call.method) {
@@ -80,6 +87,11 @@ class AlchemySurfaces {
           await onCommand(call.arguments as String);
         case 'find':
           return await onFind(call.arguments as String);
+        case 'findOther':
+          final Map<Object?, Object?> about =
+              call.arguments as Map<Object?, Object?>;
+          return await onFindOther(about['id']! as String,
+              about['reason'] as String?, about['refused'] as String?);
       }
     });
     final String? first = await _channel.invokeMethod<String>('ready');
@@ -94,6 +106,15 @@ class AlchemySurfaces {
   /// until the app is closed.
   Future<String> startServer() async =>
       (await _channel.invokeMethod<String>('startServer'))!;
+
+  /// Why YouTube does not give the sound of a video, in a word, or null if it
+  /// does: `gone`, `country`, `age`, `paid`, `blocked`, `network` or `changed`.
+  Future<String?> refusal(String video) =>
+      _channel.invokeMethod<String>('refusal', video);
+
+  /// Asks again where to read a track that is refused, the next time.
+  Future<void> forgetOther(String id) =>
+      _channel.invokeMethod('forgetOther', id);
 
   /// Asks the launcher to add a widget: `player` or `shortcuts`. False if the
   /// launcher cannot, in which case the user adds it by hand.

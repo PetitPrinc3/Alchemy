@@ -9,12 +9,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
 import 'package:get_it/get_it.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:logging/logging.dart';
 import 'package:rxdart/rxdart.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:visibility_detector/visibility_detector.dart';
 
 import '../api/definitions.dart';
 import '../api/download.dart';
+import '../api/library_finder.dart';
 import '../api/music_library.dart';
 import '../api/music_links.dart';
 import '../api/phone_library.dart';
@@ -28,6 +29,7 @@ import 'expandable_player.dart';
 import 'liquid.dart';
 import 'lyrics.dart';
 import 'menu.dart';
+import 'refused.dart';
 import 'settings/quality_settings.dart';
 import 'speed_sheet.dart';
 import 'theme.dart';
@@ -60,9 +62,18 @@ class PlayerCover extends StatelessWidget {
               Image.asset('assets/cover.jpg', fit: BoxFit.cover),
         ),
         Image(
+          // Not the former one until this one is there: it would be over the
+          // thumbnail, and show the cover of another track
+          key: ValueKey(url),
           image: ResizeImage(imagesDatabase.getProvider(url), width: pixels),
           fit: BoxFit.cover,
-          gaplessPlayback: true,
+          frameBuilder: (context, child, frame, isImmediate) => isImmediate
+              ? child
+              : AnimatedOpacity(
+                  opacity: frame == null ? 0 : 1,
+                  duration: const Duration(milliseconds: 180),
+                  child: child,
+                ),
           // Drawn eight times smaller in the mini bar: needs mipmaps
           filterQuality: FilterQuality.medium,
           errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
@@ -236,15 +247,26 @@ class PlayerControls extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 4),
-                      Text(
-                        item?.displaySubtitle ?? item?.artist ?? '',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.w500,
-                          color: PlayerColors.of(context).soft,
-                        ),
+                      Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              item?.displaySubtitle ?? item?.artist ?? '',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w500,
+                                color: PlayerColors.of(context).soft,
+                              ),
+                            ),
+                          ),
+                          if (item != null)
+                            OtherVersionPill(
+                              waiting.idNow(item.id) ?? item.id,
+                              onNavigate: playerSheet.close,
+                            ),
+                        ],
                       ),
                     ],
                   ),
@@ -877,140 +899,160 @@ class _QualityInfoWidgetState extends State<QualityInfoWidget> {
   }
 }
 
+/// The covers of the queue, side by side. The one that shows is always the one
+/// of the playing track, once nothing moves.
 class BigAlbumArt extends StatefulWidget {
-  const BigAlbumArt({super.key});
+  const BigAlbumArt({required this.expansion, super.key});
+
+  /// Of the player: these covers only show at 1
+  final Animation<double> expansion;
 
   @override
-  _BigAlbumArtState createState() => _BigAlbumArtState();
+  State<BigAlbumArt> createState() => _BigAlbumArtState();
 }
 
-class _BigAlbumArtState extends State<BigAlbumArt> with WidgetsBindingObserver {
+class _BigAlbumArtState extends State<BigAlbumArt> {
   final AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
-  List<MediaItem> _items = [];
-  late PageController _pageController;
-  StreamSubscription? _currentItemAndQueueSub;
+  late List<MediaItem> _items = audioHandler.queue.value;
+  late final PageController _pageController = PageController(
+    initialPage: audioHandler.currentIndex,
+  );
+  StreamSubscription<void>? _changes;
+
+  /// The page that an animation is going to
+  int? _heading;
   // Not in setState: they change nothing on screen
-  bool _isVisible = false;
   bool _isUserSwiping = false, _isSwipeSkipping = false;
+
+  /// The queue, for instance, can be over the player
+  bool _isOnTop = true;
 
   @override
   void initState() {
     super.initState();
-    _pageController = PageController(initialPage: audioHandler.currentIndex);
-
-    _items = audioHandler.queue.value;
-
-    _currentItemAndQueueSub =
-        Rx.combineLatest2<MediaItem?, List<MediaItem>, void>(
-          audioHandler.mediaItem,
-          audioHandler.queue,
-          (mediaItem, queue) {
-            if (queue.isNotEmpty) {
-              if (mounted && !identical(queue, _items)) {
-                setState(() => _items = queue);
-                // The new pages must exist before going to one of them
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted) _handleMediaItemChange(mediaItem);
-                });
-              } else {
-                _handleMediaItemChange(mediaItem);
-              }
-            }
-          },
-        ).listen((_) {});
-
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  void _handleMediaItemChange(MediaItem? item) async {
-    if (_isUserSwiping || _isSwipeSkipping) return;
-    final targetItemId = item?.id ?? '';
-    final targetPage = audioHandler.queue.value.indexWhere(
-      (item) => item.id == targetItemId,
-    );
-    if (targetPage == -1 || !_pageController.hasClients) return;
-
-    // No need to animating to the same page
-    if (_pageController.page?.round() == targetPage) return;
-
-    if (_isVisible) {
-      // Widget is visible, animate to the target page
-      await _pageController.animateToPage(
-        targetPage,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-      );
-    } else {
-      // Widget is not visible, jump to the target page without animation
-      _pageController.jumpToPage(targetPage);
-    }
+    _changes = Rx.merge<void>([
+      audioHandler.queue,
+      audioHandler.mediaItem,
+    ]).listen((_) {
+      if (!mounted) return;
+      final List<MediaItem> queue = audioHandler.queue.value;
+      if (queue.isNotEmpty && !identical(queue, _items)) {
+        setState(() => _items = queue);
+      }
+      // The new pages must exist before going to one of them
+      WidgetsBinding.instance.addPostFrameCallback((_) => _follow());
+    });
+    widget.expansion.addStatusListener(_onPlayerMoved);
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _currentItemAndQueueSub?.cancel();
+    widget.expansion.removeStatusListener(_onPlayerMoved);
+    _changes?.cancel();
     _pageController.dispose();
     super.dispose();
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    super.didChangeAppLifecycleState(state);
-    _isVisible = state == AppLifecycleState.resumed;
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _isOnTop = ModalRoute.isCurrentOf(context) ?? true;
+  }
+
+  void _onPlayerMoved(AnimationStatus status) {
+    if (!status.isAnimating) _follow();
+  }
+
+  int get _playing {
+    final String? id = audioHandler.mediaItem.value?.id;
+    final int index = audioHandler.currentIndex;
+    // The same track can be there twice
+    return _items.elementAtOrNull(index)?.id == id
+        ? index
+        : _items.indexWhere((item) => item.id == id);
+  }
+
+  /// Goes to the cover of the playing track.
+  Future<void> _follow() async {
+    if (!mounted || !_pageController.hasClients) return;
+    if (_isUserSwiping || _isSwipeSkipping) return;
+    final int target = _playing;
+    if (target == -1 || target == _heading) return;
+    if (_heading == null && (_pageController.page! - target).abs() < 0.001) {
+      return;
+    }
+    // Nobody sees it: an animation would wait there, and start once the player
+    // is open, towards a track of the past
+    if (widget.expansion.value < 1 || !_isOnTop) {
+      _heading = null;
+      _pageController.jumpToPage(target);
+      return;
+    }
+    _heading = target;
+    await _pageController.animateToPage(
+      target,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeInOut,
+    );
+    if (_heading != target) return; // Another one took over
+    _heading = null;
+    // Stopped on the way, or the track changed in the meantime
+    await _follow();
+  }
+
+  Future<void> _skipTo(int page) async {
+    _isSwipeSkipping = true;
+    try {
+      await audioHandler.skipToQueueItem(page);
+      // The player says it a little later
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+    } finally {
+      _isSwipeSkipping = false;
+    }
+    // Unless this track does not play
+    await _follow();
+  }
+
+  bool _onScroll(ScrollNotification notification) {
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      _isUserSwiping = true;
+      _heading = null;
+    } else if (notification is UserScrollNotification &&
+        notification.direction == ScrollDirection.idle &&
+        _isUserSwiping) {
+      _isUserSwiping = false;
+      final int page = _pageController.page!.round();
+      if (page != _playing) _skipTo(page);
+    }
+    return false;
   }
 
   @override
   Widget build(BuildContext context) {
-    return VisibilityDetector(
-      key: const Key('big_album_art'),
-      onVisibilityChanged: (VisibilityInfo info) {
-        _isVisible = info.visibleFraction > 0.0;
-      },
-      child: NotificationListener<ScrollNotification>(
-        onNotification: (notification) {
-          if (notification is ScrollStartNotification &&
-              notification.dragDetails != null) {
-            _isUserSwiping = true;
-          } else if (notification is UserScrollNotification) {
-            if (notification.direction == ScrollDirection.idle &&
-                _isUserSwiping) {
-              _isUserSwiping = false;
-              final targetPage = _pageController.page!.round();
-              if (audioHandler.currentIndex != targetPage) {
-                () async {
-                  _isSwipeSkipping = true;
-                  try {
-                    await audioHandler.skipToQueueItem(targetPage);
-                  } finally {
-                    _isSwipeSkipping = false;
-                  }
-                }();
-              }
-            }
-          }
-          return false;
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onScroll,
+      child: PageView.builder(
+        controller: _pageController,
+        itemCount: _items.length,
+        itemBuilder: (context, index) {
+          final MediaItem item = _items[index];
+          return GestureDetector(
+            // Another queue: its covers do not start as the former ones
+            key: ValueKey(item.id),
+            onTap: () => showImageViewer(
+              context,
+              item.artUri?.toString() ?? '',
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(PlayerCover.radius),
+              child: LayoutBuilder(
+                builder: (context, constraints) =>
+                    PlayerCover(item, size: constraints.maxWidth),
+              ),
+            ),
+          );
         },
-        child: PageView.builder(
-          controller: _pageController,
-          itemCount: _items.length,
-          itemBuilder: (context, index) {
-            final MediaItem item = _items[index];
-            return GestureDetector(
-              onTap: () => showImageViewer(
-                context,
-                item.artUri?.toString() ?? '',
-              ),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(PlayerCover.radius),
-                child: LayoutBuilder(
-                  builder: (context, constraints) =>
-                      PlayerCover(item, size: constraints.maxWidth),
-                ),
-              ),
-            );
-          },
-        ),
       ),
     );
   }
@@ -1023,33 +1065,148 @@ class QueueScreen extends StatefulWidget {
   _QueueScreenState createState() => _QueueScreenState();
 }
 
-class _QueueScreenState extends State<QueueScreen> {
+class _QueueScreenState extends State<QueueScreen>
+    with SingleTickerProviderStateMixin {
   AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
-  ScrollController? _scrollController;
+  final ScrollController _scrollController = ScrollController();
+  late final PlaybackClock _clock = PlaybackClock(this)..isOpen = true;
+  StreamSubscription<QueueState>? _changes;
+
+  /// What is on screen: the queue of the player, or the one it is about to have
+  late QueueState _shown = audioHandler.queueState;
+  late List<String> _keys = _keysOf(_shown.queue);
+
+  /// Moves that the player has not done yet, one after the other
+  Future<void> _moves = Future.value();
+  int _waiting = 0;
+  bool _isMoving = false;
+
+  int get _index => _shown.queueIndex ?? 0;
 
   @override
   void initState() {
-    _scrollController = ScrollController();
     super.initState();
-    final currentIndex = audioHandler.queueState.queueIndex ?? 0;
-    if (currentIndex > 0) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !_scrollController!.hasClients) return;
-        // Directly there: animating would build every track on the way
-        _scrollController!.jumpTo(
-          min(
-            currentIndex * 72.0, // Estimated TrackTile height
-            _scrollController!.position.maxScrollExtent,
-          ),
-        );
+    WidgetsBinding.instance.addPostFrameCallback((_) => _open());
+    _changes = audioHandler.queueStateStream.listen(_onChange);
+  }
+
+  /// A row keeps its key wherever it goes, and so its cover: with its place in
+  /// the key, every row between the two places would be built again. The same
+  /// track can be there twice.
+  static List<String> _keysOf(List<MediaItem> queue) {
+    final Map<String, int> seen = {};
+    return [
+      for (final MediaItem item in queue)
+        '${item.id}_${seen.update(item.id, (n) => n + 1, ifAbsent: () => 0)}',
+    ];
+  }
+
+  void _show(QueueState state) => setState(() {
+        _shown = state;
+        _keys = _keysOf(state.queue);
       });
-    }
+
+  /// Shows it moved at once. The player takes a moment, during which it gives
+  /// the former order, then the new one with the wrong track playing.
+  Future<void> _move(int from, int to) async {
+    if (from == to) return;
+    final List<MediaItem> queue = List.of(_shown.queue);
+    queue.insert(to, queue.removeAt(from));
+    // Without the moved track, then with it
+    final int left = _index - (from < _index ? 1 : 0);
+    final int index = from == _index ? to : left + (to <= left ? 1 : 0);
+    _waiting++;
+    _show(QueueState(
+      queue,
+      index,
+      _shown.shuffleIndices,
+      _shown.repeatMode,
+      _shown.shuffleMode,
+    ));
+    final Future<void> move =
+        _moves.then((_) => audioHandler.moveQueueItem(from, to));
+    _moves = move.catchError((Object e) {
+      Logger.root.warning('Track of the queue not moved: $e');
+    });
+    await _moves;
+    // Its last news are on the way
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    _waiting--;
+    // The truth, whatever happened
+    if (mounted) _onChange(audioHandler.queueState);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _clock.isStill = MediaQuery.disableAnimationsOf(context);
   }
 
   @override
   void dispose() {
-    _scrollController?.dispose();
+    _changes?.cancel();
+    _clock.dispose();
+    _scrollController.dispose();
     super.dispose();
+  }
+
+  /// Height of a row. They all have the same: the list says how high they are
+  /// together, whatever the size of the text.
+  double get _row {
+    final ScrollPosition position = _scrollController.position;
+    return (position.maxScrollExtent + position.viewportDimension - _bottom) /
+        max(1, _shown.queue.length);
+  }
+
+  double get _bottom => MediaQuery.viewPaddingOf(context).bottom;
+
+  /// Where the list has to be for a row to show, with a few of those before it.
+  double _placeOf(int index) {
+    final ScrollPosition position = _scrollController.position;
+    return (index * _row - (position.viewportDimension - _row) * 0.3)
+        .clamp(0.0, position.maxScrollExtent);
+  }
+
+  void _scrollTo(double place) => _clock.isStill
+      ? _scrollController.jumpTo(place)
+      : _scrollController.animateTo(
+          place,
+          duration: const Duration(milliseconds: 520),
+          curve: Curves.easeOutCubic,
+        );
+
+  /// Arrives at the playing track. From nearby: coming from the top would build
+  /// every track on the way.
+  void _open() {
+    // Everything fits on the screen when there is nowhere to go
+    if (!mounted ||
+        !_scrollController.hasClients ||
+        _scrollController.position.maxScrollExtent <= 0) {
+      return;
+    }
+    final double place = _placeOf(_index);
+    _scrollController.jumpTo(max(0, place - _row * 5));
+    _scrollTo(place);
+  }
+
+  /// Follows the music, unless the user went to see somewhere else.
+  void _onChange(QueueState state) {
+    if (_waiting > 0 || state == _shown) return;
+    String? playingIn(QueueState state) =>
+        state.queue.elementAtOrNull(state.queueIndex ?? 0)?.id;
+    final int index = state.queueIndex ?? 0;
+    final int former = _index;
+    final bool isSame = playingIn(state) == playingIn(_shown);
+    _show(state);
+    if (isSame || _isMoving || !_scrollController.hasClients) return;
+    final ScrollPosition position = _scrollController.position;
+    if (position.maxScrollExtent <= 0) return;
+    bool isSeen(int index) {
+      final double top = index * _row - position.pixels;
+      return top > -_row / 2 && top < position.viewportDimension - _row;
+    }
+
+    if (isSeen(former) && !isSeen(index)) _scrollTo(_placeOf(index));
   }
 
   /// As tall as the row: a finger between two of them must not start a track
@@ -1057,12 +1214,36 @@ class _QueueScreenState extends State<QueueScreen> {
       BoxConstraints.tightFor(width: 46, height: 66);
 
   /// A long press moves it, the dots open its menu.
-  Widget _tile(QueueState queueState, int index) {
-    final MediaItem item = queueState.queue[index];
+  Widget _tile(int index) {
+    final bool isPlaying = index == _index;
     return ReorderableDelayedDragStartListener(
-      key: ValueKey('${item.id}_$index'),
+      key: ValueKey(_keys[index]),
       index: index,
-      child: TrackTile(
+      child: Semantics(
+        selected: isPlaying,
+        // The same widgets, playing or not: the row is not built again
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: isPlaying
+                  ? RepaintBoundary(
+                      child: CustomPaint(
+                        painter: PlayingRowPainter(
+                          clock: _clock,
+                          color: Theme.of(context).primaryColor,
+                        ),
+                      ),
+                    )
+                  : const SizedBox(),
+            ),
+            _track(_shown.queue[index], index),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _track(MediaItem item, int index) => TrackTile(
         Track.fromMediaItem(item),
         holdOpensMenu: false,
         padding: const EdgeInsets.fromLTRB(pageMargin, 0, 9, 0),
@@ -1093,9 +1274,7 @@ class _QueueScreenState extends State<QueueScreen> {
             ),
           ],
         ),
-      ),
-    );
-  }
+      );
 
   /// The page asked for opens in the app, under the queue and the player.
   void _leave() {
@@ -1103,70 +1282,70 @@ class _QueueScreenState extends State<QueueScreen> {
     Navigator.of(context).pop();
   }
 
-  Future<void> _createPlaylist(QueueState queueState) =>
+  Future<void> _createPlaylist() =>
       MenuSheet().createPlaylist(
         context,
-        tracks: queueState.queue.map(Track.fromMediaItem).toList(),
+        tracks: _shown.queue.map(Track.fromMediaItem).toList(),
       );
 
   @override
   Widget build(BuildContext context) {
-    // Follows the queue: a removed, moved or shuffled track shows immediately
-    return StreamBuilder<QueueState>(
-      stream: audioHandler.queueStateStream,
-      builder: (context, snapshot) {
-        final QueueState queueState = snapshot.data ?? QueueState.empty;
-        final bool isShuffled =
-            queueState.shuffleMode == AudioServiceShuffleMode.all;
+    final bool isShuffled =
+        _shown.shuffleMode == AudioServiceShuffleMode.all;
 
-        return Scaffold(
-          appBar: FreezerAppBar(
-            'Queue'.i18n,
-            actions: <Widget>[
-              IconButton(
-                icon: Icon(
-                  LineIcons.plus,
-                  semanticLabel: 'Create playlist'.i18n,
-                ),
-                onPressed: () => _createPlaylist(queueState),
-              ),
-              IconButton(
-                icon: Icon(
-                  isShuffled
-                      ? LineIcons.shuffle_active
-                      : LineIcons.shuffle,
-                  semanticLabel: 'Shuffle'.i18n,
-                ),
-                onPressed: audioHandler.toggleShuffle,
-              ),
-              IconButton(
-                icon: Icon(
-                  LineIcons.trash,
-                  semanticLabel: 'Clear all'.i18n,
-                ),
-                onPressed: () {
-                  audioHandler.clearQueue();
-                  playerSheet.close();
-                  Navigator.of(context).pop();
-                },
-              ),
-              const SizedBox(width: 8),
-            ],
+    return Scaffold(
+      appBar: FreezerAppBar(
+        'Queue'.i18n,
+        actions: <Widget>[
+          IconButton(
+            icon: Icon(
+              LineIcons.plus,
+              semanticLabel: 'Create playlist'.i18n,
+            ),
+            onPressed: _createPlaylist,
           ),
-          body: ReorderableListView.builder(
-            scrollController: _scrollController,
-            buildDefaultDragHandles: false,
-            itemCount: queueState.queue.length,
-            itemBuilder: (context, index) => _tile(queueState, index),
-            onReorderStart: (_) => HapticFeedback.mediumImpact(),
-            onReorder: (int oldIndex, int newIndex) {
-              if (newIndex > oldIndex) newIndex -= 1;
-              if (oldIndex == newIndex) return;
-              audioHandler.moveQueueItem(oldIndex, newIndex);
+          IconButton(
+            icon: Icon(
+              isShuffled
+                  ? LineIcons.shuffle_active
+                  : LineIcons.shuffle,
+              semanticLabel: 'Shuffle'.i18n,
+            ),
+            onPressed: audioHandler.toggleShuffle,
+          ),
+          IconButton(
+            icon: Icon(
+              LineIcons.trash,
+              semanticLabel: 'Clear all'.i18n,
+            ),
+            onPressed: () {
+              audioHandler.clearQueue();
+              playerSheet.close();
+              Navigator.of(context).pop();
             },
           ),
-        );
-      },
+          const SizedBox(width: 8),
+        ],
+      ),
+      body: ReorderableListView.builder(
+        scrollController: _scrollController,
+        buildDefaultDragHandles: false,
+        padding: EdgeInsets.only(bottom: _bottom),
+        // The place of a track is known before it was ever built
+        prototypeItem: _shown.queue.isEmpty
+            ? null
+            : _track(_shown.queue.first, 0),
+        itemCount: _shown.queue.length,
+        itemBuilder: (context, index) => _tile(index),
+        onReorderStart: (_) {
+          _isMoving = true;
+          HapticFeedback.mediumImpact();
+        },
+        onReorderEnd: (_) => _isMoving = false,
+        onReorder: (int oldIndex, int newIndex) {
+          _move(oldIndex, newIndex > oldIndex ? newIndex - 1 : newIndex);
+        },
+      ),
     );
   }
 }

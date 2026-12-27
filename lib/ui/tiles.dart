@@ -16,6 +16,7 @@ import '../api/music_links.dart';
 import '../api/offline_library.dart';
 import '../api/phone_library.dart';
 import '../api/user_library.dart';
+import '../api/version_finder.dart';
 import '../api/waiting.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
@@ -29,6 +30,7 @@ import 'details_screens.dart';
 import 'made_cover.dart';
 import 'menu.dart';
 import 'phone_screen.dart';
+import 'refused.dart';
 import 'theme.dart';
 import 'versions_screen.dart';
 
@@ -66,12 +68,22 @@ mixin LiveTrack<T extends StatefulWidget> on State<T> {
 
   /// From another service, and not on YouTube Music
   bool isMissing = false;
+
+  /// Refused by YouTube, and heard from another video
+  bool isReplaced = false;
   String? _id;
 
   StreamSubscription<void>? _item;
   StreamSubscription<void>? _state;
   late final Listenable _others = Listenable.merge(
-      [offlineLibrary, network, downloadManager.progress, musicLibrary, waiting]);
+      [
+        offlineLibrary,
+        network,
+        downloadManager.progress,
+        musicLibrary,
+        waiting,
+        otherVersions,
+      ]);
 
   @override
   void initState() {
@@ -100,13 +112,22 @@ mixin LiveTrack<T extends StatefulWidget> on State<T> {
     super.dispose();
   }
 
-  Object get _live =>
-      (_id, playing, progress, isOnDevice, isPlayable, isLoved, isMissing);
+  Object get _live => (
+        _id,
+        playing,
+        progress,
+        isOnDevice,
+        isPlayable,
+        isLoved,
+        isMissing,
+        isReplaced,
+      );
 
   void _read() {
     final AudioPlayerHandler player = GetIt.I<AudioPlayerHandler>();
     _id = liveId;
     isMissing = waiting.isMissing(liveId);
+    isReplaced = replacementOf(liveId) != null;
     playing = liveId == null || player.mediaItem.value?.id != liveId
         ? PlayingState.NONE
         : player.playbackState.value.playing
@@ -136,6 +157,19 @@ class DownloadedIcon extends StatelessWidget {
         size: 14,
         color: Theme.of(context).primaryColor,
         semanticLabel: 'Downloaded'.i18n,
+      );
+}
+
+/// Its sound comes from another video than the one it is known by.
+class OtherVersionIcon extends StatelessWidget {
+  const OtherVersionIcon({super.key});
+
+  @override
+  Widget build(BuildContext context) => Icon(
+        otherVersionIcon,
+        size: 14,
+        color: AlchemyPalette.of(context).text,
+        semanticLabel: 'Other version'.i18n,
       );
 }
 
@@ -409,8 +443,10 @@ class _TrackTileState extends State<TrackTile> with LiveTrack {
             subtitle: [
               track.artistString ?? '',
               if (isMissing) 'not found'.i18n,
+              if (isReplaced) 'other version'.i18n,
             ].where((s) => s.isNotEmpty).join(', '),
             badges: [
+              if (isReplaced) const OtherVersionIcon(),
               if (PhoneLibrary.owns(track.id)) ...[
                 if (widget.showOrigin) const PhoneIcon(),
               ] else if (isOnDevice)
@@ -566,8 +602,8 @@ class PlaylistTile extends StatelessWidget {
       );
 }
 
-/// The cover of a playlist of the user is the one of its first track, which may
-/// still have to be found.
+/// The cover of a playlist of the user comes from its tracks, which may all still
+/// have to be found: the first one is enough to begin with.
 class CoverOf extends StatelessWidget {
   final Playlist playlist;
   final Widget Function(BuildContext context, ImageDetails? image) builder;

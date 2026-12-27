@@ -311,7 +311,8 @@ class _DetailPageState extends State<DetailPage> {
       return cover(size);
     }
     return GestureDetector(
-      onTap: widget.image?.full == null
+      // The covers of a playlist are those of its tracks: nothing more to see
+      onTap: widget.image?.full == null || widget.image?.parts != null
           ? null
           : () => showImageViewer(context, widget.image!.full!),
       child: Cover(widget.image, size: size, isRound: widget.isRound),

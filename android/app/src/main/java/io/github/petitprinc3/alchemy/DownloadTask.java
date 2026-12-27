@@ -29,10 +29,16 @@ final class DownloadTask extends Thread {
     final Download download;
     /** Where the file ends up. Null until it is known. */
     volatile File result;
+    /** What went wrong, for the log. Null if all went well. */
+    volatile String failure;
+    /** Whether the same can work in a moment. */
+    volatile boolean canRetry;
 
     private final DownloadService service;
     private final DownloadSettings settings;
     private volatile boolean isStopped;
+    /** Can be interrupted then, and only then: what follows writes the final file. */
+    private boolean isReading;
 
     DownloadTask(DownloadService service, Download download, DownloadSettings settings) {
         super("download " + download.id);
@@ -41,26 +47,44 @@ final class DownloadTask extends Thread {
         this.settings = settings;
     }
 
-    void cancel() {
+    synchronized void cancel() {
         isStopped = true;
+        // It may be waiting before a new attempt
+        if (isReading) interrupt();
+    }
+
+    private synchronized void setReading(boolean value) {
+        isReading = value;
+        if (!value) Thread.interrupted();
     }
 
     @Override
     public void run() {
+        download.reason = null;
         try {
             download();
             download.state = Download.State.DONE;
         } catch (Stopped e) {
             download.state = Download.State.NONE;
         } catch (MusicSource.Unavailable e) {
-            service.logger.error("No audio: " + e.getMessage(), download);
-            boolean canWork = "network".equals(e.reason) || "blocked".equals(e.reason);
-            download.state = canWork ? Download.State.ERROR : Download.State.UNAVAILABLE;
+            failure = "No audio: " + e.getMessage();
+            canRetry = "network".equals(e.reason);
+            download.reason = e.reason;
+            end(canRetry || "blocked".equals(e.reason)
+                    ? Download.State.ERROR : Download.State.UNAVAILABLE);
         } catch (Exception e) {
-            service.logger.error("Download failed: " + e, download);
-            download.state = Download.State.ERROR;
+            failure = "Download failed: " + e;
+            // Rather than a folder that cannot be written
+            canRetry = isReading && e instanceof IOException;
+            download.reason = null;
+            end(Download.State.ERROR);
         }
         service.onTaskEnd();
+    }
+
+    private void end(Download.State state) {
+        // What comes from the interruption is not a failure
+        download.state = isStopped ? Download.State.NONE : state;
     }
 
     private void download() throws Exception {
@@ -76,12 +100,10 @@ final class DownloadTask extends Thread {
         if (folder == null || !folder.isDirectory() && !folder.mkdirs() && !folder.isDirectory()) {
             throw new IOException("Cannot create the folder of " + target);
         }
-        File raw = new File(service.getCacheDir(), download.id + ".part");
-        if (video == null) {
-            readEpisode(raw);
-        } else {
-            readTrack(video, raw, !isForUser ? settings.offlineQuality : MusicSource.Quality.AAC);
-        }
+        setReading(true);
+        File raw = video == null ? readEpisode()
+                : readTrack(video, isForUser ? MusicSource.Quality.AAC : settings.offlineQuality);
+        setReading(false);
         download.state = Download.State.POST;
         service.onProgress();
         if (!isForUser) {
@@ -115,25 +137,54 @@ final class DownloadTask extends Thread {
 
     // ---- Audio ----
 
-    private void readTrack(String id, File to, MusicSource.Quality quality) throws Exception {
+    /** The end of one file cannot follow the beginning of another: each has its own. */
+    private File partOf(long size) {
+        String start = download.id + "-";
+        File part = new File(service.getCacheDir(), start + size + ".part");
+        File[] others = service.getCacheDir().listFiles((folder, name) ->
+                name.startsWith(start) && name.endsWith(".part") && !name.equals(part.getName()));
+        if (others != null) {
+            for (File other : others) other.delete();
+        }
+        return part;
+    }
+
+    private File readTrack(String id, MusicSource.Quality quality) throws Exception {
+        try {
+            return readFromYouTube(id, quality);
+        } catch (MusicSource.Unavailable e) {
+            if (!e.isAboutAge() || !AgeLimited.isOn(service)) throw e;
+            // The app is told: it lists what the account was used for
+            download.reason = e.reason;
+            return AgeLimited.read(service, id, quality, partOf(0), (received, total) -> {
+                download.received = received;
+                download.size = total;
+            }).file;
+        }
+    }
+
+    private File readFromYouTube(String id, MusicSource.Quality quality) throws Exception {
+        MusicSource.Audio known = MusicSource.find(id, quality);
+        File to = partOf(known.size);
         long start = to.length();
         if (start > 0) {
             download.received = start;
-            MusicSource.Audio audio = MusicSource.find(id, quality);
-            if (audio.size > 0 && start == audio.size) return;
-            // Another file than the one it began with
-            if (audio.size == 0 || start > audio.size) {
+            if (start == known.size) return to;
+            if (known.size == 0 || start > known.size) {
                 to.delete();
                 start = 0;
             }
         }
-        try (RemoteAudio audio = new RemoteAudio(id, quality, start, -1)) {
+        try (RemoteAudio audio = new RemoteAudio(id, quality, start, -1,
+                RemoteAudio.Patience.DOWNLOAD)) {
             download.size = audio.total();
             copy(audio, to, start);
         }
+        return to;
     }
 
-    private void readEpisode(File to) throws Exception {
+    private File readEpisode() throws Exception {
+        File to = partOf(0);
         long start = to.length();
         HttpURLConnection connection = open(download.url, start);
         try {
@@ -146,6 +197,7 @@ final class DownloadTask extends Thread {
         } finally {
             connection.disconnect();
         }
+        return to;
     }
 
     /** Podcasts go through several addresses, from http to https and back: Android stops there. */

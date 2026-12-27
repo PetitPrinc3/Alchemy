@@ -6,6 +6,7 @@ import 'definitions.dart';
 import 'list_making.dart';
 import 'listening.dart';
 import 'page_cache.dart';
+import 'playlist_cover.dart';
 import 'tastes.dart';
 import 'user_library.dart';
 
@@ -79,7 +80,7 @@ class MadeLists {
       description: aboutOf(id),
       tracks: tracks,
       trackCount: tracks.length,
-      image: tracks.map((t) => t.image).nonNulls.firstOrNull,
+      image: coverOf(tracks),
       duration: UserLibrary.lengthOf(tracks),
     );
   }

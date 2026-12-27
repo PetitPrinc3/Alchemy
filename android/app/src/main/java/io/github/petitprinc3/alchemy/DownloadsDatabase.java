@@ -15,7 +15,7 @@ import java.util.List;
  * that downloads, which is another process.
  */
 public class DownloadsDatabase extends SQLiteOpenHelper {
-    private static final int VERSION = 2;
+    private static final int VERSION = 3;
     private static final String LOUDNESS = "Loudness";
 
     public DownloadsDatabase(Context context) {
@@ -26,7 +26,7 @@ public class DownloadsDatabase extends SQLiteOpenHelper {
     public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE " + Download.TABLE + " (id INTEGER PRIMARY KEY AUTOINCREMENT, "
                 + "path TEXT, private INTEGER, state INTEGER, trackId TEXT, title TEXT, "
-                + "image TEXT, url TEXT, meta TEXT)");
+                + "image TEXT, url TEXT, meta TEXT, reason TEXT)");
         createLoudness(db);
     }
 
@@ -36,8 +36,11 @@ public class DownloadsDatabase extends SQLiteOpenHelper {
 
     @Override
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
-        if (oldVersion == 1 && newVersion == 2) {
-            createLoudness(db);
+        if (oldVersion < newVersion) {
+            if (oldVersion < 2) createLoudness(db);
+            if (oldVersion < 3) {
+                db.execSQL("ALTER TABLE " + Download.TABLE + " ADD COLUMN reason TEXT");
+            }
             return;
         }
         // Only a queue: what is downloaded is known from the files

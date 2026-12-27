@@ -28,6 +28,7 @@ import 'log_screen.dart';
 import 'menu.dart';
 import 'migration_screen.dart';
 import 'phone_screen.dart';
+import 'refused.dart';
 import 'settings/about_screen.dart';
 import 'settings/appearance_settings.dart';
 import 'settings/downloads_settings.dart';
@@ -37,6 +38,7 @@ import 'settings/keys_screen.dart';
 import 'settings/lastfm_login.dart';
 import 'settings/privacy_screen.dart';
 import 'settings/quality_settings.dart';
+import 'settings/refused_screen.dart';
 import 'settings/updates_screen.dart';
 import 'theme.dart';
 
@@ -328,6 +330,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 subtitle: 'Except within an album'.i18n,
                 value: _fadeName(settings.crossfade),
                 onTap: _chooseCrossfade,
+              ),
+              GroupRow(
+                icon: otherVersionIcon,
+                title: 'Refused tracks'.i18n,
+                subtitle: 'When YouTube has an age limit'.i18n,
+                value: refusedChoiceName(settings.refusedTracks),
+                onTap: () => _open(const RefusedScreen()),
               ),
               SwitchRow(
                 icon: LineIcons.bell,

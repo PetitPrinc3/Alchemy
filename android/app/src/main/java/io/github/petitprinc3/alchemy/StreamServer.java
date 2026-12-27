@@ -1,5 +1,6 @@
 package io.github.petitprinc3.alchemy;
 
+import android.content.Context;
 import android.util.Log;
 
 import io.github.petitprinc3.alchemy.surfaces.SurfacesPlugin;
@@ -74,12 +75,18 @@ public class StreamServer {
     }
 
     final Map<String, StreamInfo> streams = new ConcurrentHashMap<>();
+    /** Where to read the tracks that YouTube refuses under their own address. */
+    private final Map<String, String> others = new ConcurrentHashMap<>();
     private final File offline;
+    private final AgeLimited ageLimited;
+    private final Context context;
     private final String secret = UUID.randomUUID().toString();
     private WebServer server;
 
-    StreamServer(File offline) {
+    StreamServer(Context context, File offline) {
+        this.context = context;
         this.offline = offline;
+        ageLimited = new AgeLimited(context, new File(context.getCacheDir(), "account"));
     }
 
     /** @return where it answers, to be followed by {@code ?id=...} */
@@ -91,6 +98,15 @@ public class StreamServer {
 
     void stop() {
         if (server != null) server.stop();
+    }
+
+    void forgetOther(String id) {
+        others.remove(id);
+    }
+
+    /** What only its audio tells about a track with an age limit, once the player has it. */
+    void awaitAgeLimited(String video, long patience) {
+        ageLimited.await(video, patience);
     }
 
     private class WebServer extends NanoHTTPD {
@@ -180,8 +196,61 @@ public class StreamServer {
 
         private Response fromNetwork(String id, boolean isLow, long start, long end,
                                      boolean isPartial) throws IOException, MusicSource.Unavailable {
-            TrackAudio audio = new TrackAudio(id,
-                    isLow ? MusicSource.Quality.LOW : MusicSource.Quality.HIGH, start, end);
+            MusicSource.Quality quality =
+                    isLow ? MusicSource.Quality.LOW : MusicSource.Quality.HIGH;
+            String other = others.get(id);
+            String video = other == null ? id : other;
+            // The player comes back for each part: YouTube already refused it to nobody in particular
+            AgeLimited.Sound known = ageLimited.ready(video, quality);
+            if (known != null) return fromAccount(id, known, start, end, isPartial);
+            try {
+                return fromVideo(id, video, quality, start, end, isPartial);
+            } catch (MusicSource.Unavailable e) {
+                if (!e.isRefusal()) throw e;
+                String found = findOther(id, e.reason, other);
+                if (found == null) {
+                    if (!e.isAboutAge() || !AgeLimited.isOn(context)) throw e;
+                    video = id;
+                } else {
+                    Log.i(TAG, "No audio for " + id + ", " + e.reason + ": read from " + found);
+                    others.put(id, found);
+                    try {
+                        return fromVideo(id, found, quality, start, end, isPartial);
+                    } catch (MusicSource.Unavailable again) {
+                        // Chosen by the user, with an age limit of its own
+                        if (!again.isAboutAge() || !AgeLimited.isOn(context)) throw again;
+                        video = found;
+                    }
+                }
+            }
+            return fromAccount(id, ageLimited.find(video, quality), start, end, isPartial);
+        }
+
+        private Response fromAccount(String id, AgeLimited.Sound sound, long start, long end,
+                                     boolean isPartial) throws IOException {
+            long size = sound.file.length();
+            if (start >= size) return outOfRange(size);
+            long last = end < 0 || end >= size ? size - 1 : end;
+            streams.put(id, new StreamInfo(AudioFiles.nameOf(sound.mimeType), sound.kbps, size,
+                    false));
+            return answer(new FilePart(sound.file, start), sound.mimeType, start, last, size,
+                    isPartial);
+        }
+
+        /** Another video of the same track, or null. */
+        private String findOther(String id, String reason, String refused) {
+            try {
+                return SurfacesPlugin.findOther(id, reason, refused);
+            } catch (IOException e) {
+                Log.w(TAG, "No other version looked for: " + id, e);
+                return null;
+            }
+        }
+
+        private Response fromVideo(String id, String video, MusicSource.Quality quality, long start,
+                                   long end, boolean isPartial)
+                throws IOException, MusicSource.Unavailable {
+            TrackAudio audio = new TrackAudio(video, quality, start, end);
             streams.put(id, new StreamInfo(audio.audio().format, audio.audio().kbps, audio.total(),
                     false));
             return answer(audio, audio.audio().mimeType, start, audio.end(), audio.total(),

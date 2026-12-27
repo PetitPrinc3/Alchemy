@@ -14,6 +14,9 @@ import java.io.IOException;
  * once the activity is closed, and all read from the local server.
  */
 public class AlchemyApplication extends Application implements SurfacesHost {
+    /** For the player to ask for a track with an age limit, in milliseconds. */
+    private static final long AGE_LIMITED = 5_000;
+
     private StreamServer streamServer;
     private String address;
 
@@ -22,7 +25,7 @@ public class AlchemyApplication extends Application implements SurfacesHost {
         if (streamServer != null) return address;
         File offline = getExternalFilesDir("offline");
         if (offline == null) throw new IOException("The storage is not there yet");
-        StreamServer server = new StreamServer(offline);
+        StreamServer server = new StreamServer(this, offline);
         address = server.start();
         streamServer = server;
         return address;
@@ -60,9 +63,29 @@ public class AlchemyApplication extends Application implements SurfacesHost {
             // The player is looking for it too: whoever comes second only waits
             MusicSource.find(video, MusicSource.Quality.HIGH);
         } catch (MusicSource.Unavailable e) {
-            return null;
+            StreamServer server;
+            synchronized (this) {
+                server = streamServer;
+            }
+            if (!e.isAboutAge() || server == null || !AgeLimited.isOn(this)) return null;
+            server.awaitAgeLimited(video, AGE_LIMITED);
         }
         return Loudness.of(video);
+    }
+
+    @Override
+    public String refusal(String video) {
+        try {
+            MusicSource.find(video, MusicSource.Quality.HIGH);
+            return null;
+        } catch (MusicSource.Unavailable e) {
+            return e.reason;
+        }
+    }
+
+    @Override
+    public synchronized void forgetOther(String id) {
+        if (streamServer != null) streamServer.forgetOther(id);
     }
 
     synchronized void stopServer() {

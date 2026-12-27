@@ -9,6 +9,7 @@ import '../api/definitions.dart';
 import '../api/library_finder.dart';
 import '../api/music_library.dart';
 import '../api/user_library.dart';
+import '../api/version_finder.dart';
 import '../settings.dart';
 import '../startup.dart';
 import '../ui/android_auto.dart';
@@ -52,7 +53,9 @@ class Surfaces {
     player.playbackState.listen((_) => _schedule());
     player.audioSessionIdStream.listen((_) => _schedule());
     musicLibrary.addListener(_schedule);
-    await _native.listen(onOpen: _open, onCommand: _run, onFind: _find);
+    await _native.listen(onOpen: _open, onCommand: _run,
+        onFind: _find,
+        onFindOther: _findOther);
     await _native.setReactive(
         settings.reactiveWave && await Permission.microphone.isGranted);
   }
@@ -62,6 +65,21 @@ class Surfaces {
     // Null rather than the id it had: it is not there
     final String? found = waiting.idNow(id);
     return found == id ? null : found;
+  }
+
+  /// Of what is in the queue. The video of a podcast has no other version.
+  Future<String?> _findOther(
+      String id, String? reason, String? refused) async {
+    final MediaItem? item = _player.queue.value
+        .where((item) =>
+            item.extras?['showUrl'] == null && waiting.idNow(item.id) == id)
+        .firstOrNull;
+    if (item == null) return null;
+    return otherVersions.find(
+      waiting.now(Track.fromMediaItem(item)),
+      reason: reason,
+      refused: refused,
+    );
   }
 
   static const String _searchCommand = 'search:';

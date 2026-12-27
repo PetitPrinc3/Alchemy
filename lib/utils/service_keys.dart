@@ -19,9 +19,21 @@ enum ServiceKey {
   static Map<String, String> typed = {};
 
   String get value {
-    final String own = typed[name]?.trim() ?? '';
-    return own.isNotEmpty ? own : _built;
+    final String own = _clean(typed[name] ?? '');
+    return own.isNotEmpty ? own : _clean(_built);
   }
+
+  /// Copied from a file or from an address bar, they come with quotes, or with
+  /// "https://".
+  String _clean(String key) {
+    final String plain = key.trim().replaceAll(_quotes, '').trim();
+    return this == acrcloudHost
+        ? plain.replaceFirst(_scheme, '').split('/').first
+        : plain;
+  }
+
+  static final RegExp _quotes = RegExp('^["\']|["\']\$');
+  static final RegExp _scheme = RegExp('^https?://');
 
   bool get isBuiltIn => _built.isNotEmpty;
 

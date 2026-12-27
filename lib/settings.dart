@@ -13,6 +13,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'api/download.dart';
 import 'api/episode_alerts.dart';
+import 'api/other_versions.dart';
 import 'main.dart';
 import 'service/audio_service.dart';
 import 'service/sound.dart';
@@ -98,6 +99,10 @@ class Settings {
 
   @JsonKey(defaultValue: EqualizerChoice.new)
   EqualizerChoice equalizer = const EqualizerChoice();
+
+  /// An age limit, a country...
+  @JsonKey(defaultValue: RefusedTracks.replace)
+  RefusedTracks refusedTracks = RefusedTracks.replace;
 
   //Download options
   String? downloadPath;

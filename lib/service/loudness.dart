@@ -3,6 +3,7 @@ import 'package:audio_service/audio_service.dart';
 import 'package:logging/logging.dart';
 
 import '../api/phone_library.dart';
+import '../api/version_finder.dart';
 import '../api/waiting.dart';
 import '../api/youtube_podcasts.dart';
 
@@ -39,8 +40,9 @@ class LoudnessFinder {
         return file == null ? null : await _native.fileLoudness(file);
       }
       final String? episode = item.extras?['showUrl'] as String?;
-      final String? video =
-          episode == null ? item.id : YouTubePodcasts.videoOf(episode);
+      final String? video = episode == null
+          ? otherVersions[item.id] ?? item.id
+          : YouTubePodcasts.videoOf(episode);
       // The feeds of podcasts say nothing about it
       if (video == null) return null;
       return await _native.loudness(id: item.id, video: video);

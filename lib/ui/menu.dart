@@ -16,8 +16,11 @@ import '../api/library_finder.dart';
 import '../api/music_library.dart';
 import '../api/music_links.dart';
 import '../api/offline_library.dart';
+import '../api/other_versions.dart';
 import '../api/phone_library.dart';
+import '../api/playlist_cover.dart';
 import '../api/user_library.dart';
+import '../api/version_finder.dart';
 import '../api/waiting.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
@@ -28,6 +31,7 @@ import 'blind_test.dart';
 import 'components.dart';
 import 'details_screens.dart';
 import 'elements.dart';
+import 'refused.dart';
 import 'settings/equalizer_screen.dart';
 import 'theme.dart';
 import 'tiles.dart';
@@ -142,9 +146,11 @@ class MenuSheet {
     }
     final Album? album = track.album;
     final bool isFile = PhoneLibrary.owns(track.id);
+    final Refused? refused = otherVersions.about(track.id);
     show(
       context,
       [
+        if (refused != null) _refusedTrack(refused, context),
         addToQueueNext(track, context),
         addToQueue(track, context),
         musicLibrary.isTrackLoved(track)
@@ -159,7 +165,8 @@ class MenuSheet {
         if (album?.id != null) showAlbum(album!, context),
         for (final Artist artist in track.artists ?? const [])
           if (artist.id != null) showArtist(artist, context),
-        if (!isFile && userLibrary.hasTrack(track.id))
+        // Of what YouTube refuses, it is with the rest
+        if (!isFile && refused == null && userLibrary.hasTrack(track.id))
           _option(
             context,
             icon: LineIcons.arrows_top_down,
@@ -176,6 +183,23 @@ class MenuSheet {
         subtitle: [track.artistString, track.durationString]
             .where((s) => s?.isNotEmpty ?? false)
             .join(', '),
+      ),
+    );
+  }
+
+  Widget _refusedTrack(Refused about, BuildContext context) {
+    final Refused? replaced = replacementOf(about.original.id);
+    return _option(
+      context,
+      icon: otherVersionIcon,
+      title: replaced == null
+          ? refusalName(about.reason)
+          : 'Plays another version'.i18n,
+      subtitle: replaced == null ? null : versionName(replaced),
+      onTap: () => showRefused(
+        mainNavigatorKey.currentContext!,
+        about,
+        onNavigate: () => navigateCallback(),
       ),
     );
   }
@@ -762,8 +786,7 @@ class _CreatePlaylistScreenState extends State<CreatePlaylistScreen> {
         children: [
           const SizedBox(height: 16),
           Center(
-            // The one of its first track
-            child: Cover(_tracks.firstOrNull?.image, size: 168),
+            child: Cover(coverOf(_tracks, now: waiting.now), size: 168),
           ),
           SectionTitle('Name'.i18n),
           Padding(

@@ -955,9 +955,42 @@ class Cover extends StatelessWidget {
   /// Proportional, so that a small cover does not look like a circle
   static double radiusFor(double size) => (size * 0.28).clamp(9, 28);
 
+  /// One picture, in a square of this size
+  static Widget _picture(
+      BuildContext context, ImageDetails? image, double size) {
+    final double pixels = size * MediaQuery.devicePixelRatioOf(context);
+    return CachedImage(
+      url: (pixels > 160 ? image?.full : image?.thumb) ?? '',
+      width: size,
+      height: size,
+    );
+  }
+
+  /// What is drawn for [image], without its shape.
+  static Widget pictureOf(
+      BuildContext context, ImageDetails? image, double size) {
+    final List<ImageDetails>? parts = image?.parts;
+    if (parts == null) return _picture(context, image, size);
+    Widget row(ImageDetails a, ImageDetails b) => Row(
+          children: [
+            for (final ImageDetails part in [a, b])
+              Expanded(child: _picture(context, part, size / 2)),
+          ],
+        );
+    return SizedBox.square(
+      dimension: size,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(child: row(parts[0], parts[1])),
+          Expanded(child: row(parts[2], parts[3])),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final double pixels = size * MediaQuery.devicePixelRatioOf(context);
     return Container(
       width: size,
       height: size,
@@ -973,11 +1006,7 @@ class Cover extends StatelessWidget {
       child: Stack(
         fit: StackFit.expand,
         children: [
-          CachedImage(
-            url: (pixels > 160 ? image?.full : image?.thumb) ?? '',
-            width: size,
-            height: size,
-          ),
+          pictureOf(context, image, size),
           if (overlay != null)
             ColoredBox(
               color: Colors.black.withValues(alpha: 0.35),

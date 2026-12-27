@@ -14,6 +14,7 @@ import android.os.Looper;
 import android.os.Message;
 import android.os.Messenger;
 import android.os.RemoteException;
+import android.os.SystemClock;
 import android.util.Log;
 
 import org.json.JSONException;
@@ -44,6 +45,8 @@ public class DownloadService extends Service {
 
     private static final String TAG = "DownloadService";
     private static final long REFRESH = 500;
+    /** Before trying again what failed, in milliseconds. The rest of the queue goes on. */
+    private static final long[] RETRIES = {10_000, 30_000, 120_000};
 
     final DownloadLog logger = new DownloadLog();
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -125,7 +128,7 @@ public class DownloadService extends Service {
                 removeAll(Download.State.of(data.getInt("state")));
                 break;
             case RETRY:
-                retry();
+                retry(data.getBoolean("onlyPrivate"));
                 break;
             case REGISTER:
                 isListenedTo = true;
@@ -200,6 +203,10 @@ public class DownloadService extends Service {
         if (!isRunning) {
             done = failed = 0;
             isRunning = true;
+            for (Download download : queue) {
+                download.retries = 0;
+                download.notBefore = 0;
+            }
             main.postDelayed(refresh, REFRESH);
         }
         load();
@@ -212,17 +219,30 @@ public class DownloadService extends Service {
         sendState();
     }
 
+    private final Runnable next = () -> {
+        if (isRunning) next();
+    };
+
     /** Starts what there is room for. */
     private void next() {
+        main.removeCallbacks(next);
+        long now = SystemClock.elapsedRealtime();
+        long soonest = Long.MAX_VALUE;
         for (Download download : queue) {
             if (tasks.size() >= settings.threads) break;
             if (download.state != Download.State.NONE) continue;
+            if (download.notBefore > now) {
+                soonest = Math.min(soonest, download.notBefore);
+                continue;
+            }
             download.state = Download.State.DOWNLOADING;
             DownloadTask task = new DownloadTask(this, download, settings);
             tasks.add(task);
             task.start();
         }
-        if (tasks.isEmpty()) {
+        if (soonest != Long.MAX_VALUE) {
+            main.postDelayed(next, soonest - now);
+        } else if (tasks.isEmpty()) {
             isRunning = false;
             notification.showFinished(done, failed);
         }
@@ -257,6 +277,7 @@ public class DownloadService extends Service {
             if (download.state.isActive()) continue;
             tasks.remove(i);
             ended.add(download);
+            if (download.state.isFailed()) onFailure(task);
             if (download.state == Download.State.DONE) done++;
             else if (download.state.isFailed()) failed++;
             saveState(download);
@@ -273,9 +294,23 @@ public class DownloadService extends Service {
         else sendState();
     }
 
+    /** Some failures only last a moment: a refusal of the servers, a network that changes. */
+    private void onFailure(DownloadTask task) {
+        Download download = task.download;
+        if (!task.canRetry || !isRunning || download.retries >= RETRIES.length) {
+            logger.error(String.valueOf(task.failure), download);
+            return;
+        }
+        long wait = RETRIES[download.retries++];
+        logger.warn(task.failure + ". Again in " + wait / 1000 + " s", download);
+        download.notBefore = SystemClock.elapsedRealtime() + wait;
+        download.state = Download.State.NONE;
+    }
+
     private void saveState(Download download) {
         ContentValues row = new ContentValues();
         row.put("state", download.state.ordinal());
+        row.put("reason", download.state.isFailed() ? download.reason : null);
         db.update(Download.TABLE, row, "id = ?", new String[]{Integer.toString(download.id)});
     }
 
@@ -298,9 +333,10 @@ public class DownloadService extends Service {
         sendState();
     }
 
-    private void retry() {
+    /** @param onlyPrivate leaves the files for the user, which cannot be written */
+    private void retry(boolean onlyPrivate) {
         for (Download download : queue) {
-            if (!download.state.isFailed()) continue;
+            if (!download.state.isFailed() || onlyPrivate && !download.isPrivate) continue;
             download.state = Download.State.NONE;
             saveState(download);
         }
@@ -344,6 +380,8 @@ public class DownloadService extends Service {
             bundle.putInt("state", download.state.ordinal());
             bundle.putBoolean("private", download.isPrivate);
             bundle.putBoolean("isEpisode", download.isEpisode());
+            bundle.putString("reason", download.reason);
+            bundle.putString("video", download.video());
             bundles.add(bundle);
         }
         Bundle data = new Bundle();

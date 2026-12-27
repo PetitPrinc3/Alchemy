@@ -38,6 +38,9 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..equalizer = json['equalizer'] == null
           ? const EqualizerChoice()
           : EqualizerChoice.fromJson(json['equalizer'] as Map<String, dynamic>)
+      ..refusedTracks =
+          $enumDecodeNullable(_$RefusedTracksEnumMap, json['refusedTracks']) ??
+          RefusedTracks.replace
       ..downloadFilename =
           json['downloadFilename'] as String? ?? '%artist% - %title%'
       ..albumFolder = json['albumFolder'] as bool? ?? true
@@ -115,6 +118,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'crossfade': instance.crossfade,
   'podcastSpeed': instance.podcastSpeed,
   'equalizer': instance.equalizer,
+  'refusedTracks': _$RefusedTracksEnumMap[instance.refusedTracks]!,
   'downloadPath': instance.downloadPath,
   'downloadFilename': instance.downloadFilename,
   'albumFolder': instance.albumFolder,
@@ -151,6 +155,12 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
 const _$AudioQualityEnumMap = {
   AudioQuality.HIGH: 'HIGH',
   AudioQuality.LOW: 'LOW',
+};
+
+const _$RefusedTracksEnumMap = {
+  RefusedTracks.replace: 'replace',
+  RefusedTracks.account: 'youtube',
+  RefusedTracks.skip: 'skip',
 };
 
 const _$ThemesEnumMap = {

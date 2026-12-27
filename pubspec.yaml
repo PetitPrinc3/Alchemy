@@ -77,7 +77,6 @@ dependencies:
   spotify: ^0.13.1
   sqflite: ^2.4.2
   url_launcher: ^6.2.2
-  visibility_detector: ^0.4.0+2
   wakelock_plus: ^1.2.10
 
 dev_dependencies:

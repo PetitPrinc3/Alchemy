@@ -92,7 +92,11 @@ public class MainActivity extends AudioServiceActivity {
                         removeDownload((int) call.argument("id"), result);
                         break;
                     case "retryDownloads":
-                        retryDownloads(result);
+                        retryDownloads(Boolean.TRUE.equals(call.argument("onlyPrivate")), result);
+                        break;
+                    case "replaceDownload":
+                        replaceDownload((int) call.argument("id"), call.argument("video"));
+                        result.success(null);
                         break;
                     case "removeDownloads":
                         removeDownloads((int) call.argument("state"), result);
@@ -188,6 +192,9 @@ public class MainActivity extends AudioServiceActivity {
                         if (state >= 3) {
                             ContentValues values = new ContentValues();
                             values.put("state", 0);
+                            values.putNull("reason");
+                            // Maybe under another address than the last time
+                            values.put("url", (String) download.get("url"));
                             db.update(Download.TABLE, values, "id == ?", new String[]{Integer.toString(cursor.getInt(0))});
                             Log.d(TAG, "Download exists, resetting state to NONE: " + trackId);
                         } else {
@@ -258,9 +265,21 @@ public class MainActivity extends AudioServiceActivity {
         result.success(null);
     }
 
-    private void retryDownloads(MethodChannel.Result result) {
-        sendMessageToDownloadService(DownloadService.RETRY, null);
+    private void retryDownloads(boolean onlyPrivate, MethodChannel.Result result) {
+        Bundle bundle = new Bundle();
+        bundle.putBoolean("onlyPrivate", onlyPrivate);
+        sendMessageToDownloadService(DownloadService.RETRY, bundle);
         result.success(null);
+    }
+
+    /** The same track, from another video: YouTube refuses the one it was asked from. */
+    private void replaceDownload(int id, String video) {
+        ContentValues values = new ContentValues();
+        values.put("url", Download.VIDEO + video);
+        values.put("state", Download.State.NONE.ordinal());
+        values.putNull("reason");
+        db.update(Download.TABLE, values, "id = ?", new String[]{Integer.toString(id)});
+        sendMessageToDownloadService(DownloadService.LOAD, null);
     }
 
     private void removeDownloads(int state, MethodChannel.Result result) {
@@ -452,6 +471,8 @@ public class MainActivity extends AudioServiceActivity {
                                 item.put("trackId", bundle.getString("trackId"));
                                 item.put("private", bundle.getBoolean("private"));
                                 item.put("isEpisode", bundle.getBoolean("isEpisode"));
+                                item.put("reason", bundle.getString("reason"));
+                                item.put("video", bundle.getString("video"));
                                 progressData.add(item);
                             }
                             eventData.put("data", progressData);
