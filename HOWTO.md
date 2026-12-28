@@ -20,7 +20,7 @@
 
 > [!TIP]
 > While individual commits should compile and produce working APKs, it is highly recommended to use releases.
-> They come as source code: get the [latest one](https://github.com/PetitPrinc3/Alchemy/releases/latest), or run `git checkout 2.0.0` in your clone.
+> They come as source code: get the [latest one](https://github.com/PetitPrinc3/Alchemy/releases/latest), or run `git checkout 2.0.1` in your clone.
 
 ## Quick start
 
@@ -86,7 +86,7 @@ adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 
 ## Updating the version
 
-Android compares build numbers, the part after the `+` of `version` in `pubspec.yaml`, and refuses a lower one. Add 10000 to it for each release: `2.0.0+10000`, then `2.0.1+20000`. With `--split-per-abi`, Flutter adds 1000 (armeabi-v7a), 2000 (arm64-v8a) or 4000 (x86_64) to it, so the steps have to be larger than that.
+Android compares build numbers, the part after the `+` of `version` in `pubspec.yaml`, and refuses a lower one. It follows the version, with two digits for each of the last two parts: `2.0.0+20000`, then `2.0.1+20001` or `2.1.0+20100`. With `--split-per-abi`, Flutter adds 1000 (armeabi-v7a), 2000 (arm64-v8a) or 4000 (x86_64) to it: update an app installed this way with an APK built the same way, because `flutter run` gives a lower number.
 
 ## How the project is organized
 
