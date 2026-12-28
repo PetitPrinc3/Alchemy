@@ -3,8 +3,8 @@
 const additions = {
   'fr-fr': {
     'Export my library': 'Exporter ma bibliothèque',
-    'Favorites, playlists, albums: for Alchemy 3, or to keep a copy':
-        'Favoris, playlists, albums : pour Alchemy 3, ou pour en garder une copie',
+    'Everything you keep, in one file: for Alchemy 3, or to have a copy':
+        'Tout ce que vous gardez, en un fichier : pour Alchemy 3, ou pour en avoir une copie',
     '%a of %b playlists': '%a playlists sur %b',
     '%s could not be read': '%s : lecture impossible',
     'Deezer does not answer. Try again later.':

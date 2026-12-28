@@ -230,7 +230,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       },
     );
     try {
-      final File file = await export.write();
+      final File? file = await export.write();
+      if (file == null) {
+        toast('Nothing here yet'.i18n);
+        if (mounted) setState(() => _exported = null);
+        return;
+      }
       if (export.missing.isNotEmpty) {
         toast('%s could not be read'
             .i18n
@@ -459,16 +464,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 subtitle: 'From Spotify and other services'.i18n,
                 onTap: () => openImporter(context),
               ),
-              if (settings.arl != null)
-                GroupRow(
-                  icon: LineIcons.share,
-                  title: 'Export my library'.i18n,
-                  subtitle: _exported ??
-                      'Favorites, playlists, albums: for Alchemy 3, or to keep a copy'
-                          .i18n,
-                  isEnabled: !network.isOffline && _exported == null,
-                  onTap: _exportLibrary,
-                ),
+              GroupRow(
+                icon: LineIcons.share,
+                title: 'Export my library'.i18n,
+                subtitle: _exported ??
+                    'Everything you keep, in one file: for Alchemy 3, or to have a copy'
+                        .i18n,
+                // What is on Deezer has to be read there
+                isEnabled: _exported == null &&
+                    (settings.arl == null || !network.isOffline),
+                onTap: _exportLibrary,
+              ),
               GroupRow(
                 icon: LineIcons.lock,
                 title: 'Copy the session token'.i18n,

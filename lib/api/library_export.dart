@@ -4,9 +4,14 @@ import 'package:logging/logging.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../settings.dart';
+import '../translations.i18n.dart';
 import '../utils/library_csv.dart';
 import 'cache.dart';
 import 'deezer.dart';
+import 'offline_library.dart';
+import 'own_library.dart';
+import 'phone_library.dart';
 
 /// Deezer did not give a part of the library.
 class ExportFailure implements Exception {
@@ -18,8 +23,9 @@ class ExportFailure implements Exception {
   String toString() => 'Not read: $what';
 }
 
-/// The library of the user on Deezer, in one file: favorites, playlists, albums,
-/// artists and podcasts. They ask for their own data, without waiting for days.
+/// The library of the user, in one file: favorites, playlists, albums, artists
+/// and podcasts of their Deezer account, that they get without waiting for days,
+/// and what only this phone has.
 class LibraryExport {
   LibraryExport({this.onProgress});
 
@@ -32,14 +38,42 @@ class LibraryExport {
   /// At the same time: a library can have hundreds of playlists
   static const int _atOnce = 3;
 
-  Future<File> write() async {
+  final LibraryRows _rows = LibraryRows();
+
+  /// What was read on Deezer, by id
+  final Set<String> _readTracks = {};
+  final Set<String> _readPlaylists = {};
+
+  /// Null if there is nothing to keep.
+  Future<File?> write() async {
+    if (settings.arl != null) await _readDeezer();
+    await addOwnLibrary(
+      _rows,
+      phone: phoneLibrary,
+      offline: offlineLibrary,
+      history: cache.history,
+      downloadsTitle: 'Downloads'.i18n,
+      historyTitle: 'Recently played'.i18n,
+      tracks: _readTracks,
+      playlists: _readPlaylists,
+    );
+    if (_rows.isEmpty) return null;
+
+    final File file = File(
+        p.join((await getTemporaryDirectory()).path, 'alchemy_library.csv'));
+    // Says that it is UTF-8, for the spreadsheets that would guess
+    await file.writeAsString('\uFEFF$_rows', flush: true);
+    return file;
+  }
+
+  Future<void> _readDeezer() async {
     final Map<String, Object?> mine = {
       'user_id': deezerAPI.userId,
       'start': 0,
       'nb': 1000,
     };
     final String loved = cache.favoritesPlaylistId;
-    final List<List<Object?>> rows = await _tracks(loved);
+    _rows.add(await _tracks(loved));
     // Those of the user, then those they follow
     final Map<String, String> playlists = {
       for (final String method in ['playlist.getList', 'playlist.getFavorites'])
@@ -54,17 +88,17 @@ class LibraryExport {
           left.skip(i).take(_atOnce);
       final List<List<List<Object?>>> lists = await Future.wait([
         for (final MapEntry(key: id, value: title) in part)
-          _tracks(id, title: title).catchError((Object e) {
+          _tracks(id, title: _rows.titleFor(title)).catchError((Object e) {
             Logger.root.warning('$title not exported: $e');
             missing.add(title);
             return <List<Object?>>[];
           }),
       ]);
-      lists.forEach(rows.addAll);
+      lists.forEach(_rows.add);
       onProgress?.call(i + part.length, playlists.length);
     }
 
-    rows.addAll([
+    <List<Object?>>[
       for (final Map album in await _read('album.getFavorites', mine))
         albumRow('${album['ALB_TITLE'] ?? ''}', _artistOf(album)),
       for (final Map artist in await _read('artist.getFavorites', mine))
@@ -75,14 +109,7 @@ class LibraryExport {
         'NB': 10000,
       }))
         podcastRow('${show['SHOW_NAME'] ?? ''}', show['LABEL_NAME'] as String?),
-    ]);
-    rows.removeWhere((row) => row.first == '');
-
-    final File file = File(
-        p.join((await getTemporaryDirectory()).path, 'alchemy_library.csv'));
-    // Says that it is UTF-8, for the spreadsheets that would guess
-    await file.writeAsString('\uFEFF${libraryCsv(rows)}', flush: true);
-    return file;
+    ].forEach(_rows.addOnce);
   }
 
   static String? _artistOf(Map album) => switch (album) {
@@ -91,14 +118,16 @@ class LibraryExport {
         _ => null,
       };
 
-  Future<List<List<Object?>>> _tracks(String id, {String? title}) async => [
-        for (final Map song in await _read('playlist_getSongs', {
-          'PLAYLIST_ID': id,
-          'START': '0',
-          'NB': '100000',
-        }))
-          ?trackRow(song, playlist: title),
-      ];
+  Future<List<List<Object?>>> _tracks(String id, {String? title}) async {
+    final List<Map> songs = await _read('playlist_getSongs', {
+      'PLAYLIST_ID': id,
+      'START': '0',
+      'NB': '100000',
+    });
+    _readPlaylists.add(id);
+    _readTracks.addAll(songs.map((song) => '${song['SNG_ID']}'));
+    return [for (final Map song in songs) ?trackRow(song, playlist: title)];
+  }
 
   /// An empty answer is a network that failed: better to say it than to give a
   /// library with a hole in it.
