@@ -84,9 +84,9 @@ adb install -r build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 
 ## Updating the version
 
-Android compares build numbers, the part after the `+` of `version` in `pubspec.yaml`, and refuses a lower one. Add 10000 to it for each release: `3.0.0+30000`, then `3.0.1+40000`. With `--split-per-abi`, Flutter adds 1000 (armeabi-v7a), 2000 (arm64-v8a) or 4000 (x86_64) to it, so the steps have to be larger than that.
+Android compares build numbers, the part after the `+` of `version` in `pubspec.yaml`, and refuses a lower one. It follows the version, with two digits for each of the last two parts: `3.0.0+30000`, then `3.0.1+30001` or `3.1.0+30100`. With `--split-per-abi`, Flutter adds 1000 (armeabi-v7a), 2000 (arm64-v8a) or 4000 (x86_64) to it: update an app installed this way with an APK built the same way, because `flutter run` gives a lower number.
 
-The app looks for the latest release of the repository once a day, and compares its tag, `v3.0.1` for instance, with its own version. It shows the notes of the release and a link to it. If an APK is attached to the release, it also downloads and installs it: keep the names that Flutter gives them, as `app-arm64-v8a-release.apk`, and sign them with the same key as the installed app, or Android refuses them. Releases are looked for where `lib/utils/project.dart` says: change it in a fork.
+The app looks for the latest release of the repository once a day, and compares its tag, `3.0.1` for instance, with its own version. It shows the notes of the release and a link to it. If an APK is attached to the release, it also downloads and installs it: keep the names that Flutter gives them, as `app-arm64-v8a-release.apk`, and sign them with the same key as the installed app, or Android refuses them. Releases are looked for where `lib/utils/project.dart` says: change it in a fork.
 
 ## The name of the app for Android
 
