@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:alchemy/exports/deezer_export.dart';
 import 'package:alchemy/exports/export_reader.dart';
 import 'package:alchemy/exports/foreign_library.dart';
+import 'package:alchemy/utils/track_match.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'zip_writer.dart';
@@ -56,10 +58,13 @@ void main() {
   test('the file of personal data', () {
     final ForeignLibrary export = readDeezerExport(
         File('test/data/deezer_export.xlsx').readAsBytesSync());
-    // Latest first: the file ends with it
-    expect(export.tracks.map((t) => t.title).toList(), ['Sel', 'Soleil froid']);
-    expect(export.tracks.last.artists, ['Ida Ström']);
-    expect(export.tracks.last.isrc, 'FRZ119900123');
+    // Nothing in this file says when they were loved
+    expect(export.tracks, isEmpty);
+    expect(export.lovedCount, 2);
+    final MusicMatch sun =
+        export.unordered.singleWhere((t) => t.title == 'Soleil froid');
+    expect(sun.artists, ['Ida Ström']);
+    expect(sun.isrc, 'FRZ119900123');
     expect(export.albums.single.title, 'Marée haute');
     expect(export.albums.single.artists, ['Olga Verne']);
     expect(export.artists, ['Ida Ström', 'Hublot & Cie']);
@@ -102,8 +107,8 @@ void main() {
     });
     final ForeignLibrary library = readExports([('deezer-data_1.xlsx', book)]);
     expect(library.service, Service.deezer);
-    expect(library.tracks.single.artists, ['Ida Ström', 'Olga']);
-    expect(library.tracks.single.album, 'Marée');
+    expect(library.unordered.single.artists, ['Ida Ström', 'Olga']);
+    expect(library.unordered.single.album, 'Marée');
     expect(library.artists, ['Hublot & Cie']);
     expect(library.shows.single.title, 'Le Quai');
     // Two playlists with the same name
@@ -124,9 +129,59 @@ void main() {
         ['Halo', 'Ida Ström', '', 'Marée', '1.2.3.4', '200', 'android', 'x', '45589.5'],
       ],
     }));
-    expect(library.tracks.single.title, 'Halo');
-    expect(library.tracks.single.album, 'Marée');
+    expect(library.unordered.single.title, 'Halo');
+    expect(library.unordered.single.album, 'Marée');
     expect(library.listens!.months, {'2024-10': Heard(1, 200)});
+  });
+
+  test('chosen with the file of Alchemy 2, which knows the order', () {
+    final Uint8List book = _book({
+      '5_favoriteAlbum': [
+        ['Album Title', 'Artist', 'UPC', 'Link'],
+        ['Marée', 'Ida Ström', '', ''],
+      ],
+      '6_favoritePodcast': [
+        ['Podcast Name', 'Link'],
+        ['Le Quai', ''],
+      ],
+      '8_favoriteSong': [
+        ['Song Title', 'Artists', 'Album Title', 'ISRC', 'Link'],
+        ['Vent', 'Olga', 'Vent', 'C', ''],
+        ['Sel', 'Anouk', 'Sel', 'B', ''],
+        ['Halo', 'Ida Ström, Olga', 'Marée', 'A', ''],
+      ],
+      '10_listeningHistory': [
+        ['Song Title', 'Artist', 'ISRC', 'Album Title', 'IP Address', 'Listening Time', 'Platform Name', 'Platform Model', 'Date'],
+        ['Halo', 'Ida Ström', 'A', 'Marée', '1.2.3.4', '200', 'android', 'x', '2024-10-24 23:00:00'],
+      ],
+      '11_playlistCreated': [
+        ['Playlist Title', 'Playlist Link', 'Status', 'Song Title', 'Artists', 'Album Title', 'ISRC', 'Track Link'],
+        ['Soir', 'www.deezer.com/playlist/1', 'Public', 'Halo', 'Ida Ström', 'Marée', 'A', ''],
+        ['Matin', 'www.deezer.com/playlist/2', 'Public', 'Sel', 'Anouk', 'Sel', 'B', ''],
+      ],
+    });
+    final Uint8List csv = utf8.encode('''
+Track name,Artist name,Album,Playlist name,Type,ISRC
+Halo,Ida Ström; Olga,Marée,,Favorite,A
+Sel,Anouk,Sel,,Favorite,B
+Halo,Ida Ström,Marée,Soir,Playlist,A
+Marée,Ida Ström,Marée,,Album,
+Le Quai,Radio 1,,,Podcast,''');
+    for (final files in [
+      [('deezer-data_1.xlsx', book), ('alchemy_library.csv', csv)],
+      [('alchemy_library.csv', csv), ('deezer-data_1.xlsx', book)],
+    ]) {
+      final ForeignLibrary library = readExports(files);
+      // Latest first
+      expect([for (final t in library.tracks) t.title], ['Sel', 'Halo']);
+      expect([for (final t in library.unordered) t.title], ['Vent']);
+      expect(library.lovedCount, 3);
+      expect(library.albums.length, 1);
+      expect(library.shows.length, 1);
+      expect({for (final p in library.playlists) p.title}, {'Soir', 'Matin'});
+      expect(library.playlists.length, 2);
+      expect(library.listens!.plays, 1);
+    }
   });
 }
 

@@ -176,12 +176,17 @@ class UserLibrary extends ChangeNotifier {
     final _PlainLibrary plain = await _readForeign(from);
     await _sign([
       ...plain.items.entries,
+      MapEntry(LibraryKind.tracks, plain.unordered),
       for (final (_, List<Map<String, dynamic>> tracks) in plain.playlists)
         MapEntry(LibraryKind.tracks, tracks),
     ]);
 
     for (final MapEntry(key: kind, value: items) in plain.items.entries) {
       _blend(kind, _items[kind]!, items);
+    }
+    if (plain.unordered.isNotEmpty) {
+      _blend(LibraryKind.tracks, _items[LibraryKind.tracks]!, plain.unordered,
+          isOrdered: false);
     }
     final Set<_OwnPlaylist> taken = {};
     final List<String> ids = [];
@@ -224,6 +229,7 @@ class UserLibrary extends ChangeNotifier {
       Isolate.run(() => _plainForeign(from));
 
   static _PlainLibrary _plainForeign(ForeignLibrary from) => (
+        unordered: [for (final t in from.unordered) _plainWanted(t)],
         items: {
           LibraryKind.tracks: [for (final t in from.tracks) _plainWanted(t)],
           LibraryKind.albums: [
@@ -462,9 +468,10 @@ class UserLibrary extends ChangeNotifier {
   }
 
   /// Adds items to a list, except those that it has. The favorites are put in
-  /// the order of [items]; without a [kind], it is a playlist.
+  /// the order of [items], if it means something; without a [kind], it is a
+  /// playlist.
   void _blend(LibraryKind? kind, List<Map<String, dynamic>> list,
-      List<Map<String, dynamic>> items) {
+      List<Map<String, dynamic>> items, {bool isOrdered = true}) {
     final LibraryKind of = kind ?? LibraryKind.tracks;
     final Map<Object?, Map<String, dynamic>> byId = {};
     final SameItems<Map<String, dynamic>> index = SameItems();
@@ -492,6 +499,10 @@ class UserLibrary extends ChangeNotifier {
     }
     if (kind != LibraryKind.tracks) {
       list.addAll(added);
+    } else if (!isOrdered) {
+      // What was loved here came later
+      final int at = list.indexWhere(_isImported);
+      list.insertAll(at < 0 ? list.length : at, added);
     } else {
       final List<Map<String, dynamic>> woven = _weave(list, placed);
       list
@@ -828,6 +839,7 @@ class UserLibrary extends ChangeNotifier {
 /// Items as they are saved.
 typedef _PlainLibrary = ({
   Map<LibraryKind, List<Map<String, dynamic>>> items,
+  List<Map<String, dynamic>> unordered,
   List<(String title, List<Map<String, dynamic>> tracks)> playlists,
 });
 

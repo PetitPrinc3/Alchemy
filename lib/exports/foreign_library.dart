@@ -1,6 +1,9 @@
 /// What another service gives back to its users, in one shape for all of them.
 library;
 
+import 'dart:math';
+
+import '../utils/same_item.dart';
 import '../utils/text_search.dart';
 import '../utils/track_match.dart';
 
@@ -33,6 +36,7 @@ class ForeignLibrary {
   const ForeignLibrary({
     required this.service,
     this.tracks = const [],
+    this.unordered = const [],
     this.albums = const [],
     this.artists = const [],
     this.playlists = const [],
@@ -42,8 +46,72 @@ class ForeignLibrary {
 
   final Service service;
 
-  /// Loved, latest first as far as the service says it
+  /// What several files hold, chosen together. The same thing is there once.
+  factory ForeignLibrary.together(List<ForeignLibrary> files) {
+    List<MusicMatch> all(
+      List<MusicMatch> Function(ForeignLibrary from) of,
+      Signature Function(MusicMatch item) sign, {
+      List<MusicMatch> except = const [],
+    }) {
+      final SameItems<MusicMatch> known = SameItems();
+      for (final MusicMatch item in except) {
+        known.add(sign(item), item);
+      }
+      final List<MusicMatch> kept = [];
+      for (final ForeignLibrary from in files) {
+        final List<MusicMatch> more = [
+          for (final MusicMatch item in of(from))
+            if (known.find(sign(item)) == null) item,
+        ];
+        // Not one by one: what a file has twice is its own business
+        for (final MusicMatch item in more) {
+          known.add(sign(item), item);
+        }
+        kept.addAll(more);
+      }
+      return kept;
+    }
+
+    final List<MusicMatch> tracks = all((f) => f.tracks, Signature.track);
+    final List<ForeignPlaylist> playlists = [];
+    final Map<String, int> named = {};
+    for (final ForeignLibrary from in files) {
+      final Map<String, int> here = {};
+      for (final ForeignPlaylist list in from.playlists) {
+        final String name = plainListTitle(list.title);
+        final int count = here[name] = (here[name] ?? 0) + 1;
+        if (count > (named[name] ?? 0)) playlists.add(list);
+      }
+      here.forEach((name, n) => named[name] = max(n, named[name] ?? 0));
+    }
+    return ForeignLibrary(
+      service: files.first.service,
+      tracks: tracks,
+      unordered: all((f) => f.unordered, Signature.track, except: tracks),
+      albums: all((f) => f.albums, Signature.album),
+      artists: [
+        for (final MusicMatch artist in all(
+          (f) => [for (final String name in f.artists) MusicMatch(title: name)],
+          (artist) => Signature.named(artist.title),
+        ))
+          artist.title,
+      ],
+      shows: all(
+        (f) => f.shows,
+        (show) => Signature.named(show.title, show.artists),
+      ),
+      playlists: playlists,
+      listens: files.map((f) => f.listens).nonNulls.firstOrNull,
+    );
+  }
+
+  /// Loved, latest first
   final List<MusicMatch> tracks;
+
+  /// Loved too, but nothing says when: the file gives them in any order
+  final List<MusicMatch> unordered;
+  int get lovedCount => tracks.length + unordered.length;
+
   final List<MusicMatch> albums;
   final List<String> artists;
   final List<ForeignPlaylist> playlists;
@@ -55,7 +123,7 @@ class ForeignLibrary {
   final Listens? listens;
 
   bool get isEmpty =>
-      tracks.isEmpty &&
+      lovedCount == 0 &&
       albums.isEmpty &&
       artists.isEmpty &&
       playlists.isEmpty &&
@@ -73,6 +141,7 @@ class ForeignLibrary {
   }) => ForeignLibrary(
     service: service,
     tracks: tracks ? this.tracks : const [],
+    unordered: tracks ? unordered : const [],
     albums: albums ? this.albums : const [],
     artists: artists ? this.artists : const [],
     shows: shows ? this.shows : const [],

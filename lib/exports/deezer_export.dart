@@ -170,7 +170,8 @@ ForeignLibrary readDeezerExport(Uint8List bytes) {
   final ExportTable playlists = table('playlistCreated');
   return ForeignLibrary(
     service: Service.deezer,
-    tracks: [
+    // Neither a date nor an order: this sheet is not sorted
+    unordered: [
       ...songs.loved(songs.rows),
       ...playlists.loved(playlists.rows.where(playlists.isLoved)),
     ],

@@ -620,6 +620,8 @@ const additions = {
     'Share the file with this app, or open it here.':
         'Partagez le fichier avec cette application, ou ouvrez-le ici.',
     'At once, from Alchemy 2': 'Tout de suite, depuis Alchemy 2',
+    'This file does not say in which order you loved your favorites. The one of Alchemy 2 does: choose both.':
+        'Ce fichier ne dit pas dans quel ordre vous avez ajouté vos favoris. Celui d’Alchemy 2 le dit : choisissez les deux.',
     'A public playlist can also come from its link: share it with Alchemy from the Deezer app. Deezer only shows its first tracks.':
         'Une playlist publique peut aussi venir de son lien : partagez-la avec Alchemy depuis l’application Deezer. Deezer n’en montre que les premiers titres.',
     'Deezer prepares an Excel file. It can take several days.':

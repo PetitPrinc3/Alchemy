@@ -271,6 +271,37 @@ Sel,Anouk,Favorite'''));
       expect(shown(), ['Play (feat. Mangoo)', 'Nuit', 'Halo', 'Sel']);
     });
 
+    test('a file that says nothing of it does not change it', () async {
+      ForeignLibrary deezerData(List<String> titles) => ForeignLibrary(
+        service: Service.deezer,
+        unordered: [
+          for (final String t in titles) MusicMatch(title: t, artists: const ['Olga']),
+        ],
+      );
+      final ForeignLibrary ordered = read('''
+Track name,Artist name,Type
+Un,Olga,Favorite
+Deux,Olga,Favorite
+Trois,Olga,Favorite''');
+      final ForeignLibrary data = deezerData(['Trois', 'Neuf', 'Un', 'Deux']);
+
+      await library.addForeign(ordered);
+      await library.setLoved(LibraryKind.tracks, song('v1', 'Vent'), true);
+      await library.addForeign(data);
+      // Only it has "Neuf": before what was loved here
+      expect(shown(), ['Un', 'Deux', 'Trois', 'Neuf', 'Vent']);
+      await library.addForeign(data);
+      expect(shown(), ['Un', 'Deux', 'Trois', 'Neuf', 'Vent']);
+
+      // The other way round, the order comes with the second file
+      directory.listSync().forEach((f) => f.deleteSync());
+      library = await open();
+      await library.addForeign(data);
+      expect(library.count(LibraryKind.tracks), 4);
+      await library.addForeign(ordered);
+      expect(shown().where((t) => t != 'Neuf'), ['Un', 'Deux', 'Trois']);
+    });
+
     test('dates say more than the order of the lines', () async {
       await library.addForeign(read('''
 Track name,Artist name,Type,Release date,Added at

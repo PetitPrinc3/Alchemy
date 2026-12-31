@@ -30,11 +30,14 @@ Future<void> prepareRun() async {
   await initializeLogging();
   Logger.root.info('Starting Alchemy...');
   await Future.wait([
-    Settings().loadSettings().then((loaded) => settings = loaded),
+    Settings().loadSettings().then((loaded) {
+      settings = loaded;
+      // The first covers depend on it. Not before: the settings say what is
+      // allowed on mobile data
+      return dataUse.check();
+    }),
     Cache.load().then((loaded) => cache = loaded),
     imagesDatabase.indexOfflineImages(),
-    // The first covers depend on it
-    dataUse.check(),
   ]);
 }
 

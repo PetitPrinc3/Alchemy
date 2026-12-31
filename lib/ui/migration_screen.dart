@@ -212,6 +212,8 @@ const Map<Service, _Guide> _guides = {
           'Open the file here, as it is.',
         ],
         title: _withHistory,
+        note:
+            'This file does not say in which order you loved your favorites. The one of Alchemy 2 does: choose both.',
         address: 'https://www.deezer.com/account',
       ),
     ],
@@ -531,7 +533,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                 )
                 in [
                   (
-                    library.tracks.length,
+                    library.lovedCount,
                     LineIcons.heart,
                     'Favorites',
                     _tracks,

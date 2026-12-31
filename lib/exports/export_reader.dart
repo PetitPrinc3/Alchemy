@@ -102,12 +102,15 @@ class _Reader {
   }
 
   ForeignLibrary? get library {
-    for (final ForeignLibrary? found in [
-      _deezer, _spotify.library, _apple.library, _youtube.library, //
-      _csv.library,
-    ]) {
-      if (found != null && !found.isEmpty) return found;
-    }
-    return null;
+    final List<ForeignLibrary> found = [
+      for (final ForeignLibrary? library in [
+        _deezer, _spotify.library, _apple.library, _youtube.library, //
+        _csv.library,
+      ])
+        if (library != null && !library.isEmpty) library,
+    ];
+    return found.length > 1
+        ? ForeignLibrary.together(found)
+        : found.firstOrNull;
   }
 }
