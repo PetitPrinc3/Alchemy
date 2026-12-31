@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:i18n_extension/i18n_extension.dart';
@@ -60,6 +61,11 @@ String _firstPlayable(List<Track> tracks) =>
         .id ??
     '';
 
+Future<MediaItem?> _firstOf(List<Track> tracks) async => tracks
+    .where((t) => musicLibrary.isPlayable(t.id))
+    .firstOrNull
+    ?.toMediaItem();
+
 Future<void> _shuffle(List<Track> tracks, QueueSource source) async {
   final List<Track> shuffled = tracks
       .where((t) => musicLibrary.isPlayable(t.id))
@@ -105,6 +111,9 @@ class _AlbumDetailsState extends State<AlbumDetails>
 
   @override
   Stream<Album> open() => musicLibrary.album(widget.album.id ?? '');
+
+  @override
+  Future<MediaItem?> findFirst() => _firstOf(_tracks);
 
   List<Track> get _tracks => page?.tracks ?? const [];
 
@@ -205,9 +214,15 @@ class _ArtistDetailsState extends State<ArtistDetails>
   @override
   Stream<Artist> open() => musicLibrary.artist(widget.artist.id ?? '');
 
+  @override
+  Future<MediaItem?> findFirst() => _firstOf(page?.topTracks ?? const []);
+
   bool get _isFile => PhoneLibrary.owns(widget.artist.id);
 
-  Future<void> _playRadio() async {
+  Future<void> _playRadio() =>
+      _player.start('mix:${_artist.id}', _startRadio);
+
+  Future<void> _startRadio() async {
     final Artist artist = _artist;
     try {
       final List<Track> tracks = network.isOffline || _isFile
@@ -300,6 +315,7 @@ class _ArtistDetailsState extends State<ArtistDetails>
                 ),
                 CardList(
                   count: artist.albums.length.clamp(0, 15),
+                  titles: artist.albums.take(15).map((item) => item.title),
                   builder: (context, i) => AlbumCard(artist.albums[i]),
                 ),
               ],
@@ -326,6 +342,7 @@ class _ArtistDetailsState extends State<ArtistDetails>
                 SectionTitle('Playlists'.i18n),
                 CardList(
                   count: playlists.length,
+                  titles: playlists.map((item) => item.title),
                   builder: (context, i) => PlaylistCard(playlists[i]),
                 ),
               ],
@@ -333,6 +350,7 @@ class _ArtistDetailsState extends State<ArtistDetails>
                 SectionTitle('Featured in'.i18n),
                 CardList(
                   count: featured.length,
+                  titles: featured.map((item) => item.title),
                   builder: (context, i) => AlbumCard(featured[i]),
                 ),
               ],
@@ -340,6 +358,7 @@ class _ArtistDetailsState extends State<ArtistDetails>
                 SectionTitle('Similar Artists'.i18n),
                 CardList(
                   count: related.length,
+                  titles: related.map((item) => item.name),
                   size: 116,
                   hasSubtitle: false,
                   builder: (context, i) => ArtistCard(related[i], size: 116),
@@ -553,20 +572,34 @@ class _PlaylistDetailsState extends State<PlaylistDetails>
     if (_keyOf(_image) != _shownImage) setState(() {});
   }
 
+  int _merged = userLibrary.merged;
+
+  /// Two tracks were the same one: only one is left.
+  void _onMerged() {
+    if (_merged == userLibrary.merged) return;
+    _merged = userLibrary.merged;
+    if (_isMine) load();
+  }
+
   @override
   void initState() {
     super.initState();
     waiting.addListener(_onFound);
+    userLibrary.addListener(_onMerged);
   }
 
   @override
   void dispose() {
     waiting.removeListener(_onFound);
+    userLibrary.removeListener(_onMerged);
     _filter.dispose();
     super.dispose();
   }
 
   List<Track> get _tracks => page?.tracks ?? const [];
+
+  @override
+  Future<MediaItem?> findFirst() => _firstOf(_shown);
 
   List<Track> get _shown {
     final String filter = normalizeText(_filter.text);
@@ -756,6 +789,13 @@ class _ShowScreenState extends State<ShowScreen>
   @override
   Stream<Show> open() => musicLibrary.show(widget.show.id ?? '',
       known: widget.show.feed == null ? null : widget.show);
+
+  @override
+  Future<MediaItem?> findFirst() async {
+    final List<ShowEpisode> episodes = _episodes;
+    if (episodes.isEmpty) return null;
+    return episodes[await _player.episodeToPlay(episodes)].toMediaItem(_show);
+  }
 
   @override
   void onPage(Show page) {

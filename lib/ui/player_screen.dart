@@ -22,14 +22,17 @@ import '../api/phone_library.dart';
 import '../service/audio_service.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
+import '../utils/connectivity.dart';
 import 'cached_image.dart';
 import 'components.dart';
 import 'elements.dart';
+import 'episode_notes.dart';
 import 'expandable_player.dart';
 import 'liquid.dart';
 import 'lyrics.dart';
 import 'menu.dart';
 import 'refused.dart';
+import 'scrolling_text.dart';
 import 'settings/quality_settings.dart';
 import 'speed_sheet.dart';
 import 'theme.dart';
@@ -46,8 +49,9 @@ class PlayerCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final String url = item?.artUri?.toString() ?? '';
-    final String thumbnail = item?.extras?['thumb'] ?? url;
+    final String address = item?.artUri?.toString() ?? '';
+    final String thumbnail = item?.extras?['thumb'] ?? address;
+    final String url = dataUse.cover(address);
     final int pixels =
         min(1000, (size * MediaQuery.devicePixelRatioOf(context)).round());
     return Stack(
@@ -95,6 +99,16 @@ void openPlayingMenu(BuildContext context, {VoidCallback? onNavigate}) {
         menu.wakelock(context),
       ]);
 }
+
+void _openEpisode(BuildContext context, MediaItem item,
+        {required VoidCallback onNavigate, VoidCallback? onPlay}) =>
+    showEpisodeDetails(
+      context,
+      ShowEpisode.fromMediaItem(item),
+      Show.fromJson(jsonDecode(item.extras!['show'] as String)),
+      onPlay: onPlay,
+      onNavigate: onNavigate,
+    );
 
 /// The menu of a track or of an episode, whatever is in the queue.
 void _openMenuOf(BuildContext context, MediaItem item, MenuSheet menu,
@@ -233,16 +247,16 @@ class PlayerControls extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Smaller rather than cut: the ones of podcasts are long.
-                      // The height stays the same from one to the next
+                      // Never cut: the ones of podcasts are long. The height
+                      // stays the same from one to the next
                       SizedBox(
                         height: MediaQuery.textScalerOf(context).scale(30),
                         child: Align(
                           alignment: AlignmentDirectional.bottomStart,
-                          child: FittedText(
+                          child: ScrollingText(
                             item?.displayTitle ?? item?.title ?? '',
-                            size: 23,
-                            maxLines: 1,
+                            style: displayStyle(23),
+                            smallest: 19,
                           ),
                         ),
                       ),
@@ -278,6 +292,23 @@ class PlayerControls extends StatelessWidget {
                       Track.fromMediaItem(item),
                       key: ValueKey('favorite_${item.id}'),
                       size: 30,
+                    ),
+                  ),
+                // Where the heart of a track is
+                if (item != null && item.extras?['show'] != null)
+                  Transform.translate(
+                    offset: const Offset(10, 0),
+                    child: IconButton(
+                      icon: Icon(
+                        LineIcons.information,
+                        semanticLabel: 'About this episode'.i18n,
+                      ),
+                      iconSize: 28,
+                      onPressed: () => _openEpisode(
+                        context,
+                        item,
+                        onNavigate: playerSheet.close,
+                      ),
                     ),
                   ),
               ],
@@ -433,7 +464,7 @@ class PrevNextButton extends StatelessWidget {
   }
 }
 
-class PlayPauseButton extends StatelessWidget {
+class PlayPauseButton extends StatefulWidget {
   final double size;
 
   /// White disc behind the icon
@@ -442,20 +473,33 @@ class PlayPauseButton extends StatelessWidget {
   const PlayPauseButton(this.size, {this.filled = false, super.key});
 
   @override
+  State<PlayPauseButton> createState() => _PlayPauseButtonState();
+}
+
+class _PlayPauseButtonState extends State<PlayPauseButton> {
+  double get size => widget.size;
+  bool get filled => widget.filled;
+
+  final Stream<(bool, bool)> _states = Rx.combineLatest2(
+    GetIt.I<AudioPlayerHandler>()
+        .playbackState
+        .map((state) => state.playing)
+        .distinct(),
+    GetIt.I<AudioPlayerHandler>().isWaiting,
+    (bool isPlaying, bool isWaiting) => (isPlaying, isWaiting),
+  );
+
+  @override
   Widget build(BuildContext context) {
     final AudioPlayerHandler audioHandler = GetIt.I<AudioPlayerHandler>();
     final Color color =
         filled ? PlayerColors.of(context).button : Colors.white;
     final double extent = filled ? 78 : 48;
-    return StreamBuilder<PlaybackState>(
-      stream: audioHandler.playbackState,
-      builder: (context, _) {
-        final PlaybackState state = audioHandler.playbackState.value;
-        final bool isPlaying = state.playing;
-        final bool isLoading =
-            state.processingState == AudioProcessingState.loading ||
-                state.processingState == AudioProcessingState.buffering;
-
+    return StreamBuilder<(bool, bool)>(
+      stream: _states,
+      builder: (context, snapshot) {
+        final (bool isPlaying, bool isWaiting) =
+            snapshot.data ?? (audioHandler.playbackState.value.playing, false);
         final Widget icon = AnimatedSwitcher(
           duration: const Duration(milliseconds: 180),
           transitionBuilder: (child, animation) => FadeTransition(
@@ -465,7 +509,7 @@ class PlayPauseButton extends StatelessWidget {
               child: child,
             ),
           ),
-          child: isLoading && !isPlaying
+          child: isWaiting
               ? SizedBox.square(
                   key: const ValueKey('loading'),
                   dimension: size * 0.8,
@@ -1266,11 +1310,18 @@ class _QueueScreenState extends State<QueueScreen>
                 color: AlchemyPalette.of(context).secondaryText,
                 semanticLabel: 'Options'.i18n,
               ),
-              onPressed: () => _openMenuOf(
-                context,
-                item,
-                MenuSheet(navigateCallback: _leave),
-              ),
+              onPressed: () => AudioPlayerHandler.isPodcast(item)
+                  ? _openEpisode(
+                      context,
+                      item,
+                      onPlay: () => audioHandler.skipToQueueItem(index),
+                      onNavigate: _leave,
+                    )
+                  : _openMenuOf(
+                      context,
+                      item,
+                      MenuSheet(navigateCallback: _leave),
+                    ),
             ),
           ],
         ),
@@ -1334,7 +1385,8 @@ class _QueueScreenState extends State<QueueScreen>
         // The place of a track is known before it was ever built
         prototypeItem: _shown.queue.isEmpty
             ? null
-            : _track(_shown.queue.first, 0),
+            // The highest there can be: a title on two lines
+            : _track(_shown.queue.first.copyWith(title: 'A\nA'), 0),
         itemCount: _shown.queue.length,
         itemBuilder: (context, index) => _tile(index),
         onReorderStart: (_) {

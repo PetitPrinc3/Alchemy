@@ -29,6 +29,7 @@ import 'tastes.dart';
 import 'user_library.dart';
 import 'version_finder.dart';
 import 'waiting.dart';
+import 'youtube_podcasts.dart';
 
 final MusicLibrary musicLibrary = MusicLibrary();
 
@@ -57,6 +58,7 @@ class MusicLibrary extends ChangeNotifier {
 
   Future<void> init() async {
     final String folder = (await getApplicationDocumentsDirectory()).path;
+    userLibrary.isLatestFirst = () => settings.latestFavoritesFirst;
     await userLibrary.open(JsonFile(p.join(folder, 'library.json')));
     waiting.addMissing(userLibrary.missingIds);
     // Up to a hundred thousand tracks: the app does not wait for them
@@ -138,6 +140,33 @@ class MusicLibrary extends ChangeNotifier {
     }
     final List<ShowEpisode> latest = podcastNews.episodesOf(showId);
     return isThere(latest) ? latest : const [];
+  }
+
+  /// All that is said about an episode. The lists of YouTube only have its first
+  /// words, and the end is cut in what is left unfinished.
+  Future<String> episodeNotes(ShowEpisode episode, Show show) async {
+    final String known = episode.description?.trim() ?? '';
+    String? whole;
+    try {
+      final String? video = YouTubePodcasts.videoOf(episode.url);
+      if (video == null) {
+        final List<ShowEpisode> feed =
+            await knownEpisodes(show.id ?? '', episode.id ?? '');
+        whole = feed.where((e) => e.id == episode.id).firstOrNull?.description;
+      } else {
+        final String key = 'notes_$video';
+        final Object? saved = await pageCache.read(key);
+        if (saved is Map) {
+          whole = saved['text'] as String?;
+        } else if (network.isOnline) {
+          whole = await catalog.podcasts.youtube?.notes(video);
+          if (whole != null) await pageCache.write(key, {'text': whole});
+        }
+      }
+    } catch (e) {
+      Logger.root.info('Notes of ${episode.title} not read: $e');
+    }
+    return (whole?.trim().length ?? 0) > known.length ? whole!.trim() : known;
   }
 
   /// Files of the phone: there is nothing to download, or to keep.

@@ -36,6 +36,11 @@ final class TrackAudio extends InputStream {
         return start.audio;
     }
 
+    /** What it took to have its first byte, for the log. */
+    String timing() {
+        return remote == null ? "ready" : remote.timing();
+    }
+
     long total() {
         return start.total;
     }

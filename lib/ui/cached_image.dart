@@ -13,6 +13,8 @@ import 'package:path_provider/path_provider.dart';
 import '../translations.i18n.dart';
 import '../utils/cover_colors.dart';
 import '../utils/cover_url.dart';
+import '../utils/connectivity.dart';
+import '../utils/data_use.dart';
 
 ImagesDatabase imagesDatabase = ImagesDatabase();
 
@@ -212,8 +214,6 @@ class CachedImage extends StatelessWidget {
       this.fullThumb = false,
       this.rounded = false});
 
-  static const List<int> _decodeSizes = [140, 264, 500, 1000];
-
   /// Width, in physical pixels, at which the image is worth decoding.
   ///
   /// A 1000x1000 cover takes 4 MB once decoded, even when shown in a 48 px tile.
@@ -223,9 +223,9 @@ class CachedImage extends StatelessWidget {
     double size = max(width ?? 0, height ?? 0);
     if (size == 0 || !size.isFinite) size = MediaQuery.sizeOf(context).width;
     final double pixels = size * MediaQuery.devicePixelRatioOf(context);
-    return _decodeSizes.firstWhere(
+    return DataUse.coverSizes.firstWhere(
       (int step) => step >= pixels,
-      orElse: () => _decodeSizes.last,
+      orElse: () => DataUse.coverSizes.last,
     );
   }
 
@@ -233,7 +233,7 @@ class CachedImage extends StatelessWidget {
   /// image takes its place.
   Future<void> load(BuildContext context) => precacheImage(
         ResizeImage(
-          imagesDatabase.getProvider(url),
+          imagesDatabase.getProvider(dataUse.cover(url, _decodeWidth(context))),
           width: _decodeWidth(context),
         ),
         context,
@@ -289,7 +289,7 @@ class CachedImage extends StatelessWidget {
       );
     } else {
       image = CachedNetworkImage(
-        imageUrl: ImagesDatabase.sizedUrl(url, decodeWidth),
+        imageUrl: dataUse.cover(url, decodeWidth),
         width: width,
         height: height,
         memCacheWidth: decodeWidth,

@@ -1,3 +1,4 @@
+import '../utils/same_item.dart';
 import '../utils/track_match.dart';
 import 'csv_reader.dart';
 import 'export_table.dart';
@@ -18,16 +19,19 @@ class CsvExport {
     if (_addExportify(name, text)) return true;
     final ExportTable table = ExportTable(csvRows(text));
     if (!table.hasTracks) return false;
-    final List<ForeignPlaylist> playlists = table.playlists(or: _titleOf(name));
-    if (playlists.isEmpty) {
+    final String title = _titleOf(name);
+    if (!table.hasLists) {
       final List<MusicMatch> tracks = table.matches();
       if (tracks.isEmpty) return false;
-      _playlists.add(ForeignPlaylist(_titleOf(name), tracks));
+      isLovedList(title)
+          ? _tracks.addAll(table.loved(table.rows))
+          : _playlists.add(ForeignPlaylist(title, tracks));
       return true;
     }
-    _playlists.addAll(playlists);
+    _playlists.addAll(table.playlists(or: title));
+    _tracks.addAll(table.loved(table.rows.where(table.isLoved)));
     for (final List<String> row in table.rows) {
-      if (table.isInPlaylist(row)) continue;
+      if (table.isInPlaylist(row) || table.isLoved(row)) continue;
       final MusicMatch? item = table.match(row);
       if (item == null) continue;
       switch (table.typeOf(row)) {
@@ -37,8 +41,6 @@ class CsvExport {
           _artists.add(item.artists.firstOrNull ?? item.title);
         case 'podcast':
           _shows.add(item);
-        default:
-          _tracks.add(item);
       }
     }
     return true;

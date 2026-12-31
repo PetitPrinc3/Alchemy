@@ -101,7 +101,7 @@ Android knows version 3 as `definitely.not.refreezer`, and version 2 as `definit
     *   `lyrics_finder.dart` does the same for lyrics.
     *   `podcast_news.dart` keeps the last episodes of the podcasts in the library, `episode_progress.dart` where each one was left: the home screen shows both. `episode_alerts.dart` holds which ones tell about their new episodes, and `EpisodeCheck.java` looks for them while the app is closed.
     *   `user_library.dart` holds the favorites and the playlists, `offline_library.dart` is the database of the downloads, `phone_library.dart` holds the music files of the phone.
-    *   `importer.dart` adds the library of another service at once. `waiting.dart` finds each of its tracks on YouTube Music later, when it is on the screen or about to play.
+    *   `importer.dart` adds the library of another service at once. `waiting.dart` finds each of its tracks on YouTube Music later, when it is on the screen or about to play. `utils/same_item.dart` tells that two files are about the same track, album or podcast, whatever their words.
     *   `listening.dart` sums up what is listened to, `tastes.dart` works out what the user likes, `made_lists.dart` makes playlists of it.
     *   `google_account.dart` is the Google account that the user may give for the tracks with an age limit. See below.
     *   `recognition.dart` reads the answers of ACRCloud, refusals included, and finds the song on YouTube Music.

@@ -1,3 +1,6 @@
+import 'package:collection/collection.dart' show mergeSort;
+
+import '../utils/same_item.dart';
 import '../utils/text_search.dart';
 import '../utils/track_match.dart';
 import 'foreign_library.dart';
@@ -140,6 +143,34 @@ class ExportTable {
       if (match(row) case final MusicMatch found) found,
   ];
 
+  static const Set<String> _added = {
+    'added', 'ajoute', 'ajoutee', 'ajout', 'hinzugefugt', 'anadido', //
+    'anadida', 'aggiunto', 'aggiunta', 'adicionado', 'adicionada',
+  };
+
+  /// The favorites among these rows, latest first. Their dates say it. Without
+  /// them, these files go from the oldest to the latest, like Deezer.
+  List<MusicMatch> loved(Iterable<List<String>> rows) {
+    final List<(MusicMatch, DateTime?)> tracks = [
+      for (final List<String> row in rows)
+        if (match(row) case final MusicMatch found) (found, _addedAt(row)),
+    ].reversed.toList();
+    if (tracks.every((t) => t.$2 != null)) {
+      // Those of the same second stay in their order
+      mergeSort(tracks, compare: (a, b) => b.$2!.compareTo(a.$2!));
+    }
+    return [for (final (MusicMatch track, _) in tracks) track];
+  }
+
+  /// "Added by" is not a date
+  DateTime? _addedAt(List<String> row) {
+    for (final (int i, Set<String> head) in _heads.indexed) {
+      if (!head.any(_added.contains)) continue;
+      if (_dateIn(_cell(row, i)) case final DateTime date) return date;
+    }
+    return null;
+  }
+
   List<String> names() {
     final int podcast = _find(_podcast, without: _about);
     final int at = [_artistAt, podcast, _titleAt, 0].firstWhere((i) => i >= 0);
@@ -163,7 +194,7 @@ class ExportTable {
     final Map<String, (String, List<MusicMatch>)> lists = {};
     for (final List<String> row in rows) {
       final String title = _cell(row, _playlistAt);
-      if (title.isEmpty && _playlistLinkAt < 0) continue;
+      if (title.isEmpty && _playlistLinkAt < 0 || isLoved(row)) continue;
       final MusicMatch? track = match(row);
       if (track == null) continue;
       (lists['$title ${_cell(row, _playlistLinkAt)}'] ??= (
@@ -179,11 +210,33 @@ class ExportTable {
 
   bool isInPlaylist(List<String> row) => _cell(row, _playlistAt).isNotEmpty;
 
+  late final int _typeAt = _heads.indexWhere(
+    (head) => head.length == 1 && head.any(_type.contains),
+  );
+
   /// "Favorite", "Album"...: what a row is, where they are all together.
-  String typeOf(List<String> row) => _cell(
-    row,
-    _heads.indexWhere((h) => h.length == 1 && h.any(_type.contains)),
-  ).toLowerCase();
+  String typeOf(List<String> row) => _cell(row, _typeAt).toLowerCase();
+
+  static const Set<String> _favorite = {'favorite', 'favourite'};
+  static const Set<String> _others = {'playlist', 'album', 'artist', 'podcast'};
+
+  /// Whether the rows say what they are, or the list that they are in. Otherwise
+  /// the whole file is one list.
+  bool get hasLists => rows.any((row) {
+    final String type = typeOf(row);
+    return isInPlaylist(row) ||
+        _favorite.contains(type) ||
+        _others.contains(type);
+  });
+
+  /// Whether a track is in the favorites. Some give them as a playlist.
+  bool isLoved(List<String> row) {
+    final String type = typeOf(row);
+    if (_favorite.contains(type)) return true;
+    return isInPlaylist(row)
+        ? isLovedList(_cell(row, _playlistAt))
+        : _playlistLinkAt < 0 && !_others.contains(type);
+  }
 
   // ---- History ----
 
@@ -200,8 +253,9 @@ class ExportTable {
     return number == null ? null : Duration(seconds: number.round());
   }
 
-  DateTime? date(List<String> row) {
-    final String cell = _cell(row, _find(_date));
+  DateTime? date(List<String> row) => _dateIn(_cell(row, _find(_date)));
+
+  static DateTime? _dateIn(String cell) {
     final DateTime? written = DateTime.tryParse(cell);
     if (written != null) return written;
     // The way Excel counts days

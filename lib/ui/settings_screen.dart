@@ -137,6 +137,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (seconds != null) await _change(() => settings.crossfade = seconds);
   }
 
+  static String _orderName(bool isLatestFirst) =>
+      isLatestFirst ? 'Latest first'.i18n : 'Oldest first'.i18n;
+
+  Future<void> _chooseOrder() async {
+    final bool? isLatestFirst = await chooseOne<bool>(
+      context,
+      title: 'Order of the favorites'.i18n,
+      selected: settings.latestFavoritesFirst,
+      choices: [
+        for (final bool value in [false, true]) Choice(value, _orderName(value)),
+      ],
+    );
+    if (isLatestFirst == null) return;
+    await _change(() => settings.latestFavoritesFirst = isLatestFirst);
+    userLibrary.reorder();
+  }
+
   // ---- Widgets and lock screen ----
 
   Future<void> _addWidget(String name) async {
@@ -260,6 +277,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
               ),
               GroupRow(
+                icon: LineIcons.heart,
+                title: 'Order of the favorites'.i18n,
+                subtitle: _orderName(settings.latestFavoritesFirst),
+                onTap: _chooseOrder,
+              ),
+              GroupRow(
                 icon: LineIcons.arrow_time,
                 title: 'History'.i18n,
                 onTap: () => _open(const HistoryScreen()),
@@ -305,6 +328,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 icon: LineIcons.audio_setting,
                 title: 'Audio quality'.i18n,
                 onTap: () => _open(const QualitySettings()),
+              ),
+              GroupRow(
+                icon: LineIcons.phone,
+                title: 'Data saving'.i18n,
+                subtitle: 'On mobile data'.i18n,
+                value: dataSavingName(settings.dataSaving),
+                onTap: () async {
+                  if (await chooseDataSaving(context) && mounted) {
+                    setState(() {});
+                  }
+                },
               ),
               GroupRow(
                 icon: LineIcons.equalizer,

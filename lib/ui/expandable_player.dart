@@ -15,6 +15,7 @@ import '../utils/cover_colors.dart';
 import 'cached_image.dart';
 import 'liquid.dart';
 import 'player_screen.dart';
+import 'scrolling_text.dart';
 
 /// Opens and closes the player from anywhere.
 class PlayerSheetController {
@@ -520,10 +521,8 @@ class _MiniBarContent extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    ScrollingText(
                       item?.displayTitle ?? item?.title ?? '',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,

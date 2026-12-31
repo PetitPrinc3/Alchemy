@@ -1,5 +1,6 @@
 package io.github.petitprinc3.alchemy.surfaces;
 
+import android.app.Service;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -13,8 +14,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -45,8 +44,7 @@ final class MediaCard {
     private static final ExecutorService painter = Executors.newSingleThreadExecutor();
     private static final Handler main = new Handler(Looper.getMainLooper());
 
-    private static String wanted = "";
-    private static String painted = "";
+    private static final SceneTurns turns = new SceneTurns();
     private static String track = "";
     private static Bitmap art;
     private static MediaSession watched;
@@ -61,41 +59,34 @@ final class MediaCard {
         }
         track = state.id;
         if (state.isEmpty()) {
-            wanted = painted = "";
+            turns.clear();
             art = null;
             return;
         }
         String key = state.id + state.cover + state.glass + state.liquid;
-        if (!key.equals(wanted)) {
-            wanted = key;
+        if (turns.want(key)) {
             painter.execute(() -> {
                 Bitmap scene = paint(state.cover, state.glass, state.liquid);
                 main.post(() -> {
-                    if (!key.equals(wanted)) return; // Skipped meanwhile
-                    painted = key;
+                    if (!turns.isPainted(key)) return; // Skipped meanwhile
                     art = scene;
                     apply();
                 });
             });
-        } else if (key.equals(painted)) {
+        } else {
             apply();
         }
     }
 
     /**
      * Adds the scene to what the session says of the track. The plugin of the player has no way in
-     * for that: it is reached through its fields, and the card just shows the cover if they change.
+     * for that, see {@link PlayerService}: the card just shows the cover if it changes.
      */
     private static void apply() {
         if (art == null) return;
         try {
-            Class<?> type = Class.forName("com.ryanheise.audioservice.AudioService");
-            Object service = read(type, "instance", null);
-            if (service == null) return;
-            Object compat = read(type, "mediaSession", service);
-            if (compat == null) return;
-            MediaSession session =
-                    (MediaSession) compat.getClass().getMethod("getMediaSession").invoke(compat);
+            Service service = PlayerService.get();
+            MediaSession session = service == null ? null : PlayerService.sessionOf(service);
             if (session == null) return;
             MediaController controller = session.getController();
             if (session != watched) {
@@ -111,27 +102,20 @@ final class MediaCard {
             MediaMetadata metadata = controller.getMetadata();
             if (metadata == null
                     || !track.equals(metadata.getString(MediaMetadata.METADATA_KEY_MEDIA_ID))
-                    || metadata.getBitmap(MediaMetadata.METADATA_KEY_ART) != null) {
+                    || !turns.mustShow(
+                            metadata.getBitmap(MediaMetadata.METADATA_KEY_ART) != null)) {
                 return;
             }
+            turns.setShown();
             session.setMetadata(new MediaMetadata.Builder(metadata)
                     .putBitmap(MediaMetadata.METADATA_KEY_ART, art)
                     .build());
             // The card is only drawn again with its notification
-            Method notify = type.getDeclaredMethod("updateNotification");
-            notify.setAccessible(true);
-            notify.invoke(service);
+            PlayerService.updateNotification(service);
         } catch (ReflectiveOperationException | RuntimeException e) {
             Log.w(TAG, "The card keeps the cover alone", e);
             art = null;
         }
-    }
-
-    private static Object read(Class<?> type, String name, Object from)
-            throws ReflectiveOperationException {
-        Field field = type.getDeclaredField(name);
-        field.setAccessible(true);
-        return field.get(from);
     }
 
     // ---- The scene ----

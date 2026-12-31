@@ -28,7 +28,7 @@ void main() {
   setUp(() => directory = Directory.systemTemp.createTempSync('library'));
   tearDown(() => directory.deleteSync(recursive: true));
 
-  test('favorites survive a restart, latest first', () async {
+  test('favorites survive a restart, from the oldest to the latest', () async {
     UserLibrary library = await open();
     await library.setLoved(LibraryKind.tracks, track('a'), true);
     await library.setLoved(LibraryKind.tracks, track('b'), true);
@@ -37,7 +37,8 @@ void main() {
     await library.setLoved(
         LibraryKind.shows, Show(id: 'pod_1', name: 'P', feed: 'https://f'), true);
     library = await open();
-    expect(library.favorites.tracks!.map((t) => t.id).toList(), ['b', 'a']);
+    expect(library.favorites.tracks!.map((t) => t.id).toList(), ['a', 'b']);
+    expect(library.lovedTracks.map((t) => t.id).toList(), ['b', 'a']);
     expect(library.favorites.tracks!.first.artistString, 'Ida');
     expect(library.favorites.duration, const Duration(seconds: 400));
     expect(library.isLoved(LibraryKind.albums, 'MPREb_1'), true);

@@ -4,7 +4,6 @@ import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
-import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
@@ -33,15 +32,20 @@ import '../translations.i18n.dart';
 import '../ui/android_auto.dart';
 import '../ui/cached_image.dart';
 import '../ui/theme.dart';
+import '../utils/data_use.dart';
 import '../utils/json_file.dart';
 import '../utils/mediaitem_converter.dart';
 import 'decks.dart';
 import 'equalizer.dart';
 import 'loudness.dart';
+import 'sleep_watch.dart';
 import 'sound.dart';
 import 'surfaces.dart';
 
 Future<AudioPlayerHandler> initAudioService() async {
+  // What Android refuses to the player is only said there
+  AudioService.asyncError.listen(
+      (Object e) => Logger.root.warning('From the service of the player: $e'));
   return await AudioService.init(
     builder: () => AudioPlayerHandler(),
     config: AudioServiceConfig(
@@ -55,7 +59,9 @@ Future<AudioPlayerHandler> initAudioService() async {
       notificationColor: AlchemyColors.liquid,
       // Can be swiped away once paused
       androidNotificationOngoing: false,
-      androidStopForegroundOnPause: true,
+      // Android would not let it come back by itself, after a call for instance:
+      // it leaves later, see PlaybackGuard
+      androidStopForegroundOnPause: false,
       // Large enough for the lock screen, small enough to be sent to the system
       artDownscaleWidth: 640,
       artDownscaleHeight: 640,
@@ -109,6 +115,8 @@ class AudioPlayerHandler extends BaseAudioHandler
   /// Of the buttons on both sides of the play button, for a podcast
   static const Duration jumpLength = Duration(seconds: 10);
   Timer? _episodeTimer;
+  Timer? _awakeTimer;
+  final SleepWatch _sleep = SleepWatch();
   Timer? _endTimer;
 
   Future<void> _init() async {
@@ -201,6 +209,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       }
 
       _lookAhead(queueIndex);
+      _prepareNext();
       _notReady = null;
       _tuneTo(item);
       _followListening(item);
@@ -230,6 +239,13 @@ class AudioPlayerHandler extends BaseAudioHandler
         .listen(_broadcastState, onError: (Object _) {});
     _decks.follow((player) => player.errorStream).listen(_onPlaybackError);
 
+    // Android silences who loses its place, see PlaybackGuard: to know why
+    _decks
+        .follow((player) => player.processingStateStream)
+        .distinct()
+        .where((state) => state == ProcessingState.idle && _player.playing)
+        .listen((_) => Logger.root.warning('The player is empty while playing'));
+
     // The heart of the notification follows the one of the app
     musicLibrary.addListener(() => _broadcastState(_player.playbackEvent));
 
@@ -246,6 +262,7 @@ class AudioPlayerHandler extends BaseAudioHandler
         .follow((player) => player.playingStream)
         .distinct()
         .listen((isPlaying) {
+      Logger.root.info(isPlaying ? 'Playing' : 'Paused');
       isPlaying ? _listened.start() : _listened.stop();
       if (isPlaying) {
         unawaited(applySound());
@@ -254,6 +271,14 @@ class AudioPlayerHandler extends BaseAudioHandler
         _endTimer?.cancel();
         // The track that was leaving does not come back with the other one
         _decks.cut();
+      }
+      _awakeTimer?.cancel();
+      _checkAwake();
+      if (isPlaying) {
+        _sleep.start();
+        _awakeTimer = Timer.periodic(SleepWatch.beat, (_) => _checkAwake());
+      } else {
+        _sleep.stop();
       }
       _episodeTimer?.cancel();
       if (isPlaying) {
@@ -393,6 +418,83 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
   }
 
+  /// Finds the audio of something that is likely to be played soon, and reads its
+  /// first seconds: it then starts at once. Looking for it takes a second or two
+  /// otherwise, when somebody waits. Less than that on mobile data, see [DataUse].
+  Future<void> getReady(MediaItem item, {bool isNext = false}) async {
+    if (network.isOffline || PhoneLibrary.owns(item.id)) return;
+    try {
+      await dataUse.check();
+      final Ahead ahead = dataUse.ahead(isNext: isNext);
+      if (ahead == Ahead.nothing) return;
+      String? id = item.id;
+      final String? episode = item.extras?['showUrl'] as String?;
+      if (episode != null) {
+        // From a feed, it comes straight from who makes it
+        if (musicLibrary.isOnDevice(id)) return;
+        id = YouTubePodcasts.videoOf(episode);
+      } else if (Waiting.owns(id)) {
+        id = (await waiting.find(id) as Track?)?.id;
+      }
+      if (id == null) return;
+      await surfaces.prepare(id, isAddressOnly: ahead == Ahead.address);
+    } catch (e) {
+      Logger.root.info('${item.title} is not ready: $e');
+    }
+  }
+
+  /// What the user asked for and does not hear yet: the id of a track, of a mix...
+  final BehaviorSubject<Set<String>> starting =
+      BehaviorSubject.seeded(const {});
+  int _starts = 0;
+
+  /// The id of a mix in [starting].
+  static String keyOf(Mix mix) => 'mix:${mix.flowType ?? mix.id}';
+
+  /// Tells that something starts as soon as it is asked for, whatever has to be
+  /// looked for first. Another one takes its place.
+  Future<void> start(String? key, Future<void> Function() load) async {
+    final int start = ++_starts;
+    starting.add({...starting.value.where((k) => k.startsWith('mix:')), ?key});
+    try {
+      await load().timeout(const Duration(seconds: 30), onTimeout: () {});
+    } finally {
+      if (start == _starts) starting.add(const {});
+    }
+  }
+
+  /// Whether the user waits for the sound. A short pause of the network is not
+  /// worth a sign.
+  Stream<bool> get isWaiting => Rx.combineLatest2(starting, playbackState,
+          (Set<String> asked, PlaybackState state) {
+        final bool isLoading =
+            state.processingState == AudioProcessingState.loading ||
+                state.processingState == AudioProcessingState.buffering;
+        return asked.isNotEmpty || isLoading && !state.playing
+            ? Duration.zero
+            : isLoading
+                ? const Duration(milliseconds: 500)
+                : null;
+      }).distinct().switchMap((Duration? delay) => delay == null
+          ? Stream.value(false)
+          : delay == Duration.zero
+              ? Stream.value(true)
+              : Rx.timer(true, delay)).distinct();
+
+  Timer? _aheadTimer;
+
+  /// Once this one is really listened to: the next one is a tap away.
+  void _prepareNext() {
+    _aheadTimer?.cancel();
+    _aheadTimer = Timer(const Duration(seconds: 4), () {
+      final int? next = _player.nextIndex;
+      if (!_player.playing || next == null) return;
+      final AudioSource? source = _playlist.children.elementAtOrNull(next);
+      final Object? item = source is IndexedAudioSource ? source.tag : null;
+      if (item is MediaItem) unawaited(getReady(item, isNext: true));
+    });
+  }
+
   // ---- What is listened to, for the mixes and the recap ----
 
   final Stopwatch _listened = Stopwatch();
@@ -495,6 +597,17 @@ class AudioPlayerHandler extends BaseAudioHandler
   String? _notReady;
 
   /// Follows the time that is left, less closely when there is a lot of it.
+  /// Nothing says it when Android stops the music: the log has to.
+  void _checkAwake() {
+    final DateTime? since = _sleep.check();
+    if (since != null) {
+      Logger.root.severe('The app was asleep since $since, while playing');
+    }
+    surfaces
+        .checkPlayback()
+        .catchError((Object e) => Logger.root.warning('Not checked: $e'));
+  }
+
   void _watchEnd() {
     _endTimer?.cancel();
     if (!_player.playing) return;
@@ -634,7 +747,15 @@ class AudioPlayerHandler extends BaseAudioHandler
     final String? local = isInFile
         ? imagesDatabase.knownPhoneCover(url)
         : imagesDatabase.offlinePath(url);
-    if (local == null && !isInFile) return item;
+    if (local == null && !isInFile) {
+      // The one that the player shows, not another size of it
+      final String shown = dataUse.cover(url);
+      if (shown == url) return item;
+      return item.copyWith(
+        artUri: Uri.parse(shown),
+        extras: {...?item.extras, 'cover': url},
+      );
+    }
     return item.copyWith(
       // Only the app knows how to read the address of a picture in a file
       artUri: local == null ? null : Uri.file(local),
@@ -690,6 +811,8 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   @override
   Future<void> pause() async {
+    // During a call: it is not to go on after it
+    surfaces.setInterrupted(false);
     _player.pause();
   }
 
@@ -900,6 +1023,15 @@ class AudioPlayerHandler extends BaseAudioHandler
       session.interruptionEventStream.listen((_) {});
       // Handle unplugged headphones. (ignore)
       session.becomingNoisyEventStream.listen((_) {});
+    } else {
+      // Before the players do, which pause then go on by themselves
+      session.interruptionEventStream.listen((event) {
+        Logger.root.info('Sound ${event.begin ? 'taken' : 'given back'}: '
+            '${event.type.name}');
+        surfaces.setInterrupted(event.begin &&
+            event.type == AudioInterruptionType.pause &&
+            _player.playing);
+      });
     }
     _decks = Decks(
       () => AudioPlayer(handleInterruptions: !isStubborn),
@@ -997,13 +1129,15 @@ class AudioPlayerHandler extends BaseAudioHandler
           MediaAction.seekBackward
         },
         androidCompactActionIndices: const [0, 1, 2],
-        processingState: const {
-          ProcessingState.idle: AudioProcessingState.idle,
-          ProcessingState.loading: AudioProcessingState.loading,
-          ProcessingState.buffering: AudioProcessingState.buffering,
-          ProcessingState.ready: AudioProcessingState.ready,
-          ProcessingState.completed: AudioProcessingState.completed,
-        }[_player.processingState]!,
+        processingState: switch (_player.processingState) {
+          // Between a track that failed and the next one: the service would stop
+          ProcessingState.idle when playing => AudioProcessingState.buffering,
+          ProcessingState.idle => AudioProcessingState.idle,
+          ProcessingState.loading => AudioProcessingState.loading,
+          ProcessingState.buffering => AudioProcessingState.buffering,
+          ProcessingState.ready => AudioProcessingState.ready,
+          ProcessingState.completed => AudioProcessingState.completed,
+        },
         playing: playing,
         updatePosition: _player.position,
         bufferedPosition: _player.bufferedPosition,
@@ -1038,9 +1172,8 @@ class AudioPlayerHandler extends BaseAudioHandler
     // The same for the whole queue: asking the platform again for every track
     // made long playlists slow to start.
     final String offlineDirectory = await _getOfflineDirectory();
-    final AudioQuality quality = await getStreamQuality();
-    final sources = await Future.wait(mediaItems.map((mi) => _itemToSource(mi,
-        offlineDirectory: offlineDirectory, quality: quality)));
+    final sources = await Future.wait(mediaItems.map(
+        (mi) => _itemToSource(mi, offlineDirectory: offlineDirectory)));
     return sources.whereType<AudioSource>().toList();
   }
 
@@ -1049,13 +1182,12 @@ class AudioPlayerHandler extends BaseAudioHandler
       p.join((await getExternalStorageDirectory())!.path, 'offline/');
 
   Future<AudioSource?> _itemToSource(MediaItem mi,
-      {String? offlineDirectory, AudioQuality? quality}) async {
+      {String? offlineDirectory}) async {
     // Tells who it is: the player will ask for it by its id
     if (Waiting.owns(mi.id)) waiting.now(Track.fromMediaItem(mi));
     final String? url = await _getTrackUrl(
       mi,
       offlineDirectory ?? await _getOfflineDirectory(),
-      quality ?? await getStreamQuality(),
     );
     if (url == null) return null;
     if (url.startsWith('http')) {
@@ -1065,8 +1197,9 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   /// Address of a track on the server of the app, which finds its audio: the
-  /// download if there is one, YouTube otherwise.
-  static Future<String> _streamUrl(String id, {bool isLow = false}) async {
+  /// download if there is one, YouTube otherwise, in the quality of the network
+  /// that is there then.
+  static Future<String> _streamUrl(String id) async {
     String address = 'http://127.0.0.1:9/';
     try {
       address = await surfaces.streamAddress();
@@ -1074,12 +1207,11 @@ class AudioPlayerHandler extends BaseAudioHandler
       // Nobody answers there: the track fails, and the next attempt asks again
       Logger.root.severe('The local server did not start: $e');
     }
-    return '$address?id=${Uri.encodeQueryComponent(id)}'
-        '${isLow ? '&q=low' : ''}';
+    return '$address?id=${Uri.encodeQueryComponent(id)}';
   }
 
-  Future<String?> _getTrackUrl(MediaItem mediaItem, String offlineDirectory,
-      AudioQuality quality) async {
+  Future<String?> _getTrackUrl(
+      MediaItem mediaItem, String offlineDirectory) async {
     // A file of the phone, played as it is. Its address was saved with the queue
     // for when the files are not listed yet.
     if (PhoneLibrary.owns(mediaItem.id)) {
@@ -1092,20 +1224,9 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (episode != null &&
         !await File(p.join(offlineDirectory, mediaItem.id)).exists()) {
       final String? video = YouTubePodcasts.videoOf(episode);
-      return video == null
-          ? episode
-          : _streamUrl(video, isLow: quality == AudioQuality.LOW);
+      return video == null ? episode : _streamUrl(video);
     }
-    return _streamUrl(mediaItem.id, isLow: quality == AudioQuality.LOW);
-  }
-
-  /// What was asked for on this kind of network.
-  Future<AudioQuality> getStreamQuality() async {
-    final List<ConnectivityResult> networks =
-        await Connectivity().checkConnectivity();
-    return networks.contains(ConnectivityResult.wifi)
-        ? settings.wifiQuality
-        : settings.mobileQuality;
+    return _streamUrl(mediaItem.id);
   }
 
   /// Load new queue of MediaItems to just_audio & seek to given index & position
@@ -1130,8 +1251,16 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   //Replace queue, play specified item index
-  Future _loadQueueAndPlayAtIndex(
+  Future<void> _loadQueueAndPlayAtIndex(
+          QueueSource newQueueSource, List<MediaItem> newQueue, int index) =>
+      start(newQueue[index].id,
+          () => _loadQueueAndPlay(newQueueSource, newQueue, index));
+
+  Future<void> _loadQueueAndPlay(
       QueueSource newQueueSource, List<MediaItem> newQueue, int index) async {
+    final Stopwatch time = Stopwatch()..start();
+    // While the rest gets ready
+    unawaited(getReady(newQueue[index], isNext: true));
     _saveEpisode();
     await episodeProgress.ready;
     // Pauze platback if playing (Player seems to crash on some devices otherwise)
@@ -1146,6 +1275,29 @@ class AudioPlayerHandler extends BaseAudioHandler
 
     play();
     _requestedIndex = -1;
+    unawaited(_tellStart(newQueue[index], time));
+  }
+
+  /// How long the user waited, and why: in the log.
+  Future<void> _tellStart(MediaItem item, Stopwatch time) async {
+    try {
+      await _player.playerStateStream
+          .firstWhere((state) =>
+              state.playing && state.processingState == ProcessingState.ready)
+          .timeout(const Duration(seconds: 30));
+    } catch (_) {
+      return; // Something else says why
+    }
+    time.stop();
+    final String video =
+        YouTubePodcasts.videoOf(item.extras?['showUrl'] as String?) ??
+            waiting.idNow(item.id) ??
+            item.id;
+    final Map<Object?, Object?>? info = await DownloadManager.platform
+        .invokeMethod<Map<Object?, Object?>>('getStreamInfo', {'id': video})
+        .catchError((Object _) => null); // No screen, in a car for instance
+    Logger.root.info('"${item.title}" started in ${time.elapsedMilliseconds} ms'
+        '${info?['details'] == null ? '' : ' (${info!['details']})'}');
   }
 
   bool _isExtending = false;
@@ -1179,7 +1331,7 @@ class AudioPlayerHandler extends BaseAudioHandler
   Future<List<Track>> _moreTracks(QueueSource source) async {
     switch (source.source) {
       case 'flow':
-        return catalog.flow(mood: _moodOf(source.id));
+        return catalog.flow(mood: _moodOf(source.id), isMore: true);
       case 'smartradio':
         return catalog.artistMix(source.id ?? '');
       case 'libraryshuffle':
@@ -1417,7 +1569,9 @@ class AudioPlayerHandler extends BaseAudioHandler
     _mediaItemSub?.cancel();
     _queueSaveTimer?.cancel();
     _episodeTimer?.cancel();
+    _awakeTimer?.cancel();
     _endTimer?.cancel();
+    _aheadTimer?.cancel();
     await stop();
     await _decks.dispose();
   }
@@ -1512,10 +1666,12 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (_player.playing) {
       // Pauze playback if playing (Player seems to crash on some devices otherwise)
       await pause();
+      await surfaces.sendQualities();
       await _loadQueueAtIndex(queue.value, queueState.queueIndex ?? 0,
           position: _player.position);
       await _player.play();
     } else {
+      await surfaces.sendQualities();
       await _loadQueueAtIndex(queue.value, queueState.queueIndex ?? 0,
           position: _player.position);
     }
@@ -1636,7 +1792,14 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   /// Plays a mix from its beginning: Flow, one of its moods, or a list that has
   /// no page of its own.
-  Future<void> playFromMix(Mix mix) async {
+  Future<void> playFromMix(Mix mix) {
+    // Only this one, if another mix was on its way
+    starting.add(const {});
+    return start(keyOf(mix), () => _playFromMix(mix));
+  }
+
+  Future<void> _playFromMix(Mix mix) async {
+    final int asked = _starts;
     final bool isFlow = mix.id == 'flow';
     List<Track> tracks = mix.tracks ?? const [];
     if (tracks.isEmpty) {
@@ -1652,6 +1815,8 @@ class AudioPlayerHandler extends BaseAudioHandler
         } catch (e) {
           Logger.root.warning('Mix ${mix.id} not loaded: $e');
         }
+        // Something else was asked for meanwhile
+        if (asked != _starts) return;
         if (tracks.isEmpty) {
           return _showError("This can't be played right now.".i18n);
         }

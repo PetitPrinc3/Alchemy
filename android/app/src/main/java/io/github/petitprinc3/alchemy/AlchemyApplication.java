@@ -84,6 +84,16 @@ public class AlchemyApplication extends Application implements SurfacesHost {
     }
 
     @Override
+    public synchronized void prepare(String id, boolean isAddressOnly) {
+        if (streamServer != null) streamServer.prepare(id, isAddressOnly);
+    }
+
+    @Override
+    public synchronized void setQualities(boolean isLowOnWifi, boolean isLowOnMobile) {
+        if (streamServer != null) streamServer.setQualities(isLowOnWifi, isLowOnMobile);
+    }
+
+    @Override
     public synchronized void forgetOther(String id) {
         if (streamServer != null) streamServer.forgetOther(id);
     }

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:get_it/get_it.dart';
-import 'package:share_plus/share_plus.dart';
 
 import '../api/catalog.dart';
 import '../api/definitions.dart';
@@ -12,7 +11,6 @@ import '../api/episode_progress.dart';
 import '../api/library_finder.dart';
 import '../api/made_lists.dart';
 import '../api/music_library.dart';
-import '../api/music_links.dart';
 import '../api/offline_library.dart';
 import '../api/phone_library.dart';
 import '../api/user_library.dart';
@@ -27,6 +25,7 @@ import 'cached_image.dart';
 import 'components.dart';
 import 'detail_page.dart';
 import 'details_screens.dart';
+import 'episode_notes.dart';
 import 'made_cover.dart';
 import 'menu.dart';
 import 'phone_screen.dart';
@@ -211,6 +210,9 @@ class MediaRow extends StatelessWidget {
   final double size;
   final double height;
 
+  /// A long title goes on under itself rather than being cut
+  final int titleLines;
+
   const MediaRow({
     required this.image,
     required this.title,
@@ -226,6 +228,7 @@ class MediaRow extends StatelessWidget {
     this.padding,
     this.size = 48,
     this.height = 66,
+    this.titleLines = 2,
     super.key,
   });
 
@@ -237,10 +240,12 @@ class MediaRow extends StatelessWidget {
     return InkWell(
       onTap: onTap,
       onLongPress: onHold,
-      child: Padding(
+      child: Container(
+        // Two lines just fit in it, unless the text is larger
+        constraints: padding == null ? BoxConstraints(minHeight: height) : null,
         padding: padding ??
-            EdgeInsets.fromLTRB(pageMargin, (height - size) / 2,
-                trailing == null ? pageMargin : 9, (height - size) / 2),
+            EdgeInsets.fromLTRB(
+                pageMargin, 3, trailing == null ? pageMargin : 9, 3),
         child: Row(
           children: [
             cover ??
@@ -253,10 +258,11 @@ class MediaRow extends StatelessWidget {
                 children: [
                   Text(
                     title,
-                    maxLines: 1,
+                    maxLines: titleLines,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 16,
+                      height: 1.2,
                       fontWeight: FontWeight.w600,
                       color: titleColor ?? palette.text,
                     ),
@@ -719,96 +725,20 @@ class _ShowEpisodeTileState extends State<ShowEpisodeTile> with LiveTrack {
   @override
   String? get liveId => widget.episode.id;
 
-  void _openDetails() {
-    final ShowEpisode episode = widget.episode;
-    showAlchemySheet<void>(
-      context,
-      header: SheetHeader(
-        image: episode.image,
-        title: episode.title ?? '',
-        subtitle: _details,
-      ),
-      children: (context) => [
-        if (episode.description?.isNotEmpty ?? false)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 4, 20, 14),
-            child: Text(
-              episode.description!,
-              style: const TextStyle(height: 1.45),
-            ),
-          ),
-        if (episodeProgress.startOf(episode.id) > Duration.zero &&
-            isPlayable &&
-            widget.onTap != null)
-          GroupRow(
-            icon: LineIcons.replay,
-            title: 'Start from the beginning'.i18n,
-            onTap: () {
-              Navigator.of(context).pop();
-              if (playing != PlayingState.NONE) {
-                final AudioPlayerHandler player = GetIt.I<AudioPlayerHandler>();
-                player.seek(Duration.zero);
-                player.play();
-              } else {
-                episodeProgress.restart(episode.id!);
-                widget.onTap!();
-              }
-            },
-          ),
-        GroupRow(
-          icon: isOnDevice ? LineIcons.trash : LineIcons.download,
-          title:
-              isOnDevice ? 'Remove from the device'.i18n : 'Download'.i18n,
-          onTap: () {
-            Navigator.of(context).pop();
-            _toggleDownload();
-          },
-        ),
-        if (widget.namesShow && widget.show != null)
-          GroupRow(
-            icon: LineIcons.podcast,
-            title: 'Go to the podcast'.i18n,
-            onTap: () {
-              Navigator.of(context).pop();
-              openItem(this.context, widget.show);
-            },
-          ),
-        GroupRow(
-          icon: LineIcons.share,
-          title: 'Share'.i18n,
-          onTap: () => SharePlus.instance
-              .share(ShareParams(text: linkTo(episode))),
-        ),
-      ],
-    );
-  }
+  void _openDetails() => showEpisodeDetails(
+        context,
+        widget.episode,
+        widget.show ?? widget.episode.show ?? Show(),
+        onPlay: widget.onTap,
+        // Its page is the one below
+        leadsToShow: widget.namesShow,
+      );
 
   String get _details => [
-        _length,
+        lengthLeft(widget.episode),
         widget.episode.publishedDate,
         if (widget.namesShow) widget.show?.name,
       ].where((s) => s?.isNotEmpty ?? false).join(', ');
-
-  /// What is left to listen to matters more than the length once it is started
-  String get _length {
-    final Listened? listened = episodeProgress.of(widget.episode.id);
-    if (listened == null) return formatLength(widget.episode.duration);
-    if (listened.isDone) return 'Listened to'.i18n;
-    if (listened.left <= Duration.zero) return formatLength(widget.episode.duration);
-    final Duration left =
-        Duration(minutes: (listened.left.inSeconds / 60).ceil());
-    return '%s left'.i18n.replaceFirst('%s', formatLength(left));
-  }
-
-  Future<void> _toggleDownload() async {
-    if (isOnDevice) {
-      await offlineLibrary.removeEpisodes([widget.episode.id!]);
-    } else {
-      MenuSheet().showDownloadStartedToast();
-      await downloadManager.addOfflineEpisode(widget.episode,
-          show: widget.show);
-    }
-  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -840,6 +770,7 @@ class _ShowEpisodeTileState extends State<ShowEpisodeTile> with LiveTrack {
         child: MediaRow(
           image: widget.episode.image ?? widget.show?.image,
           title: widget.episode.title ?? '',
+          titleLines: 3,
           titleColor: playing == PlayingState.NONE
               ? null
               : Theme.of(context).primaryColor,
@@ -892,9 +823,10 @@ class SheetHeader extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // The place to read it all
                   Text(
                     title,
-                    maxLines: 2,
+                    maxLines: 6,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 17,
@@ -933,7 +865,6 @@ class MediaCard extends StatelessWidget {
   final Widget? cover;
   final String title;
 
-  /// Episodes have long ones
   final int titleLines;
   final String? subtitle;
   final bool isRound;
@@ -945,7 +876,7 @@ class MediaCard extends StatelessWidget {
     required this.image,
     this.cover,
     required this.title,
-    this.titleLines = 1,
+    this.titleLines = 2,
     this.subtitle,
     this.isRound = false,
     this.size = 136,
@@ -953,6 +884,33 @@ class MediaCard extends StatelessWidget {
     this.onHold,
     super.key,
   });
+
+  static TextStyle _titleStyle(double size) => TextStyle(
+        fontSize: size >= 180 ? 16 : 14.5,
+        height: 1.2,
+        fontWeight: FontWeight.w600,
+      );
+
+  /// 1 if all of these titles fit on a line under covers of this [size]: a row
+  /// of cards only has room for two if one of them needs it.
+  static int linesFor(
+      BuildContext context, Iterable<String?> titles, double size) {
+    final TextStyle style =
+        DefaultTextStyle.of(context).style.merge(_titleStyle(size));
+    final TextPainter painter = TextPainter(
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    );
+    final bool isLong = titles.any((title) {
+      painter
+        ..text = TextSpan(text: title, style: style)
+        ..layout(maxWidth: size);
+      return painter.didExceedMaxLines;
+    });
+    painter.dispose();
+    return isLong ? 2 : 1;
+  }
 
   /// Height of a row of cards of this [size]
   static double heightFor(double size,
@@ -979,11 +937,8 @@ class MediaCard extends StatelessWidget {
                   title,
                   maxLines: titleLines,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: size >= 180 ? 16 : 14.5,
-                    height: 1.2,
-                    fontWeight: FontWeight.w600,
-                  ),
+                  textAlign: isRound ? TextAlign.center : null,
+                  style: _titleStyle(size),
                 ),
                 if (subtitle?.isNotEmpty ?? false)
                   Padding(
@@ -1011,14 +966,16 @@ class CardList extends StatelessWidget {
   final int count;
   final double size;
   final bool hasSubtitle;
-  final int titleLines;
+
+  /// Of the cards, to know how high they are
+  final Iterable<String?> titles;
   final Widget Function(BuildContext context, int index) builder;
   const CardList({
     required this.count,
     required this.builder,
     this.size = 136,
     this.hasSubtitle = true,
-    this.titleLines = 1,
+    required this.titles,
     super.key,
   });
 
@@ -1026,7 +983,8 @@ class CardList extends StatelessWidget {
   Widget build(BuildContext context) => SizedBox(
         height: MediaQuery.textScalerOf(context)
                 .scale(MediaCard.heightFor(size,
-                        hasSubtitle: hasSubtitle, titleLines: titleLines) -
+                        hasSubtitle: hasSubtitle,
+                        titleLines: MediaCard.linesFor(context, titles, size)) -
                     size) +
             size,
         child: ListView.builder(
@@ -1139,10 +1097,60 @@ class MixCard extends StatelessWidget {
 
   Widget _build(BuildContext context, ImageDetails? image) => MediaCard(
         image: image,
+        cover: StartingCover(
+          AudioPlayerHandler.keyOf(mix),
+          child: Cover(image, size: size),
+        ),
         title: mix.title ?? '',
         subtitle: mix.subtitle,
         size: size,
         onTap: onTap,
+      );
+}
+
+/// A ring that turns while something is on its way.
+class WaitingRing extends StatelessWidget {
+  const WaitingRing({required this.size, this.color = Colors.white, super.key});
+
+  final double size;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+        dimension: size,
+        child: CircularProgressIndicator(strokeWidth: 2.5, color: color),
+      );
+}
+
+/// The cover of something that plays when it is tapped: says at once that it was,
+/// until it is heard.
+class StartingCover extends StatelessWidget {
+  const StartingCover(this.id, {required this.child, super.key});
+
+  /// See [AudioPlayerHandler.starting]
+  final String? id;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => StreamBuilder<Set<String>>(
+        stream: GetIt.I<AudioPlayerHandler>().starting,
+        builder: (context, snapshot) => Stack(
+          alignment: Alignment.center,
+          children: [
+            child,
+            if (snapshot.data?.contains(id) ?? false)
+              Container(
+                width: 54,
+                height: 54,
+                alignment: Alignment.center,
+                decoration: const BoxDecoration(
+                  color: Color(0xA6000000),
+                  shape: BoxShape.circle,
+                ),
+                child: const WaitingRing(size: 28),
+              ),
+          ],
+        ),
       );
 }
 

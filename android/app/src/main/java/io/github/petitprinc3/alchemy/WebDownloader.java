@@ -22,6 +22,18 @@ final class WebDownloader extends Downloader {
 
     @Override
     public Response execute(Request request) throws IOException, ReCaptchaException {
+        try {
+            return AudioErrand.ask(request, WebDownloader::fetch);
+        } catch (TooManyRequests e) {
+            AudioErrand.forgetVisitors();
+            throw new ReCaptchaException("Too many requests", request.url());
+        }
+    }
+
+    private static final class TooManyRequests extends IOException {
+    }
+
+    private static Response fetch(Request request) throws IOException {
         HttpURLConnection connection =
                 (HttpURLConnection) new URL(request.url()).openConnection();
         try {
@@ -46,7 +58,7 @@ final class WebDownloader extends Downloader {
                 }
             }
             int code = connection.getResponseCode();
-            if (code == 429) throw new ReCaptchaException("Too many requests", request.url());
+            if (code == 429) throw new TooManyRequests();
             String answer = read(connection, code);
             Loudness.read(request.url(), answer);
             return new Response(code, connection.getResponseMessage(),

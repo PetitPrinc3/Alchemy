@@ -7,6 +7,7 @@ import org.schabi.newpipe.extractor.Page;
 import org.schabi.newpipe.extractor.ServiceList;
 import org.schabi.newpipe.extractor.exceptions.AgeRestrictedContentException;
 import org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException;
+import org.schabi.newpipe.extractor.exceptions.ExtractionException;
 import org.schabi.newpipe.extractor.exceptions.GeographicRestrictionException;
 import org.schabi.newpipe.extractor.exceptions.PaidContentException;
 import org.schabi.newpipe.extractor.exceptions.PrivateContentException;
@@ -136,6 +137,19 @@ final class MusicSource {
         isReady = true;
     }
 
+    /**
+     * Does what only the first track needs, before there is one: what the extractor keeps for the
+     * others. To call when the app starts, away from the main thread.
+     */
+    static void warmUp() {
+        prepare();
+        try {
+            YoutubeParsingHelper.getClientVersion();
+        } catch (IOException | ExtractionException | RuntimeException e) {
+            // Without a network. The first track will do it
+        }
+    }
+
     /** Finds the audio of a track. Known for a few hours: only the first time takes a moment. */
     static Audio find(String id, Quality quality) throws Unavailable {
         Object lock = locks.computeIfAbsent(id, key -> new Object());
@@ -158,7 +172,24 @@ final class MusicSource {
         known.computeIfPresent(id, (key, found) -> found.files.contains(refused) ? null : found);
     }
 
+    /**
+     * Asks for the audio only. If YouTube, or the extractor, changed enough for this not to work, asks
+     * for everything as the extractor wants to.
+     */
     private static Known extract(String id) throws Unavailable {
+        AudioErrand.begin();
+        try {
+            return read(id);
+        } catch (Unavailable e) {
+            if ("blocked".equals(e.reason)) AudioErrand.forgetVisitors();
+            if (!"changed".equals(e.reason)) throw e;
+        } finally {
+            AudioErrand.end();
+        }
+        return read(id);
+    }
+
+    private static Known read(String id) throws Unavailable {
         prepare();
         try {
             StreamExtractor extractor = ServiceList.YouTube

@@ -10,6 +10,7 @@ import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -219,6 +220,7 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
                 isReady = true;
                 running = this;
                 PlayerCommands.setPlayer(channel);
+                PlaybackGuard.watch(context);
                 result.success(screen);
                 screen = null;
                 break;
@@ -227,7 +229,18 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
                 PlayerState.set(context, data);
                 PlayerWidget.updateAll(context);
                 MediaCard.update(PlayerState.get(context));
+                PlaybackGuard.watch(context);
                 result.success(null);
+                break;
+            case "interrupted":
+                PlaybackGuard.setInterrupted(Boolean.TRUE.equals(call.arguments));
+                result.success(null);
+                break;
+            case "checkPlayback":
+                result.success(PlaybackGuard.check());
+                break;
+            case "batteryRules":
+                result.success(BatteryRules.describe(context));
                 break;
             case "startServer":
                 try {
@@ -238,6 +251,21 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
                 break;
             case "refusal":
                 refusal((String) call.arguments, result);
+                break;
+            case "prepare":
+                ((SurfacesHost) context).prepare(call.argument("id"),
+                        Boolean.TRUE.equals(call.argument("isAddressOnly")));
+                result.success(null);
+                break;
+            case "setQualities":
+                ((SurfacesHost) context).setQualities(
+                        Boolean.TRUE.equals(call.argument("isLowOnWifi")),
+                        Boolean.TRUE.equals(call.argument("isLowOnMobile")));
+                result.success(null);
+                break;
+            case "isMetered":
+                result.success(context.getSystemService(ConnectivityManager.class)
+                        .isActiveNetworkMetered());
                 break;
             case "forgetOther":
                 ((SurfacesHost) context).forgetOther((String) call.arguments);

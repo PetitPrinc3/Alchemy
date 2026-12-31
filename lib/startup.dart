@@ -33,6 +33,8 @@ Future<void> prepareRun() async {
     Settings().loadSettings().then((loaded) => settings = loaded),
     Cache.load().then((loaded) => cache = loaded),
     imagesDatabase.indexOfflineImages(),
+    // The first covers depend on it
+    dataUse.check(),
   ]);
 }
 

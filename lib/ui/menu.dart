@@ -31,6 +31,7 @@ import 'blind_test.dart';
 import 'components.dart';
 import 'details_screens.dart';
 import 'elements.dart';
+import 'episode_notes.dart';
 import 'refused.dart';
 import 'settings/equalizer_screen.dart';
 import 'theme.dart';
@@ -616,6 +617,7 @@ class MenuSheet {
     show(
       context,
       [
+        EpisodeNotes(e, s),
         _device(
           context,
           isThere: offlineLibrary.hasTrack(e.id),

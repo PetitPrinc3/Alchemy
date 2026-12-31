@@ -20,8 +20,10 @@ import 'music_links.dart';
 import 'music_pages.dart';
 import 'offline_mix.dart';
 import 'other_versions.dart';
+import 'page_cache.dart';
 import 'phone_library.dart';
 import 'podcasts.dart';
+import 'ready_mixes.dart';
 import 'spotify.dart';
 import 'tastes.dart';
 import 'track_finder.dart';
@@ -506,8 +508,50 @@ class Catalog {
         random: _random,
       );
 
+  final ReadyMixes _ready =
+      ReadyMixes(read: pageCache.read, write: pageCache.write);
+
+  /// The next Flow. Made before it is asked for, its first track can get ready.
+  List<Track>? _nextFlow;
+
+  /// Gets Flow ready, and gives its first track. Not [isRefreshed]: with what is
+  /// known, which asks for nothing most of the time.
+  Future<Track?> prepareFlow({bool isRefreshed = true}) async {
+    final String key = _poolOf(null);
+    Future<List<Track>> ask() => _around(null);
+    await _ready.prepare(key, ask, isRefreshed: isRefreshed);
+    final List<Track> pool =
+        await _ready.of(key, ask, isRefreshed: isRefreshed);
+    return (_nextFlow = _flowOf(pool)).firstOrNull;
+  }
+
+  List<Track> _flowOf(List<Track> pool) => _mixer().build(pool, length: 60);
+
+  Future<void> prepareMix(String id) => _ready.prepare(id, () => _mix(id));
+
+  /// What the user likes can come later: from another service for instance.
+  String _poolOf(FlowMood? mood) =>
+      mood?.target ?? (_tastes().isEmpty ? 'trending' : 'tastes');
+
   /// An endless mix: around what the user likes, or in the [mood] they chose.
-  Future<List<Track>> flow({FlowMood? mood}) async {
+  /// [isMore] when it goes on, with other tracks.
+  Future<List<Track>> flow({FlowMood? mood, bool isMore = false}) async {
+    final List<Track>? next = _nextFlow;
+    if (mood?.target != null || isMore || next == null) {
+      return _flow(mood, isMore: isMore);
+    }
+    _nextFlow = null;
+    return next;
+  }
+
+  Future<List<Track>> _flow(FlowMood? mood, {bool isMore = false}) async {
+    final String key = _poolOf(mood);
+    Future<List<Track>> ask() => _around(mood);
+    return _flowOf(
+        await (isMore ? _ready.more(key, ask) : _ready.of(key, ask)));
+  }
+
+  Future<List<Track>> _around(FlowMood? mood) async {
     final List<List<Track>> lists = mood?.target == null
         ? await _aroundTastes()
         : await _ofMood(BrowseTarget.parse(mood!.target!));
@@ -515,7 +559,7 @@ class Catalog {
       for (final List<Track> list in lists)
         for (final Track t in list) t.id: t,
     };
-    return _mixer().build(preferSongs(pool.values, enough: 40), length: 60);
+    return preferSongs(pool.values, enough: 40);
   }
 
   Future<List<List<Track>>> _aroundTastes() async {
@@ -581,11 +625,13 @@ class Catalog {
     ];
   }
 
-  Future<List<Track>> mix(String id) async {
+  Future<List<Track>> mix(String id) => _ready.of(id, () => _mix(id));
+
+  Future<List<Track>> _mix(String id) async {
     final String? seed = waitingSeedOf(id);
     if (seed == null) return preferSongs(await music.mix(id));
     final Object? found = await waiting.find(seed);
-    return found is Track ? mix('$_radio${found.id}') : const [];
+    return found is Track ? _mix('$_radio${found.id}') : const [];
   }
 
   /// Tracks of an artist and of those close to them.

@@ -11,7 +11,8 @@ import java.util.Map;
 final class TrackStart {
     /** More than a minute of the best quality */
     static final int LIMIT = 1536 * 1024;
-    private static final int KEPT = 3;
+    /** The one that plays, the next one, and what was just looked at */
+    private static final int KEPT = 6;
 
     private static final Map<String, TrackStart> starts =
             new LinkedHashMap<String, TrackStart>(8, 0.75f, true) {

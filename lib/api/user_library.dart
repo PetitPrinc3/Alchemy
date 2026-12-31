@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import '../exports/foreign_library.dart';
 import '../translations.i18n.dart';
 import '../utils/json_file.dart';
+import '../utils/same_item.dart';
 import '../utils/text_search.dart';
 import '../utils/track_match.dart';
 import 'definitions.dart';
@@ -42,13 +43,28 @@ class UserLibrary extends ChangeNotifier {
   };
   List<_OwnPlaylist> _playlists = [];
 
-  /// What was found on YouTube Music, by the id it had while it was waited for
+  /// What was found on YouTube Music, by the ids it had while it was waited for
   final Map<String, Map<String, dynamic>> _found = {};
+
+  /// How the user wants to see the favorites. From the oldest to the latest if
+  /// it says no, like Deezer.
+  bool Function() isLatestFirst = () => false;
+
+  /// The user changed their mind about it.
+  void reorder() => notifyListeners();
+
+  /// How many times two items turned out to be the same one: the pages that show
+  /// them have a row too many.
+  int merged = 0;
 
   Future<void> open(JsonFile file) async {
     _file = file;
     final Object? saved = await file.read();
-    if (saved is Map<String, dynamic>) _read(saved);
+    if (saved is Map<String, dynamic>) {
+      _read(saved);
+      // To recognize what will be found
+      if (waitingCount > 0) unawaited(_sign());
+    }
     notifyListeners();
   }
 
@@ -81,7 +97,9 @@ class UserLibrary extends ChangeNotifier {
     _found.clear();
     missingIds.clear();
     for (final Map<String, dynamic> item in _all) {
-      if (item['from'] case final String from) _found[from] = item;
+      for (final String name in _namesOf(item)) {
+        if (name != item['id']) _found[name] = item;
+      }
       if (item['missing'] == true) missingIds.add('${item['id']}');
     }
     for (final LibraryKind kind in LibraryKind.values) {
@@ -134,15 +152,12 @@ class UserLibrary extends ChangeNotifier {
   /// Adds what a copy of the library holds. Nothing is removed.
   Future<void> merge(Map<String, dynamic> copy) async {
     final UserLibrary other = UserLibrary().._read(copy);
+    await _sign();
+    await other._sign();
     // It may have found what still waits here, and the other way round
     other._found.forEach(_put);
-    Map<String, dynamic> known(Map<String, dynamic> item) =>
-        _found[item['id']] ?? item;
     for (final LibraryKind kind in LibraryKind.values) {
-      _items[kind]!.addAll(other._items[kind]!
-          .map(known)
-          .where((item) => _ids[kind]!.add('${item['id']}'))
-          .toList());
+      _blend(kind, _items[kind]!, other._items[kind]!);
     }
     final Set<String> ids = {for (final list in _playlists) list.id};
     _playlists.addAll(other._playlists.where((l) => !ids.contains(l.id)));
@@ -159,15 +174,16 @@ class UserLibrary extends ChangeNotifier {
   Future<List<String>> addForeign(ForeignLibrary from) async {
     // Thousands of items to recognize: not on the UI thread
     final _PlainLibrary plain = await _readForeign(from);
-    Map<String, dynamic> known(Map<String, dynamic> item) =>
-        _found[item['id']] ?? item;
+    await _sign([
+      ...plain.items.entries,
+      for (final (_, List<Map<String, dynamic>> tracks) in plain.playlists)
+        MapEntry(LibraryKind.tracks, tracks),
+    ]);
 
     for (final MapEntry(key: kind, value: items) in plain.items.entries) {
-      _items[kind]!.addAll(items
-          .map(known)
-          .where((item) => _ids[kind]!.add('${item['id']}'))
-          .toList());
+      _blend(kind, _items[kind]!, items);
     }
+    final Set<_OwnPlaylist> taken = {};
     final List<String> ids = [];
     final Map<String, int> names = {};
     int now = DateTime.now().millisecondsSinceEpoch;
@@ -176,8 +192,11 @@ class UserLibrary extends ChangeNotifier {
         in plain.playlists.reversed) {
       final int number = names[title] = (names[title] ?? 0) + 1;
       final String source = '${from.service.name}:$title:$number';
+      final Iterable<_OwnPlaylist> free =
+          _playlists.where((l) => !taken.contains(l));
       _OwnPlaylist? list =
-          _playlists.where((l) => l.source == source).firstOrNull;
+          free.where((l) => _isSameList(l, title, tracks)).firstOrNull ??
+              free.where((l) => l.source == source).firstOrNull;
       if (list == null) {
         while (_own('$_playlistPrefix$now') != null) {
           now++;
@@ -191,9 +210,8 @@ class UserLibrary extends ChangeNotifier {
         );
         _playlists.insert(0, list);
       }
-      final Set<String> there = {for (final t in list.tracks) '${t['id']}'};
-      list.tracks.addAll(
-          tracks.map(known).where((t) => there.add('${t['id']}')).toList());
+      taken.add(list);
+      _blend(null, list.tracks, tracks);
       ids.insert(0, list.id);
     }
     _index();
@@ -256,7 +274,11 @@ class UserLibrary extends ChangeNotifier {
   MusicMatch? wanted(String id) {
     final Map<String, dynamic>? item =
         _all.where((item) => item['id'] == id).firstOrNull;
-    if (item == null) return null;
+    return item == null ? null : _matchOf(item);
+  }
+
+  static MusicMatch _matchOf(Map<String, dynamic> item) {
+    final String id = '${item['id']}';
     const String video = '${Waiting.prefix}v_';
     final int length = item['duration'] as int? ?? 0;
     return MusicMatch(
@@ -283,7 +305,13 @@ class UserLibrary extends ChangeNotifier {
 
   /// An item that waited was found.
   Future<void> replace(LibraryKind kind, String id, Object item) async {
-    if (_put(id, {..._plain(item), 'from': id})) _saveSoon();
+    final (:bool hasChanged, :bool isShorter) =
+        _put(id, {..._plain(item), 'from': id});
+    if (hasChanged) _saveSoon();
+    // It was there already, under another name: one row less
+    if (!isShorter) return;
+    merged++;
+    notifyListeners();
   }
 
   /// Whether a track is in the favorites or in a playlist of the user.
@@ -306,31 +334,224 @@ class UserLibrary extends ChangeNotifier {
     await _save();
   }
 
-  bool _put(String id, Map<String, dynamic> found) {
+  ({bool hasChanged, bool isShorter}) _put(
+      String id, Map<String, dynamic> found) {
     _found[id] = found;
     missingIds.remove(id);
     bool hasChanged = false;
-    void put(List<Map<String, dynamic>> list) {
+    bool isShorter = false;
+    /// Returns the item that is there now.
+    Map<String, dynamic>? put(
+        LibraryKind kind, List<Map<String, dynamic>> list) {
       final int at = list.indexWhere((item) => item['id'] == id);
-      if (at < 0) return;
+      if (at < 0) return null;
       hasChanged = true;
-      // Two services, or two versions, can lead to the same track
-      final bool isThere = list.any((item) => item['id'] == found['id']);
-      isThere ? list.removeAt(at) : list[at] = found;
+      _absorb(found, list[at]);
+      // Two services, or two versions, can lead to the same track. What the user
+      // chose is what they want, even if it looks like another one
+      final Signature signature = _signatureOf(kind, found);
+      final int twin = list.indexWhere((item) =>
+          item['id'] != id &&
+          (item['id'] == found['id'] ||
+              Waiting.owns(id) &&
+                  _signatureOf(kind, item).isSameAs(signature)));
+      if (twin < 0) {
+        return list[at] = found;
+      }
+      isShorter = true;
+      final Map<String, dynamic> known = list[twin];
+      final bool wasImported = _isImported(known);
+      _absorb(known, found);
+      // Loved elsewhere long before it was here
+      if (!wasImported) list[at] = known;
+      list.removeAt(wasImported ? at : twin);
+      return known;
     }
 
     for (final LibraryKind kind in LibraryKind.values) {
       if (!_ids[kind]!.contains(id)) continue;
-      put(_items[kind]!);
-      _ids[kind]!
-        ..remove(id)
-        ..add('${found['id']}');
+      final Map<String, dynamic>? now = put(kind, _items[kind]!);
+      _ids[kind]!.remove(id);
+      if (now != null) _ids[kind]!.add('${now['id']}');
     }
     for (final _OwnPlaylist list in _playlists) {
-      put(list.tracks);
+      put(LibraryKind.tracks, list.tracks);
     }
-    return hasChanged;
+    return (hasChanged: hasChanged, isShorter: isShorter);
   }
+
+  // ---- The same thing under two names ----
+
+  /// Set apart, so that they are not written with the items
+  static final Expando<Signature> _signatures = Expando();
+
+  static Signature _signatureOf(LibraryKind kind, Map<String, dynamic> item) =>
+      _signatures[item] ??= _describe(kind, _matchOf(item), item['authors']);
+
+  static Signature _describe(LibraryKind kind, MusicMatch item, Object? by) =>
+      switch (kind) {
+        LibraryKind.tracks => Signature.track(item),
+        LibraryKind.albums => Signature.album(item),
+        // The id of a playlist says it all
+        LibraryKind.playlists => Signature.named(''),
+        LibraryKind.artists || LibraryKind.shows =>
+          Signature.named(item.title, [if (by is String) by]),
+      };
+
+  /// Prepares the comparison of all that is there, and of [more], away from the
+  /// UI thread.
+  Future<void> _sign([
+    Iterable<MapEntry<LibraryKind, List<Map<String, dynamic>>>> more = const [],
+  ]) async {
+    final List<Map<String, dynamic>> items = [];
+    final List<(LibraryKind, MusicMatch, Object?)> plain = [];
+    for (final MapEntry(key: kind, value: list) in [
+      ..._items.entries,
+      for (final _OwnPlaylist list in _playlists)
+        MapEntry(LibraryKind.tracks, list.tracks),
+      ...more,
+    ]) {
+      for (final Map<String, dynamic> item in list) {
+        if (_signatures[item] != null) continue;
+        items.add(item);
+        plain.add((kind, _matchOf(item), item['authors']));
+      }
+    }
+    if (items.isEmpty) return;
+    for (final (int i, Signature signature) in (await _signAll(plain)).indexed) {
+      _signatures[items[i]] = signature;
+    }
+  }
+
+  static Future<List<Signature>> _signAll(
+          List<(LibraryKind, MusicMatch, Object?)> items) =>
+      Isolate.run(() => [
+            for (final (LibraryKind kind, MusicMatch item, Object? by) in items)
+              _describe(kind, item, by),
+          ]);
+
+  /// The names it had while it was waited for. Two files can give two of them.
+  static Iterable<String> _namesOf(Map<String, dynamic> item) => [
+        if (Waiting.owns('${item['id']}')) '${item['id']}',
+        if (item['from'] case final String from) from,
+        for (final Object? also in item['also'] as List? ?? const []) '$also',
+      ];
+
+  /// It comes from a file. Otherwise the user loved it here.
+  static bool _isImported(Map<String, dynamic> item) =>
+      _namesOf(item).isNotEmpty;
+
+  /// [twin] goes away: what only it knows is kept, to recognize it next time.
+  static void _absorb(Map<String, dynamic> kept, Map<String, dynamic> twin) {
+    for (final String name in _namesOf(twin)) {
+      if (_namesOf(kept).contains(name)) continue;
+      if (kept['from'] == null) {
+        kept['from'] = name;
+      } else {
+        kept['also'] = [...?kept['also'] as List?, name];
+      }
+    }
+    // YouTube does not give it, and two files can agree on nothing else
+    if (twin['isrc'] case final String isrc) kept['isrc'] ??= isrc;
+    _signatures[kept] = null;
+    if (!Waiting.owns('${kept['id']}')) return;
+    // Helps to find it
+    if ((kept['duration'] ?? 0) == 0 && twin['duration'] != null) {
+      kept['duration'] = twin['duration'];
+    }
+  }
+
+  /// Adds items to a list, except those that it has. The favorites are put in
+  /// the order of [items]; without a [kind], it is a playlist.
+  void _blend(LibraryKind? kind, List<Map<String, dynamic>> list,
+      List<Map<String, dynamic>> items) {
+    final LibraryKind of = kind ?? LibraryKind.tracks;
+    final Map<Object?, Map<String, dynamic>> byId = {};
+    final SameItems<Map<String, dynamic>> index = SameItems();
+    void add(Map<String, dynamic> item) {
+      byId[item['id']] = item;
+      index.add(_signatureOf(of, item), item);
+    }
+
+    list.forEach(add);
+    final Set<Map<String, dynamic>> placed = Set.identity();
+    final List<Map<String, dynamic>> added = [];
+    for (final Map<String, dynamic> item in items) {
+      final Map<String, dynamic> now = _found[item['id']] ?? item;
+      final Map<String, dynamic>? known = byId[now['id']] ??
+          index.find(_signatureOf(of, item),
+              where: (k) => _isImported(k) || _isImported(item));
+      if (known == null) {
+        add(now);
+        added.add(now);
+        placed.add(now);
+      } else {
+        if (!identical(known, now)) _absorb(known, item);
+        placed.add(known);
+      }
+    }
+    if (kind != LibraryKind.tracks) {
+      list.addAll(added);
+    } else {
+      final List<Map<String, dynamic>> woven = _weave(list, placed);
+      list
+        ..clear()
+        ..addAll(woven);
+    }
+    if (kind != null) _ids[kind] = {for (final i in list) '${i['id']}'};
+  }
+
+  /// Latest first: what was loved here, then what comes from elsewhere, in the
+  /// order of the last file. What this file does not have stays next to what it
+  /// followed.
+  static List<Map<String, dynamic>> _weave(
+      List<Map<String, dynamic>> list, Set<Map<String, dynamic>> placed) {
+    final List<Map<String, dynamic>> here = [];
+    final Map<Map<String, dynamic>?, List<Map<String, dynamic>>> after =
+        Map.identity();
+    Map<String, dynamic>? last;
+    for (final Map<String, dynamic> item in list) {
+      if (placed.contains(item)) {
+        last = item;
+      } else if (_isImported(item)) {
+        (after[last] ??= []).add(item);
+      } else {
+        here.add(item);
+      }
+    }
+    return [
+      ...here,
+      ...?after[null],
+      for (final Map<String, dynamic> item in placed) ...[
+        item,
+        ...?after[item],
+      ],
+    ];
+  }
+
+  /// How much of the shorter one the other has.
+  static double _common(
+      List<Map<String, dynamic>> a, List<Map<String, dynamic>> b) {
+    if (a.isEmpty || b.isEmpty) return 0;
+    if (a.length > b.length) return _common(b, a);
+    final Set<Object?> ids = {for (final t in b) t['id']};
+    final SameItems<Map<String, dynamic>> index = SameItems();
+    for (final Map<String, dynamic> t in b) {
+      index.add(_signatureOf(LibraryKind.tracks, t), t);
+    }
+    return a
+            .where((t) =>
+                ids.contains(t['id']) ||
+                index.find(_signatureOf(LibraryKind.tracks, t)) != null)
+            .length /
+        a.length;
+  }
+
+  /// One name is not enough: two playlists can be called "Summer".
+  static bool _isSameList(_OwnPlaylist list, String title,
+          List<Map<String, dynamic>> tracks) =>
+      plainListTitle(list.title) == plainListTitle(title) &&
+      _common(list.tracks, tracks) >= 0.5;
 
   /// It is not on YouTube Music, or under another name.
   Future<void> setMissing(LibraryKind kind, String id, [bool value = true]) async {
@@ -454,6 +675,7 @@ class UserLibrary extends ChangeNotifier {
   static Track _track(Map<String, dynamic> saved) =>
       phoneLibrary.track('${saved['id']}') ?? Track.fromJson(saved);
 
+  /// Latest first, whatever the user wants to see. See [favorites].
   List<Track> get lovedTracks =>
       [for (final saved in _items[LibraryKind.tracks]!) _track(saved)];
   List<Album> get albums =>
@@ -467,8 +689,11 @@ class UserLibrary extends ChangeNotifier {
   List<Show> get shows =>
       [for (final s in _items[LibraryKind.shows]!) Show.fromJson(s)];
 
-  Playlist get favorites => _asPlaylist(
-      favoritesId, 'Favorites'.i18n, _items[LibraryKind.tracks]!);
+  Playlist get favorites {
+    final List<Map<String, dynamic>> loved = _items[LibraryKind.tracks]!;
+    return _asPlaylist(favoritesId, 'Favorites'.i18n,
+        isLatestFirst() ? loved : loved.reversed.toList());
+  }
 
   Playlist _asPlaylist(
       String id, String title, List<Map<String, dynamic>> saved) {

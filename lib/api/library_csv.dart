@@ -28,7 +28,8 @@ String libraryToCsv(UserLibrary library) {
       'Type',
       'URL',
     ],
-    for (final Track track in library.lovedTracks) row(track, null),
+    // From the oldest to the latest, like the files of Deezer
+    for (final Track track in library.lovedTracks.reversed) row(track, null),
     for (final Playlist list in library.playlists)
       for (final Track track in list.tracks ?? const []) row(track, list.title),
     for (final Album album in library.albums)

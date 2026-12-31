@@ -1,6 +1,7 @@
 package io.github.petitprinc3.alchemy;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
 import android.util.Log;
 
 import io.github.petitprinc3.alchemy.surfaces.SurfacesPlugin;
@@ -41,16 +42,20 @@ public class StreamServer {
         final boolean isOffline;
         /** Why it cannot be played, or null. See {@link MusicSource.Unavailable} */
         final String error;
-        /** The same with everything that is known, for the log */
+        /** The same with everything that is known, for the log. Without an error, what it took */
         final String details;
 
         StreamInfo(String format, int kbps, long size, boolean isOffline) {
+            this(format, kbps, size, isOffline, null);
+        }
+
+        StreamInfo(String format, int kbps, long size, boolean isOffline, String details) {
             this.format = format;
             this.kbps = kbps;
             this.size = size;
             this.isOffline = isOffline;
+            this.details = details;
             error = null;
-            details = null;
         }
 
         StreamInfo(String error, String details) {
@@ -81,23 +86,52 @@ public class StreamServer {
     private final AgeLimited ageLimited;
     private final Context context;
     private final String secret = UUID.randomUUID().toString();
+    private final AheadReader ahead = new AheadReader(new AheadReader.Source() {
+        @Override
+        public void find(String id, MusicSource.Quality quality) throws MusicSource.Unavailable {
+            MusicSource.find(id, quality);
+        }
+
+        @Override
+        public InputStream open(String id, MusicSource.Quality quality, long last)
+                throws IOException, MusicSource.Unavailable {
+            return new TrackAudio(id, quality, 0, last);
+        }
+    });
+    private final TrackQualities qualities;
     private WebServer server;
 
     StreamServer(Context context, File offline) {
         this.context = context;
         this.offline = offline;
         ageLimited = new AgeLimited(context, new File(context.getCacheDir(), "account"));
+        ConnectivityManager networks = context.getSystemService(ConnectivityManager.class);
+        qualities = new TrackQualities(networks::isActiveNetworkMetered);
     }
 
     /** @return where it answers, to be followed by {@code ?id=...} */
     String start() throws IOException {
         server = new WebServer();
         server.start();
+        Thread first = new Thread(MusicSource::warmUp, "First track");
+        first.setPriority(Thread.MIN_PRIORITY);
+        first.start();
         return "http://" + HOST + ":" + server.getListeningPort() + "/" + secret + "/";
     }
 
     void stop() {
         if (server != null) server.stop();
+    }
+
+    /** See {@link AheadReader}. Not what is on the phone, nor what YouTube refuses under this name. */
+    void prepare(String id, boolean isAddressOnly) {
+        if (new File(offline, id).isFile() || others.containsKey(id)) return;
+        ahead.add(id, qualities.of(id), isAddressOnly);
+    }
+
+    /** What the user chose for each kind of network. The queue has to be read again after that. */
+    void setQualities(boolean isLowOnWifi, boolean isLowOnMobile) {
+        qualities.set(isLowOnWifi, isLowOnMobile);
     }
 
     void forgetOther(String id) {
@@ -161,7 +195,7 @@ public class StreamServer {
             try {
                 return file.isFile()
                         ? fromDevice(id, file, start, end, isPartial)
-                        : fromNetwork(id, "low".equals(parameter(session, "q")), start, end, isPartial);
+                        : fromNetwork(id, start, end, isPartial);
             } catch (MusicSource.Unavailable e) {
                 Log.w(TAG, "No audio for " + id + ": " + e.getMessage());
                 fail(waiting, id, e.reason, e.getMessage());
@@ -194,10 +228,9 @@ public class StreamServer {
             return answer(new FilePart(file, start), mimeType, start, last, size, isPartial);
         }
 
-        private Response fromNetwork(String id, boolean isLow, long start, long end,
-                                     boolean isPartial) throws IOException, MusicSource.Unavailable {
-            MusicSource.Quality quality =
-                    isLow ? MusicSource.Quality.LOW : MusicSource.Quality.HIGH;
+        private Response fromNetwork(String id, long start, long end, boolean isPartial)
+                throws IOException, MusicSource.Unavailable {
+            MusicSource.Quality quality = qualities.of(id);
             String other = others.get(id);
             String video = other == null ? id : other;
             // The player comes back for each part: YouTube already refused it to nobody in particular
@@ -251,8 +284,11 @@ public class StreamServer {
                                    long end, boolean isPartial)
                 throws IOException, MusicSource.Unavailable {
             TrackAudio audio = new TrackAudio(video, quality, start, end);
+            // The player comes back for the rest: only its first request was waited for
+            StreamInfo known = streams.get(id);
+            String timing = start > 0 && known != null ? known.details : audio.timing();
             streams.put(id, new StreamInfo(audio.audio().format, audio.audio().kbps, audio.total(),
-                    false));
+                    false, timing));
             return answer(audio, audio.audio().mimeType, start, audio.end(), audio.total(),
                     isPartial);
         }

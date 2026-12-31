@@ -203,11 +203,51 @@ class Surfaces {
     return _look = (key, path, colors);
   }
 
+  /// Not when the user pauses: the player only waits for its turn.
+  void setInterrupted(bool value) => _native
+      .setInterrupted(value)
+      .catchError((Object e) => Logger.root.warning('Not kept: $e'));
+
+  bool _isLossKnown = false;
+
+  /// Every now and then while it plays, and when the app comes back on the screen.
+  Future<void> checkPlayback() async {
+    final LostPlace? loss = await _native.checkPlayback();
+    if (loss == null) return;
+    if (!_isLossKnown) {
+      Logger.root.severe('The player is out of the foreground since '
+          '${loss.since}, Android can silence it: '
+          '${loss.refusal ?? 'back at once'} (${await _native.batteryRules()})');
+    } else if (loss.isBack) {
+      Logger.root.info('The player is back in the foreground');
+    }
+    _isLossKnown = !loss.isBack;
+  }
+
+  /// See [AudioPlayerHandler.getReady].
+  Future<void> prepare(String id, {required bool isAddressOnly}) async {
+    // Nobody could read it before the server is there
+    await streamAddress();
+    await _native.prepare(id, isAddressOnly: isAddressOnly);
+  }
+
   String? _streams;
 
   /// Where the player finds every track, once the local server is started.
-  Future<String> streamAddress() async =>
-      _streams ??= await _native.startServer();
+  Future<String> streamAddress() async {
+    final String? known = _streams;
+    if (known != null) return known;
+    final String address = await _native.startServer();
+    await sendQualities();
+    return _streams = address;
+  }
+
+  /// The server chooses the quality of each track, when it is read: the network
+  /// may have changed since the queue was made.
+  Future<void> sendQualities() => _native.setQualities(
+        isLowOnWifi: settings.wifiQuality == AudioQuality.LOW,
+        isLowOnMobile: settings.qualityOnMobile == AudioQuality.LOW,
+      );
 
   Future<bool> addWidget(String name) => _native.addWidget(name);
   Future<bool> isWallpaperSet() => _native.isWallpaperSet();

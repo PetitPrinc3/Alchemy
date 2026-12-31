@@ -1,5 +1,7 @@
 package io.github.petitprinc3.alchemy;
 
+import android.os.SystemClock;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
@@ -22,8 +24,8 @@ final class RemoteAudio extends InputStream {
 
     /** How long to wait before each new attempt, in milliseconds. */
     enum Patience {
-        /** The player gives up after 8 seconds, then asks again */
-        PLAYER(1_000, 2_000, 3_000),
+        /** The player gives up after 8 seconds, then asks again. Short at first: somebody listens */
+        PLAYER(300, 700, 1_500, 3_000),
         DOWNLOAD(2_000, 4_000, 8_000, 15_000);
 
         private final long[] waits;
@@ -41,6 +43,9 @@ final class RemoteAudio extends InputStream {
     private long total;
     private final long end;
     private long position;
+    /** What it took before the first byte, for the log */
+    private final String timing;
+    private int refusals;
 
     private HttpURLConnection connection;
     private InputStream part;
@@ -55,16 +60,25 @@ final class RemoteAudio extends InputStream {
         this.id = id;
         this.quality = quality;
         this.patience = patience;
+        long since = SystemClock.elapsedRealtime();
         audio = MusicSource.find(id, quality);
+        long found = SystemClock.elapsedRealtime();
         position = start;
         partEnd = end < 0 ? start + PART - 1 : Math.min(end, start + PART - 1);
         open();
+        timing = "address " + (found - since) + " ms, audio "
+                + (SystemClock.elapsedRealtime() - found) + " ms"
+                + (refusals == 0 ? "" : ", refused " + refusals + " times");
         total = audio.size > 0 ? audio.size : lengthOf(connection);
         this.end = end < 0 || end >= total ? total - 1 : end;
     }
 
     MusicSource.Audio audio() {
         return audio;
+    }
+
+    String timing() {
+        return timing;
     }
 
     long total() {
@@ -117,6 +131,7 @@ final class RemoteAudio extends InputStream {
             }
             // Expired, or given to another network. A more recent one only needs time, and the one
             // that would replace it would need as much
+            if (code != 0) refusals++;
             boolean isDead = code != 0 && audio.age() > SETTLED;
             if (isDead) MusicSource.forget(id, audio);
             // 416: past the end

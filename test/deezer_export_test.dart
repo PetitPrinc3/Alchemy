@@ -56,9 +56,10 @@ void main() {
   test('the file of personal data', () {
     final ForeignLibrary export = readDeezerExport(
         File('test/data/deezer_export.xlsx').readAsBytesSync());
-    expect(export.tracks.map((t) => t.title).toList(), ['Soleil froid', 'Sel']);
-    expect(export.tracks.first.artists, ['Ida Ström']);
-    expect(export.tracks.first.isrc, 'FRZ119900123');
+    // Latest first: the file ends with it
+    expect(export.tracks.map((t) => t.title).toList(), ['Sel', 'Soleil froid']);
+    expect(export.tracks.last.artists, ['Ida Ström']);
+    expect(export.tracks.last.isrc, 'FRZ119900123');
     expect(export.albums.single.title, 'Marée haute');
     expect(export.albums.single.artists, ['Olga Verne']);
     expect(export.artists, ['Ida Ström', 'Hublot & Cie']);

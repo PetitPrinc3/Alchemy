@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:get_it/get_it.dart';
 import 'package:logging/logging.dart';
 
 import '../api/definitions.dart';
@@ -9,6 +11,7 @@ import '../api/download.dart';
 import '../api/music_library.dart';
 import '../api/offline_library.dart';
 import '../fonts/line_icons.dart';
+import '../service/audio_service.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
 import '../utils/cover_colors.dart';
@@ -34,6 +37,22 @@ mixin PageLoader<P extends Object, W extends StatefulWidget> on State<W> {
   /// Called with each version
   void onPage(P page) {}
 
+  /// What the button of this page would play. It is made ready while the page is
+  /// looked at, to start at once.
+  Future<MediaItem?> findFirst() async => null;
+  Timer? _ahead;
+
+  void _prepareFirst() {
+    _ahead?.cancel();
+    // Not for a page that is only passed through
+    _ahead = Timer(const Duration(milliseconds: 700), () async {
+      final MediaItem? first = await findFirst();
+      if (first != null && mounted) {
+        await GetIt.I<AudioPlayerHandler>().getReady(first);
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -44,6 +63,7 @@ mixin PageLoader<P extends Object, W extends StatefulWidget> on State<W> {
   @override
   void dispose() {
     network.removeListener(_onNetwork);
+    _ahead?.cancel();
     _subscription?.cancel();
     super.dispose();
   }
@@ -74,6 +94,7 @@ mixin PageLoader<P extends Object, W extends StatefulWidget> on State<W> {
           hasFailed = false;
         });
         onPage(value);
+        _prepareFirst();
       },
       onError: (Object e) {
         if (e is! PageUnavailable) Logger.root.warning('Page not loaded', e);

@@ -19,6 +19,7 @@ import 'service/audio_service.dart';
 import 'service/sound.dart';
 import 'ui/cached_image.dart';
 import 'ui/theme.dart';
+import 'utils/data_use.dart';
 import 'utils/json_file.dart';
 import 'utils/service_keys.dart';
 
@@ -60,6 +61,10 @@ class Settings {
   @JsonKey(defaultValue: true)
   bool checkUpdates = true;
 
+  /// The favorites from the latest to the oldest, not the other way round
+  @JsonKey(defaultValue: false)
+  bool latestFavoritesFirst = false;
+
   //Privacy
   /// What is typed in the search is sent before it is over
   @JsonKey(defaultValue: true)
@@ -84,6 +89,15 @@ class Settings {
   late AudioQuality mobileQuality;
   @JsonKey(defaultValue: AudioQuality.HIGH)
   late AudioQuality offlineQuality;
+
+  /// On mobile data
+  @JsonKey(defaultValue: DataSaving.balanced)
+  DataSaving dataSaving = DataSaving.balanced;
+
+  /// The one that is really used there
+  @JsonKey(includeFromJson: false, includeToJson: false)
+  AudioQuality get qualityOnMobile =>
+      dataSaving == DataSaving.most ? AudioQuality.LOW : mobileQuality;
 
   //Sound
   /// Every track as loud as the others

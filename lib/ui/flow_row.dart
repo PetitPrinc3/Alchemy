@@ -1,12 +1,13 @@
-import 'package:audio_service/audio_service.dart';
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
+import 'package:rxdart/rxdart.dart';
 
 import '../api/definitions.dart';
 import '../fonts/line_icons.dart';
 import '../service/audio_service.dart';
 import 'components.dart';
 import 'theme.dart';
+import 'tiles.dart';
 
 /// Look of a mood: a color and a sign.
 class _Mood {
@@ -60,20 +61,25 @@ class _FlowRowState extends State<FlowRow> {
     return index < 0 ? _picked : index;
   }
 
+  static Mix _mixOf(FlowMood flow) =>
+      Mix(id: 'flow', title: flow.title, flowType: flow.target);
+
+  late final Stream<Object?> _changes =
+      Rx.merge<Object?>([_player.mediaItem, _player.starting]);
+
   void _play(int index) {
-    final FlowMood flow = widget.flows[index];
     setState(() => _picked = index);
-    _player.playFromMix(
-        Mix(id: 'flow', title: flow.title, flowType: flow.target));
+    _player.playFromMix(_mixOf(widget.flows[index]));
   }
 
   @override
   Widget build(BuildContext context) => SizedBox(
         height: FlowRow.heightOf(context),
-        child: StreamBuilder<MediaItem?>(
-          stream: _player.mediaItem,
+        child: StreamBuilder<Object?>(
+          stream: _changes,
           builder: (context, _) {
             final int selected = _selected;
+            final Set<String> starting = _player.starting.value;
             return ListView.builder(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: pageMargin - 8),
@@ -82,6 +88,8 @@ class _FlowRowState extends State<FlowRow> {
                 flow: widget.flows[i],
                 mood: _Mood.of(widget.flows[i]),
                 isSelected: i == selected,
+                isStarting: starting
+                    .contains(AudioPlayerHandler.keyOf(_mixOf(widget.flows[i]))),
                 onTap: () => _play(i),
               ),
             );
@@ -96,11 +104,15 @@ class _Bubble extends StatelessWidget {
   final FlowMood flow;
   final _Mood mood;
   final bool isSelected;
+
+  /// Asked for, and not heard yet
+  final bool isStarting;
   final VoidCallback onTap;
   const _Bubble({
     required this.flow,
     required this.mood,
     required this.isSelected,
+    required this.isStarting,
     required this.onTap,
   });
 
@@ -140,11 +152,13 @@ class _Bubble extends StatelessWidget {
                       ),
                     ],
                   ),
-                  child: Icon(
-                    mood.icon,
-                    size: 34,
-                    color: mood.sign,
-                  ),
+                  child: isStarting
+                      ? Center(child: WaitingRing(size: 32, color: mood.sign))
+                      : Icon(
+                          mood.icon,
+                          size: 34,
+                          color: mood.sign,
+                        ),
                 ),
                 const SizedBox(height: 6),
                 SizedBox(

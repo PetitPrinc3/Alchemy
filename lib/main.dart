@@ -442,6 +442,7 @@ class _MainScreenState extends State<MainScreen>
         inBackground('library', userLibrary.flush);
         inBackground('listening', listening.flush);
       case AppLifecycleState.resumed:
+        inBackground('player', surfaces.checkPlayback);
       case AppLifecycleState.inactive:
       case AppLifecycleState.paused:
     }

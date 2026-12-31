@@ -26,6 +26,16 @@ public interface SurfacesHost {
      */
     String refusal(String video);
 
+    /**
+     * Finds the audio of a track, and reads its beginning: it is likely to be played soon.
+     *
+     * @param isAddressOnly not to read it, which takes ten times less data
+     */
+    void prepare(String id, boolean isAddressOnly);
+
+    /** Which quality the server reads tracks in, once it is started. */
+    void setQualities(boolean isLowOnWifi, boolean isLowOnMobile);
+
     /** Asks again where to read a track that is refused, the next time it is played. */
     void forgetOther(String id);
 }

@@ -92,6 +92,10 @@ class YouTubePodcasts {
     );
   }
 
+  /// All that is said about an episode. Null if nobody wrote anything.
+  Future<String?> notes(String video) async =>
+      (await _ask('episode', {'id': video}))['description'].string?.trim();
+
   // ---- Search ----
 
   Future<List<Show>> search(String query) async => [

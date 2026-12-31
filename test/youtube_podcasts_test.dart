@@ -112,6 +112,16 @@ void main() {
 
   final Map<String, Object?> cyber = podcast('cyber', 'Cybernation', 'France Inter');
 
+  test('all that is said about an episode has its own page', () async {
+    answer = (page, about) => {
+      'it': {'id': about['id'], 'description': ' Début.\n\nFin. '},
+    };
+    expect(await podcasts.youtube!.notes('abc'), 'Début.\n\nFin.');
+    expect(asked, ['episode abc']);
+    answer = (_, _) => {'it': {'id': 'abc', 'description': null}};
+    expect(await podcasts.youtube!.notes('abc'), null);
+  });
+
   test('a search asks YouTube, and nobody else', () async {
     answer = (_, _) => {
       'it': [cyber, podcast('b', 'CyberNation Podcast', 'Cyb3rian')],

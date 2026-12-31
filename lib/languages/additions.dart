@@ -121,6 +121,10 @@ const additions = {
     'Freezer translations': 'Traductions de Freezer',
     'Go to the album': 'Voir l’album',
     'Go to the podcast': 'Voir le podcast',
+    'About this episode': 'À propos de cet épisode',
+    'Read more': 'Lire la suite',
+    'Nothing was written about this episode.':
+        'Rien n’a été écrit sur cet épisode.',
     'Good afternoon': 'Bon après-midi',
     'Good evening': 'Bonsoir',
     'Good morning': 'Bonjour',
@@ -327,6 +331,18 @@ const additions = {
     'Get a key': 'Obtenir une clé',
     'Included in this version': 'Incluses dans cette version',
     'High': 'Haute',
+    'Data saving': 'Économie de données',
+    'None': 'Aucune',
+    'Balanced': 'Équilibrée',
+    'Maximum': 'Maximale',
+    'As on Wi-Fi: tracks, Flow and mixes are ready before you tap them.':
+        'Comme en Wi-Fi : titres, Flow et mix sont prêts avant d’être demandés.',
+    'Only the next track is ready. Covers are lighter, the sound is the same.':
+        'Seul le titre suivant est prêt. Pochettes plus légères, même son.',
+    'Lighter sound, small covers, and hardly anything loaded before you tap it.':
+        'Son plus léger, petites pochettes, et presque rien de chargé d’avance.',
+    'About %d MB per hour of music': 'Environ %d Mo par heure de musique',
+    'Chosen by the data saving': 'Fixée par l’économie de données',
     'Data saver': 'Économe',
     'The best there is, about 1.1 MB per minute':
         'La meilleure disponible, environ 1,1 Mo par minute',
@@ -639,6 +655,9 @@ const additions = {
         'Ce téléphone ne laisse pas les applications modifier le son. Il a peut-être son propre égaliseur, dans les réglages d’Android.',
     'Same volume for every track': 'Volume égalisé',
     'The loudest ones are turned down': 'Les titres trop forts sont baissés',
+    'Order of the favorites': 'Ordre des favoris',
+    'Oldest first': 'Du plus ancien au plus récent',
+    'Latest first': 'Du plus récent au plus ancien',
     'Fade between tracks': 'Fondu entre les titres',
     'Except within an album': 'Sauf dans un album',
     'Speed of the podcasts': 'Vitesse des podcasts',

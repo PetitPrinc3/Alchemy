@@ -166,16 +166,21 @@ ForeignLibrary readDeezerExport(Uint8List bytes) {
     previous = listen;
     listens.add(track, at, time: history.seconds(row));
   }
+  final ExportTable songs = table('favoriteSong');
+  final ExportTable playlists = table('playlistCreated');
   return ForeignLibrary(
     service: Service.deezer,
-    tracks: table('favoriteSong').matches(),
+    tracks: [
+      ...songs.loved(songs.rows),
+      ...playlists.loved(playlists.rows.where(playlists.isLoved)),
+    ],
     albums: table('favoriteAlbum').matches(),
     artists: table('favoriteArtist').names(),
     shows: [
       for (final String name in table('favoritePodcast').names())
         MusicMatch(title: name),
     ],
-    playlists: table('playlistCreated').playlists(or: 'Deezer'),
+    playlists: playlists.playlists(or: 'Deezer'),
     listens: listens,
   );
 }

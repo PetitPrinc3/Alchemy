@@ -254,7 +254,7 @@ class NewEpisodesRow extends StatelessWidget {
           CardList(
             count: episodes.length,
             size: 160,
-            titleLines: 2,
+            titles: episodes.map((e) => e.$1.title),
             builder: (context, i) {
               final (ShowEpisode episode, Show show) = episodes[i];
               return MediaCard(
@@ -262,7 +262,6 @@ class NewEpisodesRow extends StatelessWidget {
                 image: episode.image ?? show.image,
                 size: 160,
                 title: episode.title ?? '',
-                titleLines: 2,
                 subtitle: [
                   episode.publishedDate,
                   show.name,

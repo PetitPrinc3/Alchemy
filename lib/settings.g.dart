@@ -18,6 +18,7 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
               json['episodeAlerts'] as Map<String, dynamic>,
             )
       ..checkUpdates = json['checkUpdates'] as bool? ?? true
+      ..latestFavoritesFirst = json['latestFavoritesFirst'] as bool? ?? false
       ..searchSuggestions = json['searchSuggestions'] as bool? ?? true
       ..showLyrics = json['showLyrics'] as bool? ?? true
       ..keepHistory = json['keepHistory'] as bool? ?? true
@@ -32,6 +33,9 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..offlineQuality =
           $enumDecodeNullable(_$AudioQualityEnumMap, json['offlineQuality']) ??
           AudioQuality.HIGH
+      ..dataSaving =
+          $enumDecodeNullable(_$DataSavingEnumMap, json['dataSaving']) ??
+          DataSaving.balanced
       ..sameVolume = json['sameVolume'] as bool? ?? true
       ..crossfade = (json['crossfade'] as num?)?.toInt() ?? 0
       ..podcastSpeed = (json['podcastSpeed'] as num?)?.toDouble() ?? 1
@@ -106,6 +110,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'isWelcomed': instance.isWelcomed,
   'episodeAlerts': instance.episodeAlerts,
   'checkUpdates': instance.checkUpdates,
+  'latestFavoritesFirst': instance.latestFavoritesFirst,
   'searchSuggestions': instance.searchSuggestions,
   'showLyrics': instance.showLyrics,
   'keepHistory': instance.keepHistory,
@@ -114,6 +119,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'wifiQuality': _$AudioQualityEnumMap[instance.wifiQuality]!,
   'mobileQuality': _$AudioQualityEnumMap[instance.mobileQuality]!,
   'offlineQuality': _$AudioQualityEnumMap[instance.offlineQuality]!,
+  'dataSaving': _$DataSavingEnumMap[instance.dataSaving]!,
   'sameVolume': instance.sameVolume,
   'crossfade': instance.crossfade,
   'podcastSpeed': instance.podcastSpeed,
@@ -155,6 +161,12 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
 const _$AudioQualityEnumMap = {
   AudioQuality.HIGH: 'HIGH',
   AudioQuality.LOW: 'LOW',
+};
+
+const _$DataSavingEnumMap = {
+  DataSaving.off: 'off',
+  DataSaving.balanced: 'balanced',
+  DataSaving.most: 'most',
 };
 
 const _$RefusedTracksEnumMap = {

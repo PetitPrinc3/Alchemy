@@ -53,6 +53,10 @@ class PlayerSnapshot {
       };
 }
 
+/// A player that played out of the foreground: since when, whether it is back
+/// there, and what Android answered when it tried.
+typedef LostPlace = ({DateTime since, bool isBack, String? refusal});
+
 /// Bridge to the Android side. Registered as a plugin so that it also works when
 /// the app has no screen: started by Android Auto, or by a widget.
 class AlchemySurfaces {
@@ -102,6 +106,27 @@ class AlchemySurfaces {
   Future<void> update(PlayerSnapshot? snapshot) =>
       _channel.invokeMethod('update', snapshot?._toMap());
 
+  /// Something else took the sound for a moment, a call for instance, or gave it
+  /// back. The player keeps its place meanwhile, to be able to go on.
+  Future<void> setInterrupted(bool value) =>
+      _channel.invokeMethod('interrupted', value);
+
+  /// To call every now and then, and when the app comes on the screen: gives its
+  /// place back to a player that lost it. Null if all is fine.
+  Future<LostPlace?> checkPlayback() async {
+    final Map<String, Object?>? loss =
+        await _channel.invokeMapMethod('checkPlayback');
+    if (loss == null) return null;
+    return (
+      since: DateTime.fromMillisecondsSinceEpoch(loss['since']! as int),
+      isBack: loss['isBack']! as bool,
+      refusal: loss['refusal'] as String?,
+    );
+  }
+
+  /// What the phone lets the app do in the background, for the log.
+  Future<String?> batteryRules() => _channel.invokeMethod('batteryRules');
+
   /// Local server that the player reads from. Gives its address, the same one
   /// until the app is closed.
   Future<String> startServer() async =>
@@ -111,6 +136,25 @@ class AlchemySurfaces {
   /// does: `gone`, `country`, `age`, `paid`, `blocked`, `network` or `changed`.
   Future<String?> refusal(String video) =>
       _channel.invokeMethod<String>('refusal', video);
+
+  /// Finds the audio of a track and reads its beginning, for it to start at once
+  /// if it is played. [isAddressOnly] not to read it: ten times less data.
+  Future<void> prepare(String id, {bool isAddressOnly = false}) => _channel
+      .invokeMethod('prepare', {'id': id, 'isAddressOnly': isAddressOnly});
+
+  /// Which quality the server reads tracks in, once it is started. Each track
+  /// takes the one of the network that is there when it is first read.
+  Future<void> setQualities({
+    required bool isLowOnWifi,
+    required bool isLowOnMobile,
+  }) =>
+      _channel.invokeMethod('setQualities',
+          {'isLowOnWifi': isLowOnWifi, 'isLowOnMobile': isLowOnMobile});
+
+  /// Whether the network of the moment is paid by the megabyte: mobile data, or
+  /// a phone that shares its own.
+  Future<bool> isMetered() async =>
+      await _channel.invokeMethod<bool>('isMetered') ?? false;
 
   /// Asks again where to read a track that is refused, the next time.
   Future<void> forgetOther(String id) =>

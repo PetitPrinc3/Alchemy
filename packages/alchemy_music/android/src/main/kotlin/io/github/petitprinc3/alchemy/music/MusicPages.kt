@@ -91,6 +91,7 @@ internal class MusicPages(private val http: HttpClient) {
             "artist" -> music.artist(needed("id"))
             "playlist" -> music.playlist(needed("id"), number("limit", 100))
             "podcast" -> music.podcast(needed("id"), number("limit", 100))
+            "episode" -> music.episode(needed("id"))
             "sections" -> music.sections(
                 needed("id"), text("params"), number("pages", 1), about["whole"] == true)
             "chips" -> music.browsePage(needed("id")).chips.mapNotNull(::itemOf)
@@ -183,6 +184,13 @@ internal class MusicPages(private val http: HttpClient) {
         )
     }
 
+    /** What is said about an episode. The lists only have the first words of it. */
+    private suspend fun InnerTube.episode(video: String): Map<String, Any?> = mapOf(
+        "id" to video,
+        "description" to descriptionIn(
+            browse(YouTubeClient.WEB_REMIX, browseId = "MPED$video").bodyAsText()),
+    )
+
     /** A page made of rows: home, new releases, a mood, the albums of an artist... */
     private suspend fun InnerTube.sections(
         id: String,
@@ -264,7 +272,23 @@ internal class MusicPages(private val http: HttpClient) {
     private fun artistsOf(artists: List<ArtistRef>): List<Map<String, Any?>> =
         artists.map { mapOf("id" to it.id, "title" to it.name) }
 
-    private companion object {
+    internal companion object {
+        /** The text of a page about one thing, or null. InnerTubeX does not read this one. */
+        fun descriptionIn(page: String): String? {
+            fun find(element: JsonElement?): JsonObject? = when (element) {
+                is JsonArray -> element.firstNotNullOfOrNull(::find)
+                is JsonObject -> element["musicDescriptionShelfRenderer"] as? JsonObject
+                    ?: element.values.firstNotNullOfOrNull(::find)
+                else -> null
+            }
+            val shelf = find(Json.parseToJsonElement(page))
+            // In pieces: its links and its times are apart
+            val pieces = (shelf?.get("description") as? JsonObject)?.get("runs") as? JsonArray
+            return pieces
+                ?.joinToString("") { ((it as? JsonObject)?.get("text") as? JsonPrimitive)?.content.orEmpty() }
+                ?.takeIf { it.isNotBlank() }
+        }
+
         const val MOST_TRACKS = 5000
 
         /** The rest of a list, until there are [limit] of them or no more. */

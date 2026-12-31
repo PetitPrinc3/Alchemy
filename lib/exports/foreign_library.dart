@@ -42,7 +42,7 @@ class ForeignLibrary {
 
   final Service service;
 
-  /// Loved, latest first when the service says so
+  /// Loved, latest first as far as the service says it
   final List<MusicMatch> tracks;
   final List<MusicMatch> albums;
   final List<String> artists;

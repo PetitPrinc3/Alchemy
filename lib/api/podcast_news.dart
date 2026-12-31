@@ -137,10 +137,12 @@ class PodcastNews extends ChangeNotifier {
   Future<void>? _refreshing;
 
   /// Safe to call at any time: a feed read a moment ago is not asked for again.
-  Future<void> refresh() =>
-      _refreshing ??= _refresh().whenComplete(() => _refreshing = null);
+  /// [isFrugal] to wait longer than a moment.
+  Future<void> refresh({bool isFrugal = false}) =>
+      _refreshing ??= _refresh(isFrugal ? 6 : 1)
+          .whenComplete(() => _refreshing = null);
 
-  Future<void> _refresh() async {
+  Future<void> _refresh(int patience) async {
     final Set<String?> ids = {
       for (final Show show in followed()) _idOf(show),
     };
@@ -149,7 +151,7 @@ class PodcastNews extends ChangeNotifier {
     while (asked.length < _most) {
       // Read again each time: another one may be followed meanwhile
       final List<Show> due = followed()
-          .where((show) => !asked.contains(show.id) && _isDue(show))
+          .where((show) => !asked.contains(show.id) && _isDue(show, patience))
           .take(_atOnce)
           .toList();
       if (due.isEmpty) break;
@@ -160,11 +162,11 @@ class PodcastNews extends ChangeNotifier {
     if (asked.isNotEmpty) await _save();
   }
 
-  bool _isDue(Show show) {
+  bool _isDue(Show show, int patience) {
     final (FeedNews, DateTime)? feed = _feeds[_idOf(show)];
     return feed == null ||
         _now().difference(feed.$2) >
-            (feed.$1.canBeCompared ? _often : _rarely);
+            (feed.$1.canBeCompared ? _often : _rarely) * patience;
   }
 
   /// YouTube does not always say when an episode came: it is as old as the first

@@ -137,8 +137,8 @@ class ParsedTitle {
 
 /// How well [found] matches [wanted], or null when it is something else.
 int? scoreMatch(MusicMatch wanted, MusicMatch found) {
-  final String isrc = _plainIsrc(wanted.isrc);
-  if (isrc.isNotEmpty && isrc == _plainIsrc(found.isrc)) return 1000;
+  final String isrc = plainIsrc(wanted.isrc);
+  if (isrc.isNotEmpty && isrc == plainIsrc(found.isrc)) return 1000;
 
   final int? artists = _scoreArtists(wanted.artists, found.artists);
   if (artists == null) return null;
@@ -186,14 +186,15 @@ MusicMatch? bestMatch(MusicMatch wanted, Iterable<MusicMatch> found) {
   return best;
 }
 
-String _plainIsrc(String? isrc) =>
+/// Written with dashes, or not.
+String plainIsrc(String? isrc) =>
     (isrc ?? '').replaceAll(RegExp('[^A-Za-z0-9]'), '').toUpperCase();
 
 /// One artist in common is enough: services do not credit the same people.
 int? _scoreArtists(List<String> wanted, List<String> found) {
-  final List<String> a = wanted.map(_plainArtist).toList()
+  final List<String> a = wanted.map(plainArtist).toList()
     ..removeWhere((w) => w.isEmpty);
-  final List<String> b = found.map(_plainArtist).toList()
+  final List<String> b = found.map(plainArtist).toList()
     ..removeWhere((w) => w.isEmpty);
   if (a.isEmpty) return 0;
   if (b.isEmpty) return null;
@@ -204,7 +205,8 @@ int? _scoreArtists(List<String> wanted, List<String> found) {
   return isPart ? 25 : null;
 }
 
-String _plainArtist(String name) {
+/// "The Beatles" and "BEATLES" are the same.
+String plainArtist(String name) {
   final String plain = normalizeText(name);
   if (plain.isEmpty) return name.trim().toLowerCase();
   return plain.startsWith('the ') ? plain.substring(4) : plain;

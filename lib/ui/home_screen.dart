@@ -19,6 +19,7 @@ import '../settings.dart';
 import '../startup.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
+import '../utils/data_use.dart';
 import 'components.dart';
 import 'details_screens.dart';
 import 'downloaded_screen.dart';
@@ -60,6 +61,7 @@ class _HomeScreenState extends State<HomeScreen> {
     network.removeListener(_onNetwork);
     importer.removeListener(_onImport);
     userLibrary.removeListener(_onLibrary);
+    _ahead?.cancel();
     super.dispose();
   }
 
@@ -68,11 +70,14 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Another podcast is followed: its episodes come too
   void _onLibrary() {
     final int count = userLibrary.count(LibraryKind.shows);
-    if (count > _podcasts && network.isOnline) {
-      inBackground('podcasts', podcastNews.refresh);
-    }
+    if (count > _podcasts && network.isOnline) _refreshPodcasts();
     _podcasts = count;
   }
+
+  void _refreshPodcasts() => inBackground(
+      'podcasts',
+      () => podcastNews.refresh(
+          isFrugal: dataUse.level == DataSaving.most));
 
   Object? _imported = importer.library;
 
@@ -102,10 +107,44 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (await isConnected()) {
       // On their own: feeds are slow, and the music does not wait for them
-      inBackground('podcasts', podcastNews.refresh);
+      _refreshPodcasts();
       await _refresh();
+      _ahead?.cancel();
+      // Once the covers are there
+      _ahead = Timer(const Duration(milliseconds: 1500), _prepareMixes);
     }
     if (mounted) setState(() => _isLoading = false);
+  }
+
+  Timer? _ahead;
+
+  /// Flow and the first mixes start at once: they are looked for while the page
+  /// is read.
+  Future<void> _prepareMixes() async {
+    try {
+      final DataSaving saving = await dataUse.check();
+      if (saving == DataSaving.most) return;
+      final Track? first =
+          await catalog.prepareFlow(isRefreshed: saving == DataSaving.off);
+      if (first != null) {
+        await GetIt.I<AudioPlayerHandler>().getReady(first.toMediaItem());
+      }
+      if (saving != DataSaving.off) return;
+      final List<String> mixes = [
+        for (final HomePageSection section in [
+          ?_page?.mainSection,
+          ...?_page?.sections,
+        ])
+          for (final HomePageItem? item in section.items ?? const [])
+            if (item?.value case Mix(:final String id)) id,
+      ];
+      for (final String id in mixes.take(3)) {
+        if (!mounted || network.isOffline) return;
+        await catalog.prepareMix(id);
+      }
+    } catch (e) {
+      Logger.root.info('Mixes not ready: $e');
+    }
   }
 
   Future<void> _refresh() async {
@@ -550,6 +589,7 @@ class _OfflineHomeState extends State<_OfflineHome> {
           ),
           CardList(
             count: _playlists.length,
+            titles: _playlists.map((item) => item.title),
             builder: (context, i) => PlaylistCard(_playlists[i]),
           ),
         ],
@@ -576,6 +616,7 @@ class _OfflineHomeState extends State<_OfflineHome> {
           ),
           CardList(
             count: files.length,
+            titles: files.map((item) => item.title),
             builder: (context, i) => AlbumCard(files[i]),
           ),
         ],
@@ -583,6 +624,7 @@ class _OfflineHomeState extends State<_OfflineHome> {
           SectionTitle('Albums'.i18n),
           CardList(
             count: _albums.length,
+            titles: _albums.map((item) => item.title),
             builder: (context, i) => AlbumCard(_albums[i]),
           ),
         ],
@@ -590,6 +632,7 @@ class _OfflineHomeState extends State<_OfflineHome> {
           SectionTitle('Artists'.i18n),
           CardList(
             count: _artists.length,
+            titles: _artists.map((item) => item.name),
             size: 112,
             hasSubtitle: false,
             builder: (context, i) => ArtistCard(_artists[i], size: 112),
@@ -599,6 +642,7 @@ class _OfflineHomeState extends State<_OfflineHome> {
           SectionTitle('Podcasts'.i18n),
           CardList(
             count: _shows.length,
+            titles: _shows.map((item) => item.name),
             builder: (context, i) => ShowCard(_shows[i]),
           ),
         ],
@@ -770,6 +814,16 @@ class HomeSection extends StatelessWidget {
     );
   }
 
+  static String? _titleOf(HomePageItem item) => switch (item.value) {
+        Mix(:final title) => title,
+        Track(:final title) => title,
+        Album(:final title) => title,
+        Playlist(:final title) => title,
+        Artist(:final name) => name,
+        Show(:final name) => name,
+        _ => null,
+      };
+
   /// Rows only build what is visible, which needs a height known in advance.
   static double _heightOf(
       BuildContext context, List<HomePageItem> items, double size) {
@@ -784,7 +838,9 @@ class HomeSection extends StatelessWidget {
       final double total = cover + MediaQuery.textScalerOf(context).scale(text);
       if (total > height) height = total;
     }
-    return height;
+    final int lines =
+        MediaCard.linesFor(context, items.map(_titleOf), size);
+    return height + MediaQuery.textScalerOf(context).scale((lines - 1) * 18);
   }
 
   Widget _grid(List<HomePageItem> items) => LayoutBuilder(
@@ -824,6 +880,10 @@ class HomeItem extends StatelessWidget {
         // Among other things: as a cover, like them
         final Track track => MediaCard(
             image: track.image,
+            cover: StartingCover(
+              track.id,
+              child: Cover(track.image, size: size),
+            ),
             title: track.title ?? '',
             subtitle: track.artistString,
             size: size,
