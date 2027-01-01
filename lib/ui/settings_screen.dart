@@ -6,6 +6,7 @@ import 'package:flutter_displaymode/flutter_displaymode.dart';
 import 'package:get_it/get_it.dart';
 import 'package:i18n_extension/i18n_extension.dart';
 
+import '../api/backup.dart';
 import '../api/offline_library.dart';
 import '../api/phone_library.dart';
 import '../api/user_library.dart';
@@ -21,6 +22,7 @@ import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
 import '../utils/service_keys.dart';
 import 'components.dart';
+import 'copies.dart';
 import 'downloaded_screen.dart';
 import 'downloads_screen.dart';
 import 'library.dart';
@@ -56,7 +58,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _loadStats();
+    autoCopy.addListener(_onCopy);
   }
+
+  @override
+  void dispose() {
+    autoCopy.removeListener(_onCopy);
+    super.dispose();
+  }
+
+  void _onCopy() => setState(() {});
 
   Future<void> _loadStats() async {
     final OfflineStats stats = await offlineLibrary.stats();
@@ -175,6 +186,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _setLyricsNotice(bool value) async {
+    if (!await surfaces.setLyricsNotice(value)) {
+      toast('Allow the notifications of Alchemy in the settings of the phone.'
+          .i18n);
+    }
+    if (mounted) setState(() {});
+  }
+
   // ---- Content and services ----
 
   Future<void> _chooseCountry() => showDialog<void>(
@@ -261,8 +280,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           Group(
             title: 'Library'.i18n,
-            note:
-                'Your library is only on this phone: make a copy from time to time.'
+            note: autoCopy.isOn
+                ? null
+                : 'Your library is only on this phone: let Alchemy keep a copy of it.'
                     .i18n,
             children: [
               ListenableBuilder(
@@ -310,7 +330,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
               GroupRow(
                 icon: LineIcons.phone,
                 title: 'Copy and transfer'.i18n,
-                subtitle: 'To change phone, to save, or for another app'.i18n,
+                subtitle: (autoCopy.isOn
+                        ? AutoCopyGroup.stateOf(context, autoCopy)
+                        : null) ??
+                    'To change phone, to save, to sync, or for another app'
+                        .i18n,
                 onTap: () => _open(const TransferScreen()),
               ),
               GroupRow(
@@ -465,6 +489,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 iconColor: Theme.of(context).primaryColor,
                 title: 'Wave on the lock screen'.i18n,
                 onTap: _openWallpaper,
+              ),
+              SwitchRow(
+                icon: LineIcons.microphone,
+                title: 'Lyrics in the notifications'.i18n,
+                subtitle:
+                    'The line that is sung, on the lock screen too, when the lyrics are timed'
+                        .i18n,
+                value: settings.lyricsNotice,
+                onChanged: _setLyricsNotice,
               ),
               SwitchRow(
                 icon: LineIcons.equalizer,

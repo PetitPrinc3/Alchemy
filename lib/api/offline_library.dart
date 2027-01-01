@@ -47,6 +47,10 @@ class OfflineLibrary extends ChangeNotifier {
   final Set<String> _artists = {};
   _SearchIndex? _searchIndex;
 
+  /// Told about the tracks that are no longer wanted here, before their files go.
+  /// Some may still be on their way.
+  Future<void> Function(List<String> ids)? onRemoved;
+
   /// Reads wait for it: screens may open before the database does.
   Future<void> get ready => _ready.future;
 
@@ -684,6 +688,7 @@ class OfflineLibrary extends ChangeNotifier {
     await b.commit(noResult: true);
     _tracks.removeAll(removed);
     _changed();
+    await onRemoved?.call(removed);
     await _deleteFiles(removed);
   }
 

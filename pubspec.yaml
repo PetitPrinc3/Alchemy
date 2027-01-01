@@ -50,6 +50,7 @@ dependencies:
       ref: 11639f234c5266ba34711fbba0ec3bc946710498
   file_selector: ^1.1.0
   fluttertoast: ^8.2.4
+  flutter_cache_manager: ^3.4.1
   flutter_displaymode: ^0.6.0
   markdown_widget: ^2.3.2+8
   get_it: ^8.0.0
@@ -84,6 +85,7 @@ dev_dependencies:
     sdk: flutter
 
   json_serializable: ^6.7.1
+  just_audio_platform_interface: ^4.6.0
   sqflite_common_ffi: ^2.3.6
   build_runner: ^2.4.7
   flutter_lints: ^6.0.0

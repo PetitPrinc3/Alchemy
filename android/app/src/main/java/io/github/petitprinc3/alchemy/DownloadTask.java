@@ -139,14 +139,17 @@ final class DownloadTask extends Thread {
 
     /** The end of one file cannot follow the beginning of another: each has its own. */
     private File partOf(long size) {
-        String start = download.id + "-";
-        File part = new File(service.getCacheDir(), start + size + ".part");
-        File[] others = service.getCacheDir().listFiles((folder, name) ->
-                name.startsWith(start) && name.endsWith(".part") && !name.equals(part.getName()));
-        if (others != null) {
-            for (File other : others) other.delete();
-        }
+        File part = new File(service.getCacheDir(), download.id + "-" + size + ".part");
+        deleteParts(service.getCacheDir(), download.id, part.getName());
         return part;
+    }
+
+    /** What was read of a download, except the file called {@code kept}, which can be null. */
+    static void deleteParts(File folder, int id, String kept) {
+        File[] parts = folder.listFiles((parent, name) -> name.startsWith(id + "-")
+                && name.endsWith(".part") && !name.equals(kept));
+        if (parts == null) return;
+        for (File part : parts) part.delete();
     }
 
     private File readTrack(String id, MusicSource.Quality quality) throws Exception {

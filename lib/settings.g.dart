@@ -24,6 +24,7 @@ Settings _$SettingsFromJson(Map<String, dynamic> json) =>
       ..keepHistory = json['keepHistory'] as bool? ?? true
       ..keepSearches = json['keepSearches'] as bool? ?? true
       ..reactiveWave = json['reactiveWave'] as bool? ?? false
+      ..lyricsNotice = json['lyricsNotice'] as bool? ?? false
       ..wifiQuality =
           $enumDecodeNullable(_$AudioQualityEnumMap, json['wifiQuality']) ??
           AudioQuality.HIGH
@@ -116,6 +117,7 @@ Map<String, dynamic> _$SettingsToJson(Settings instance) => <String, dynamic>{
   'keepHistory': instance.keepHistory,
   'keepSearches': instance.keepSearches,
   'reactiveWave': instance.reactiveWave,
+  'lyricsNotice': instance.lyricsNotice,
   'wifiQuality': _$AudioQualityEnumMap[instance.wifiQuality]!,
   'mobileQuality': _$AudioQualityEnumMap[instance.mobileQuality]!,
   'offlineQuality': _$AudioQualityEnumMap[instance.offlineQuality]!,

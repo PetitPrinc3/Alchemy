@@ -45,6 +45,7 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
     private boolean isReady;
     private PhoneMusic phoneMusic;
     private Sound sound;
+    private CopyFolder copyFolder;
     /** The one of the app that runs, or null. */
     private static volatile SurfacesPlugin running;
 
@@ -168,6 +169,7 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
         channel.setMethodCallHandler(this);
         phoneMusic = new PhoneMusic(context, binding.getBinaryMessenger());
         sound = new Sound(context, binding.getBinaryMessenger());
+        copyFolder = new CopyFolder(context, binding.getBinaryMessenger());
         // Replaced by "alchemy.playback": a channel cannot be renamed
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.getSystemService(NotificationManager.class)
@@ -180,9 +182,11 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
         channel.setMethodCallHandler(null);
         phoneMusic.dispose();
         sound.dispose();
+        copyFolder.dispose();
         if (running == this) running = null;
         if (!isReady) return;
         isReady = false;
+        LyricsNotice.close();
         PlayerCommands.setPlayer(null);
         PlayerState.freeze(context);
         PlayerWidget.updateAll(context);
@@ -192,12 +196,18 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
     public void onAttachedToActivity(ActivityPluginBinding binding) {
         activity = binding;
         binding.addOnNewIntentListener(this);
+        binding.addActivityResultListener(copyFolder);
+        copyFolder.setActivity(binding.getActivity());
         read(binding.getActivity().getIntent());
     }
 
     @Override
     public void onDetachedFromActivity() {
-        if (activity != null) activity.removeOnNewIntentListener(this);
+        if (activity != null) {
+            activity.removeOnNewIntentListener(this);
+            activity.removeActivityResultListener(copyFolder);
+        }
+        copyFolder.setActivity(null);
         activity = null;
     }
 
@@ -230,6 +240,14 @@ public final class SurfacesPlugin implements FlutterPlugin, MethodChannel.Method
                 PlayerWidget.updateAll(context);
                 MediaCard.update(PlayerState.get(context));
                 PlaybackGuard.watch(context);
+                result.success(null);
+                break;
+            case "setLyrics":
+                LyricsNotice.setSong(context, call.arguments());
+                result.success(null);
+                break;
+            case "setLyricsPlace":
+                LyricsNotice.setPlace(call.arguments());
                 result.success(null);
                 break;
             case "interrupted":

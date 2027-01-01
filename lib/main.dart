@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:app_links/app_links.dart';
+import 'package:audio_service/audio_service.dart';
 import 'package:alchemy/fonts/line_icons.dart';
 import 'package:alchemy/ui/library_screen.dart';
 import 'package:alchemy/ui/restartable.dart';
@@ -27,6 +28,7 @@ import 'api/version_finder.dart';
 import 'service/alerts.dart';
 import 'service/audio_service.dart';
 import 'service/surfaces.dart';
+import 'service/sync.dart';
 import 'service/updates.dart';
 import 'settings.dart';
 import 'startup.dart';
@@ -39,6 +41,7 @@ import 'ui/downloaded_screen.dart';
 import 'ui/home_screen.dart';
 import 'ui/migration_screen.dart';
 import 'ui/links.dart';
+import 'ui/lyrics.dart';
 import 'ui/menu.dart';
 import 'ui/settings_screen.dart';
 import 'ui/settings/updates_screen.dart';
@@ -331,6 +334,16 @@ class _MainScreenState extends State<MainScreen>
         .firstWhere((show) => show.id == id, orElse: () => Show(id: id))));
   }
 
+  /// Over the player, like from its button.
+  Future<void> _openLyrics() async {
+    final MediaItem? item = GetIt.I<AudioPlayerHandler>().mediaItem.value;
+    if (item == null || LyricsScreen.isOpen) return;
+    await _screensReady();
+    playerSheet.open();
+    await mainNavigatorKey.currentState?.push(MaterialPageRoute<void>(
+        builder: (context) => LyricsScreen(track: Track.fromMediaItem(item))));
+  }
+
   Future<void> _openShared(String screen) async {
     await localLibraryReady;
     await _screensReady();
@@ -340,6 +353,10 @@ class _MainScreenState extends State<MainScreen>
 
   /// Shortcut of a widget, or notification
   void _openFromWidget(String screen) {
+    if (screen == 'lyrics') {
+      inBackground('shortcut', _openLyrics);
+      return;
+    }
     playerSheet.close();
     switch (screen) {
       case 'search':
@@ -441,8 +458,12 @@ class _MainScreenState extends State<MainScreen>
         // Android may close the app from now on, without a word
         inBackground('library', userLibrary.flush);
         inBackground('listening', listening.flush);
+        inBackground('sync', librarySync.onHidden);
       case AppLifecycleState.resumed:
         inBackground('player', surfaces.checkPlayback);
+        // The app can stay open for weeks
+        inBackground('copy', makeCopyIfDue);
+        inBackground('sync', syncIfDue);
       case AppLifecycleState.inactive:
       case AppLifecycleState.paused:
     }

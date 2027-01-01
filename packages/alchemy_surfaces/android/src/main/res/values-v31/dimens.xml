@@ -1,3 +1,4 @@
 <resources>
     <dimen name="widget_radius">@android:dimen/system_app_widget_background_radius</dimen>
+    <dimen name="lyrics_small">48dp</dimen>
 </resources>

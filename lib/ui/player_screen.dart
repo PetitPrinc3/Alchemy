@@ -23,6 +23,7 @@ import '../service/audio_service.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import '../utils/connectivity.dart';
+import '../utils/data_use.dart';
 import 'cached_image.dart';
 import 'components.dart';
 import 'elements.dart';
@@ -37,54 +38,202 @@ import 'settings/quality_settings.dart';
 import 'speed_sheet.dart';
 import 'theme.dart';
 import 'tiles.dart';
+import 'waiting_cover.dart';
 
-/// Cover of the playing track, at the size of the full screen player.
-class PlayerCover extends StatelessWidget {
-  const PlayerCover(this.item, {required this.size, super.key});
+/// Cover of a track, at the size of the full screen player. The music does not
+/// wait for it: something else takes its place until it is there, and never the
+/// cover of another track for long.
+class PlayerCover extends StatefulWidget {
+  const PlayerCover(this.item,
+      {required this.size, this.isAhead = false, this.onShown, super.key});
 
   static const double radius = 40;
 
   final MediaItem? item;
   final double size;
 
+  /// Next to the one that plays. Its small picture is enough for now, unless the
+  /// large one was already read: the music comes first.
+  final bool isAhead;
+
+  /// It can be long after the track has started
+  final VoidCallback? onShown;
+
+  static String _addressOf(MediaItem? item) => item?.artUri?.toString() ?? '';
+
+  /// The one of the lists, which is often in memory already. The colors of the
+  /// player come from it too.
+  static String thumbnailOf(MediaItem? item) =>
+      dataUse.cover(item?.extras?['thumb'] ?? _addressOf(item), 140);
+
+  /// Reads the cover of a track before its turn.
+  static Future<void> fetch(MediaItem item) async {
+    await imagesDatabase.fetch(thumbnailOf(item));
+    if (dataUse.level == DataSaving.most) return;
+    await imagesDatabase.fetch(_largeOf(item));
+  }
+
+  static String _largeOf(MediaItem? item) => dataUse.cover(_addressOf(item));
+
+  @override
+  State<PlayerCover> createState() => _PlayerCoverState();
+}
+
+class _PlayerCoverState extends State<PlayerCover> {
+  static const Duration _fade = Duration(milliseconds: 180);
+
+  /// The cover that was there before. It only leaves if the new one is late:
+  /// most are there in the meantime, and nothing blinks.
+  String? _former;
+  bool _isLate = false;
+  Timer? _patience;
+
+  /// Nothing shows under the cover any more
+  bool _isShown = false;
+
+  bool _isLargeWanted = false;
+  Timer? _later;
+
+  @override
+  void initState() {
+    super.initState();
+    _wantLarge();
+  }
+
+  void _wantLarge() {
+    _later?.cancel();
+    _isLargeWanted = !widget.isAhead;
+    if (_isLargeWanted) return;
+    final String url = PlayerCover._largeOf(widget.item);
+    void want() {
+      if (!mounted || _isLargeWanted) return;
+      if (url != PlayerCover._largeOf(widget.item)) return;
+      setState(() => _isLargeWanted = true);
+    }
+
+    imagesDatabase.isRead(url).then((isRead) {
+      if (isRead) want();
+    });
+    if (dataUse.level != DataSaving.most) {
+      _later = Timer(const Duration(seconds: 5), want);
+    }
+  }
+
+  @override
+  void didUpdateWidget(PlayerCover old) {
+    super.didUpdateWidget(old);
+    if (old.isAhead != widget.isAhead ||
+        PlayerCover._largeOf(old.item) != PlayerCover._largeOf(widget.item)) {
+      _wantLarge();
+    }
+    final String before = PlayerCover.thumbnailOf(old.item);
+    if (before == PlayerCover.thumbnailOf(widget.item)) return;
+    if (_isShown) {
+      _former = before;
+      _isLate = false;
+      _patience?.cancel();
+      _patience = Timer(const Duration(milliseconds: 300), () {
+        if (!_isShown) setState(() => _isLate = true);
+      });
+    }
+    _isShown = false;
+  }
+
+  @override
+  void dispose() {
+    _patience?.cancel();
+    _later?.cancel();
+    super.dispose();
+  }
+
+  void _onShown(String thumbnail) {
+    if (!mounted || _isShown) return;
+    if (thumbnail != PlayerCover.thumbnailOf(widget.item)) return;
+    setState(() => _isShown = true);
+    widget.onShown?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final String address = item?.artUri?.toString() ?? '';
-    final String thumbnail = item?.extras?['thumb'] ?? address;
-    final String url = dataUse.cover(address);
-    final int pixels =
-        min(1000, (size * MediaQuery.devicePixelRatioOf(context)).round());
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        // Already in memory from the lists: shown while the large one loads
-        Image(
-          image: ResizeImage(imagesDatabase.getProvider(thumbnail), width: 160),
-          fit: BoxFit.cover,
-          gaplessPlayback: true,
-          errorBuilder: (context, error, stackTrace) =>
-              Image.asset('assets/cover.jpg', fit: BoxFit.cover),
-        ),
-        Image(
-          // Not the former one until this one is there: it would be over the
-          // thumbnail, and show the cover of another track
-          key: ValueKey(url),
-          image: ResizeImage(imagesDatabase.getProvider(url), width: pixels),
-          fit: BoxFit.cover,
-          frameBuilder: (context, child, frame, isImmediate) => isImmediate
-              ? child
-              : AnimatedOpacity(
-                  opacity: frame == null ? 0 : 1,
-                  duration: const Duration(milliseconds: 180),
-                  child: child,
+    final String thumbnail = PlayerCover.thumbnailOf(widget.item);
+    final String url = PlayerCover._largeOf(widget.item);
+    final int pixels = min(1000,
+        (widget.size * MediaQuery.devicePixelRatioOf(context)).round());
+
+    Widget fadeIn(
+        BuildContext context, Widget child, int? frame, bool isImmediate) {
+      if (isImmediate) {
+        if (!_isShown) {
+          WidgetsBinding.instance
+              .addPostFrameCallback((_) => _onShown(thumbnail));
+        }
+        return child;
+      }
+      return AnimatedOpacity(
+        opacity: frame == null ? 0 : 1,
+        duration: _fade,
+        onEnd: () => _onShown(thumbnail),
+        child: child,
+      );
+    }
+
+    return Retried(
+      id: thumbnail,
+      builder: (context, attempt, isOver, onFailed) {
+        Widget missing(BuildContext context, Object error, StackTrace? _) {
+          onFailed(error);
+          return const SizedBox.shrink();
+        }
+
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            // Stays under the cover: a picture can leave the memory
+            WaitingCover(
+              key: ValueKey(thumbnail),
+              isMoving: !_isShown && !isOver,
+            ),
+            if (_former case final String former)
+              AnimatedOpacity(
+                key: const ValueKey('former'),
+                opacity: _isLate ? 0 : 1,
+                duration: _isLate ? _fade : Duration.zero,
+                child: Image(
+                  image: _small(former),
+                  fit: BoxFit.cover,
+                  errorBuilder: (context, error, stackTrace) =>
+                      const SizedBox.shrink(),
                 ),
-          // Drawn eight times smaller in the mini bar: needs mipmaps
-          filterQuality: FilterQuality.medium,
-          errorBuilder: (context, error, stackTrace) => const SizedBox.shrink(),
-        ),
-      ],
+              ),
+            // Each has its key: a picture would show the former one until it is
+            // there otherwise
+            Image(
+              key: ValueKey(('small', thumbnail, attempt)),
+              image: _small(thumbnail),
+              fit: BoxFit.cover,
+              frameBuilder: fadeIn,
+              errorBuilder: missing,
+            ),
+            if (_isLargeWanted)
+              Image(
+                key: ValueKey(('large', url, attempt)),
+                image: ResizeImage(imagesDatabase.getProvider(url),
+                    width: pixels),
+                fit: BoxFit.cover,
+                frameBuilder: fadeIn,
+                // Drawn eight times smaller in the mini bar: needs mipmaps
+                filterQuality: FilterQuality.medium,
+                errorBuilder: missing,
+              ),
+          ],
+        );
+      },
     );
   }
+
+  /// Decoded as in the lists
+  static ImageProvider _small(String url) =>
+      ResizeImage(imagesDatabase.getProvider(url), width: 140);
 }
 
 /// Opens the menu of the playing track or episode.
@@ -965,8 +1114,20 @@ class _BigAlbumArtState extends State<BigAlbumArt> {
 
   /// The page that an animation is going to
   int? _heading;
+
   // Not in setState: they change nothing on screen
-  bool _isUserSwiping = false, _isSwipeSkipping = false;
+  int _fingers = 0;
+
+  /// From the finger to the moment when nothing moves any more
+  bool _isSwiped = false;
+
+  /// The finger did not say yet where it goes
+  bool _isHeld = false;
+
+  /// The page that the user chose. The player says it a little later, or never if
+  /// this track does not play.
+  int? _chosen;
+  Timer? _patience;
 
   /// The queue, for instance, can be over the player
   bool _isOnTop = true;
@@ -980,9 +1141,8 @@ class _BigAlbumArtState extends State<BigAlbumArt> {
     ]).listen((_) {
       if (!mounted) return;
       final List<MediaItem> queue = audioHandler.queue.value;
-      if (queue.isNotEmpty && !identical(queue, _items)) {
-        setState(() => _items = queue);
-      }
+      if (queue.isNotEmpty && !identical(queue, _items)) _setItems(queue);
+      if (_chosen == _playing) _chosen = null;
       // The new pages must exist before going to one of them
       WidgetsBinding.instance.addPostFrameCallback((_) => _follow());
     });
@@ -993,6 +1153,7 @@ class _BigAlbumArtState extends State<BigAlbumArt> {
   void dispose() {
     widget.expansion.removeStatusListener(_onPlayerMoved);
     _changes?.cancel();
+    _patience?.cancel();
     _pageController.dispose();
     super.dispose();
   }
@@ -1016,10 +1177,25 @@ class _BigAlbumArtState extends State<BigAlbumArt> {
         : _items.indexWhere((item) => item.id == id);
   }
 
+  void _setItems(List<MediaItem> items) {
+    final bool isStill =
+        _pageController.hasClients && !_isSwiped && _heading == null;
+    final MediaItem? shown = isStill
+        ? _items.elementAtOrNull(_pageController.page!.round())
+        : null;
+    setState(() => _items = items);
+    // The same track with another place, in the random order for instance: its
+    // cover does not move
+    final int place = _playing;
+    if (shown != null && place != -1 && items[place].id == shown.id) {
+      _pageController.jumpToPage(place);
+    }
+  }
+
   /// Goes to the cover of the playing track.
   Future<void> _follow() async {
     if (!mounted || !_pageController.hasClients) return;
-    if (_isUserSwiping || _isSwipeSkipping) return;
+    if (_isSwiped || _chosen != null) return;
     final int target = _playing;
     if (target == -1 || target == _heading) return;
     if (_heading == null && (_pageController.page! - target).abs() < 0.001) {
@@ -1044,59 +1220,98 @@ class _BigAlbumArtState extends State<BigAlbumArt> {
     await _follow();
   }
 
-  Future<void> _skipTo(int page) async {
-    _isSwipeSkipping = true;
-    try {
-      await audioHandler.skipToQueueItem(page);
-      // The player says it a little later
-      await Future<void>.delayed(const Duration(milliseconds: 400));
-    } finally {
-      _isSwipeSkipping = false;
-    }
-    // Unless this track does not play
-    await _follow();
+  void _choose(int page) {
+    page = page.clamp(0, _items.length - 1);
+    if (page == (_chosen ?? _playing)) return;
+    _chosen = page;
+    unawaited(audioHandler.skipToQueueItem(page));
+    _patience?.cancel();
+    _patience = Timer(const Duration(seconds: 1), () {
+      _chosen = null;
+      _follow();
+    });
   }
 
   bool _onScroll(ScrollNotification notification) {
-    if (notification is ScrollStartNotification &&
-        notification.dragDetails != null) {
-      _isUserSwiping = true;
-      _heading = null;
+    if (notification is ScrollUpdateNotification) {
+      final double move = notification.scrollDelta ?? 0;
+      if (notification.dragDetails != null) {
+        _isSwiped = _isHeld = true;
+        _heading = null;
+      } else if (_isHeld && _fingers == 0 && move != 0) {
+        // Released: it goes straight to its page. The track changes now, title
+        // included, rather than once the cover stops
+        _isHeld = false;
+        final double page = _pageController.page!;
+        _choose(move > 0 ? page.ceil() : page.floor());
+      }
     } else if (notification is UserScrollNotification &&
         notification.direction == ScrollDirection.idle &&
-        _isUserSwiping) {
-      _isUserSwiping = false;
-      final int page = _pageController.page!.round();
-      if (page != _playing) _skipTo(page);
+        _isSwiped) {
+      // At its place, or caught by a finger on its way: the page knows it before
+      // the fingers are counted
+      scheduleMicrotask(() {
+        if (!mounted || !_isSwiped) return;
+        _fingers > 0 ? _isHeld = true : _settle();
+      });
     }
     return false;
   }
 
+  void _settle() {
+    _isSwiped = _isHeld = false;
+    _choose(_pageController.page!.round());
+    _follow();
+  }
+
+  void _onFingerUp(PointerEvent _) {
+    _fingers = max(0, _fingers - 1);
+    if (_fingers > 0 || !_isSwiped) return;
+    // Nothing says it when it is released right at its place
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_isSwiped || _fingers > 0) return;
+      if (!_pageController.position.isScrollingNotifier.value) _settle();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    return NotificationListener<ScrollNotification>(
-      onNotification: _onScroll,
-      child: PageView.builder(
-        controller: _pageController,
-        itemCount: _items.length,
-        itemBuilder: (context, index) {
-          final MediaItem item = _items[index];
-          return GestureDetector(
-            // Another queue: its covers do not start as the former ones
-            key: ValueKey(item.id),
-            onTap: () => showImageViewer(
-              context,
-              item.artUri?.toString() ?? '',
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(PlayerCover.radius),
-              child: LayoutBuilder(
-                builder: (context, constraints) =>
-                    PlayerCover(item, size: constraints.maxWidth),
+    return Listener(
+      onPointerDown: (_) => _fingers++,
+      onPointerUp: _onFingerUp,
+      onPointerCancel: _onFingerUp,
+      child: NotificationListener<ScrollNotification>(
+        onNotification: _onScroll,
+        child: PageView.builder(
+          controller: _pageController,
+          // The covers on both sides are there before they show
+          allowImplicitScrolling: true,
+          itemCount: _items.length,
+          itemBuilder: (context, index) {
+            final MediaItem item = _items[index];
+            return GestureDetector(
+              // Another queue: its covers do not start as the former ones
+              key: ValueKey(item.id),
+              onTap: () => showImageViewer(
+                context,
+                item.artUri?.toString() ?? '',
               ),
-            ),
-          );
-        },
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(PlayerCover.radius),
+                child: LayoutBuilder(
+                  builder: (context, constraints) => StreamBuilder<MediaItem?>(
+                    stream: audioHandler.mediaItem,
+                    builder: (context, _) => PlayerCover(
+                      item,
+                      size: constraints.maxWidth,
+                      isAhead: audioHandler.mediaItem.value?.id != item.id,
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
       ),
     );
   }

@@ -18,12 +18,15 @@ import '../ui/liquid.dart';
 import '../utils/connectivity.dart';
 import '../utils/cover_url.dart';
 import 'audio_service.dart';
+import 'lyrics_notice.dart';
 
 final Surfaces surfaces = Surfaces();
 
 /// Keeps the widgets and the wallpaper in line with the player.
 class Surfaces {
   final AlchemySurfaces _native = AlchemySurfaces();
+  late final LyricsNotice _lyrics =
+      LyricsNotice(_native, lyricsOf: musicLibrary.lyrics);
 
   void Function(String screen)? _onOpen;
   String? _waiting;
@@ -58,6 +61,9 @@ class Surfaces {
         onFindOther: _findOther);
     await _native.setReactive(
         settings.reactiveWave && await Permission.microphone.isGranted);
+    _lyrics
+      ..follow(player.mediaItem, player.playbackState)
+      ..isOn = settings.lyricsNotice;
   }
 
   Future<String?> _find(String id) async {
@@ -162,7 +168,14 @@ class Surfaces {
     if (signature == _lastSent) return;
     _lastSent = signature;
 
-    final (String, String?, LiquidColors) look = await _readLook(item);
+    // The title does not wait for a cover that is late
+    final Future<(String, String?, LiquidColors)> reading = _readLook(item);
+    bool isLate = false;
+    final (String, String?, LiquidColors) look =
+        await reading.timeout(const Duration(seconds: 1), onTimeout: () {
+      isLate = true;
+      return ('', null, LiquidColors.plain);
+    });
     if (_player.mediaItem.value?.id != item.id) return; // Skipped meanwhile
     await _native.update(PlayerSnapshot(
       id: item.id,
@@ -177,6 +190,10 @@ class Surfaces {
       liquid: look.$3.liquid,
       audioSession: _player.audioSessionId,
     ));
+    if (!isLate || (await reading).$2 == null) return;
+    if (_player.mediaItem.value?.id != item.id) return;
+    _lastSent = null;
+    _schedule();
   }
 
   Future<(String, String?, LiquidColors)> _readLook(MediaItem item) async {
@@ -200,7 +217,10 @@ class Surfaces {
     } catch (_) {
       // No cover: the colors of the app
     }
-    return _look = (key, path, colors);
+    final (String, String?, LiquidColors) look = (key, path, colors);
+    // Asked for again the next time if it did not come
+    if (path != null || item.artUri == null) _look = look;
+    return look;
   }
 
   /// Not when the user pauses: the player only waits for its turn.
@@ -252,6 +272,17 @@ class Surfaces {
   Future<bool> addWidget(String name) => _native.addWidget(name);
   Future<bool> isWallpaperSet() => _native.isWallpaperSet();
   Future<bool> openWallpaper() => _native.openWallpaper();
+
+  /// Returns whether it was applied: the permission may be refused.
+  Future<bool> setLyricsNotice(bool value) async {
+    if (value && !await Permission.notification.request().isGranted) {
+      return false;
+    }
+    settings.lyricsNotice = value;
+    _lyrics.isOn = value;
+    await settings.save();
+    return true;
+  }
 
   /// Returns whether it was applied: the permission may be refused.
   Future<bool> setReactive(bool value) async {

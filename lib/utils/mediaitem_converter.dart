@@ -11,7 +11,10 @@ class MediaItemConverter {
       title: json['title'],
       artist: json['artist'],
       genre: json['genre'],
-      duration: Duration(milliseconds: json['duration']),
+      // Unknown for some tracks
+      duration: json['duration'] == null
+          ? null
+          : Duration(milliseconds: json['duration']),
       artUri: json['artUri'] != null ? Uri.parse(json['artUri']) : null,
       artHeaders: Map<String, String>.from(json['artHeaders'] ?? {}),
       playable: json['playable'],
@@ -19,7 +22,7 @@ class MediaItemConverter {
       displaySubtitle: json['displaySubtitle'],
       displayDescription: json['displayDescription'],
       rating: null,
-      extras: _lighten(Map<String, dynamic>.from(json['extras'])),
+      extras: _lighten(Map<String, dynamic>.from(json['extras'] ?? {})),
     );
   }
 

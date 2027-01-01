@@ -37,11 +37,12 @@ class JsonFile {
   Future<void> _writes = Future.value();
 
   /// Writes are queued: two calls never mix their content.
-  Future<void> write(Object? json) {
-    // Encoded now: the caller may change its object before its turn comes
-    final String content = jsonEncode(json);
-    return _writes = _writes.then((_) => _write(content));
-  }
+  Future<void> write(Object? json) =>
+      // Encoded now: the caller may change its object before its turn comes
+      writeText(jsonEncode(json));
+
+  Future<void> writeText(String content) =>
+      _writes = _writes.then((_) => _write(content));
 
   Future<void> _write(String content) async {
     try {

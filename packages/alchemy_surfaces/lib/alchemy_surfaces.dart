@@ -53,6 +53,32 @@ class PlayerSnapshot {
       };
 }
 
+/// The timed words of a song.
+@immutable
+class LyricsSnapshot {
+  const LyricsSnapshot({
+    required this.title,
+    required this.duration,
+    required this.lines,
+  });
+
+  final String title;
+  final Duration duration;
+
+  /// From the first to the last. Null while they are looked for.
+  final List<({Duration start, String text})>? lines;
+
+  Map<String, Object?> _toMap() => {
+        'title': title,
+        'duration': duration.inMilliseconds,
+        if (lines case final List<({Duration start, String text})> lines) ...{
+          'texts': [for (final line in lines) line.text],
+          'starts': Int32List.fromList(
+              [for (final line in lines) line.start.inMilliseconds]),
+        },
+      };
+}
+
 /// A player that played out of the foreground: since when, whether it is back
 /// there, and what Android answered when it tried.
 typedef LostPlace = ({DateTime since, bool isBack, String? refusal});
@@ -105,6 +131,26 @@ class AlchemySurfaces {
   /// Null to forget the last track.
   Future<void> update(PlayerSnapshot? snapshot) =>
       _channel.invokeMethod('update', snapshot?._toMap());
+
+  /// The words of the song, for the notifications and the lock screen. Shown
+  /// from the next [setLyricsPlace] on. Null to remove them.
+  Future<void> setLyrics(LyricsSnapshot? lyrics) =>
+      _channel.invokeMethod('setLyrics', lyrics?._toMap());
+
+  /// Where the song is. Only when it starts, stops or jumps: the lines follow it
+  /// on their own. [isMoving] is false while it is read from a slow network.
+  Future<void> setLyricsPlace({
+    required Duration position,
+    required double speed,
+    required bool isPlaying,
+    required bool isMoving,
+  }) =>
+      _channel.invokeMethod('setLyricsPlace', {
+        'position': position.inMilliseconds,
+        'speed': speed,
+        'isPlaying': isPlaying,
+        'isMoving': isMoving,
+      });
 
   /// Something else took the sound for a moment, a call for instance, or gave it
   /// back. The player keeps its place meanwhile, to be able to go on.

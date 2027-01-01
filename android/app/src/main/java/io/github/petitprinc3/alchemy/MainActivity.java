@@ -26,7 +26,9 @@ import com.ryanheise.audioservice.AudioServiceActivity;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import io.flutter.embedding.engine.FlutterEngine;
 import io.flutter.plugin.common.EventChannel;
@@ -90,6 +92,9 @@ public class MainActivity extends AudioServiceActivity {
                         break;
                     case "removeDownload":
                         removeDownload((int) call.argument("id"), result);
+                        break;
+                    case "cancelDownloads":
+                        cancelDownloads(call.arguments(), result);
                         break;
                     case "retryDownloads":
                         retryDownloads(Boolean.TRUE.equals(call.argument("onlyPrivate")), result);
@@ -249,6 +254,7 @@ public class MainActivity extends AudioServiceActivity {
     }
 
     private void startDownloads(MethodChannel.Result result) {
+        keepDownloadService();
         sendMessageToDownloadService(DownloadService.START, null);
         result.success(downloadServiceBound);
     }
@@ -262,6 +268,39 @@ public class MainActivity extends AudioServiceActivity {
         Bundle bundle = new Bundle();
         bundle.putInt("id", id);
         sendMessageToDownloadService(DownloadService.REMOVE, bundle);
+        result.success(null);
+    }
+
+    /**
+     * Those that were only for the offline mode, and are not there yet. By their rows, not by their
+     * tracks: one of them may be asked for again right away.
+     */
+    private void cancelDownloads(List<String> tracks, MethodChannel.Result result) {
+        Set<String> unwanted = new HashSet<>(tracks);
+        List<Integer> rows = new ArrayList<>();
+        try (Cursor cursor = db.query(Download.TABLE, new String[]{"id", "trackId"},
+                "private = 1 AND state != " + Download.State.DONE.ordinal(), null, null, null,
+                null)) {
+            while (cursor.moveToNext()) {
+                if (unwanted.contains(cursor.getString(1))) rows.add(cursor.getInt(0));
+            }
+        }
+        int[] ids = new int[rows.size()];
+        db.beginTransaction();
+        try {
+            for (int i = 0; i < ids.length; i++) {
+                ids[i] = rows.get(i);
+                db.delete(Download.TABLE, "id = ?", new String[]{Integer.toString(ids[i])});
+            }
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        if (ids.length > 0) {
+            Bundle bundle = new Bundle();
+            bundle.putIntArray("ids", ids);
+            sendMessageToDownloadService(DownloadService.CANCEL, bundle);
+        }
         result.success(null);
     }
 
@@ -376,11 +415,25 @@ public class MainActivity extends AudioServiceActivity {
             Log.d(TAG, "Already bound to DownloadService.");
             return;
         }
-        Intent intent = new Intent(this, DownloadService.class);
-        intent.putExtra("activityMessenger", activityMessengerForDownload);
-        startService(intent);
-        bindService(intent, downloadConnection, Context.BIND_AUTO_CREATE);
+        // Not started as well: Android can still see the app in the background here, and closes it
+        // for that. It is only started to download
+        bindService(downloadServiceIntent(), downloadConnection, Context.BIND_AUTO_CREATE);
         Log.i(TAG, "Attempting to bind DownloadService...");
+    }
+
+    private Intent downloadServiceIntent() {
+        return new Intent(this, DownloadService.class)
+                .putExtra("activityMessenger", activityMessengerForDownload);
+    }
+
+    /** For the downloads to go on once the app is closed. */
+    private void keepDownloadService() {
+        try {
+            startService(downloadServiceIntent());
+        } catch (IllegalStateException e) {
+            // Asked for in the background: they stop with the app this time
+            Log.w(TAG, "DownloadService not started: " + e);
+        }
     }
 
     private void connectAcrService() {

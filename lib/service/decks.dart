@@ -13,9 +13,11 @@ class Deck {
   Deck(this.player);
 
   final AudioPlayer player;
-  QueueOrder order = QueueOrder();
-  late ConcatenatingAudioSource playlist =
-      ConcatenatingAudioSource(children: [], shuffleOrder: order);
+
+  /// The random order of its queue
+  final QueueOrder order = QueueOrder();
+
+  List<AudioSource> get queue => player.audioSources;
 
   /// What it plays now needs this volume, to be as loud as the rest
   double _level = 1;
@@ -37,19 +39,106 @@ class Deck {
     final double volume = _level * _fade;
     if (volume != player.volume) await player.setVolume(volume);
   }
+
+  /// Counts the queues that were asked for: only the last one matters
+  int _loads = 0;
+
+  /// Replaces the queue, and reads the track at [index] of it, no other. Plays it
+  /// as soon as it can if [isPlayed]. Ends when it can be heard. False if it cannot,
+  /// which the errors of the player explain, or if another queue takes its place
+  /// meanwhile.
+  Future<bool> load(List<AudioSource> sources,
+      {int index = 0,
+      Duration position = Duration.zero,
+      List<int>? randomOrder,
+      bool isPlayed = false}) async {
+    final int load = ++_loads;
+    if (sources.isEmpty) {
+      await player.clearAudioSources();
+      return false;
+    }
+    final List<AudioSource> queue = List.of(sources);
+    await _open();
+    if (load != _loads) return false;
+    if (randomOrder != null) order.take(randomOrder);
+    try {
+      final Future<Duration?> loading = player.setAudioSources(
+        queue,
+        initialIndex: index,
+        initialPosition: position,
+        shuffleOrder: order,
+      );
+      if (isPlayed) {
+        // Before that, it would play what it had, or load the new queue twice
+        await Future.any([
+          loading,
+          player.processingStateStream
+              .firstWhere((state) => state == ProcessingState.loading),
+        ]);
+        // Unless it was stopped
+        if (load == _loads && player.processingState != ProcessingState.idle) {
+          player.play().ignore();
+        }
+      }
+      await loading;
+      return true;
+    } on PlayerInterruptedException {
+      return false;
+    } on PlayerException catch (e) {
+      Logger.root.info('Track ${index + 1} of the queue not loaded: $e');
+      return false;
+    }
+  }
+
+  Future<void>? _opening;
+
+  /// Opens the player of Android on a silence. When just_audio opens it for a
+  /// queue, whatever is asked next waits for the first track of this queue, however
+  /// long it takes: another track, chosen right after the app opens, was late.
+  Future<void> _open() async {
+    // Already open. Or on its way to another track after a failure: it would play
+    // this silence
+    if (player.androidAudioSessionId != null || player.playing) return;
+    await (_opening ??= player
+        .setAudioSource(
+            SilenceAudioSource(duration: const Duration(milliseconds: 1)))
+        .then<void>((_) {}, onError: (Object e) {
+      Logger.root.info('Player not opened: $e');
+    }).whenComplete(() => _opening = null));
+  }
+
+  /// Draws lots, the current track first.
+  Future<void> shuffle() {
+    order.draw();
+    return _applyOrder();
+  }
+
+  /// Moves a track in the random order, from and to a place in this order.
+  Future<void> moveInOrder(int from, int to) {
+    order.move(from, to);
+    return _applyOrder();
+  }
+
+  Future<void> _applyOrder() async {
+    await player.shuffle();
+    // Up to 0.10.6 at least, just_audio does not tell Android the new order: the
+    // player went on with another track than the one on the screen. It only tells
+    // it with a change of the queue. This one changes nothing.
+    if (queue.isNotEmpty) await player.addAudioSources(const []);
+  }
 }
 
 /// The queue of a deck when the other one was made ready to go on with it.
 class _Ready {
   _Ready(this.deck, Deck from, this.index)
-      : _children = List.of(from.playlist.children),
+      : _queue = List.of(from.queue),
         _order = List.of(from.order.indices),
         _isShuffled = from.player.shuffleModeEnabled,
         _loopMode = from.player.loopMode;
 
   final Deck deck;
   final int index;
-  final List<AudioSource> _children;
+  final List<AudioSource> _queue;
   final List<int> _order;
   final bool _isShuffled;
   final LoopMode _loopMode;
@@ -60,7 +149,7 @@ class _Ready {
       index == from.player.nextIndex &&
       _isShuffled == from.player.shuffleModeEnabled &&
       _loopMode == from.player.loopMode &&
-      listEquals(_children, from.playlist.children) &&
+      listEquals(_queue, from.queue) &&
       (!_isShuffled || listEquals(_order, from.order.indices));
 }
 
@@ -122,34 +211,27 @@ class Decks {
     final Deck deck = _spare ?? _add();
     _spare = null;
     final _Ready ready = _ready = _Ready(deck, from, index);
-    try {
-      deck.order = QueueOrder();
-      deck.playlist = ConcatenatingAudioSource(
-        children: [
-          // One source cannot belong to two players
-          for (final AudioSource source in ready._children)
-            AudioSource.uri((source as UriAudioSource).uri, tag: source.tag),
-        ],
-        shuffleOrder: deck.order,
-      );
-      deck.order.take(ready._order);
-      deck._fade = 0;
-      await deck.setLevel(level);
-      final AudioPlayer player = deck.player;
-      await player.setSpeed(1);
-      await player.setLoopMode(ready._loopMode);
-      await player.setShuffleModeEnabled(ready._isShuffled);
-      await player.setAudioSource(deck.playlist,
-          initialIndex: index, initialPosition: Duration.zero);
-      ready.isLoaded = true;
-      return true;
-    } catch (e) {
-      // Interrupted because it is not wanted anymore: not its fault
-      if (!identical(_ready, ready)) return true;
-      Logger.root.info('The next track is not ready for a fade: $e');
-      forget();
-      return false;
-    }
+    deck._fade = 0;
+    await deck.setLevel(level);
+    final AudioPlayer player = deck.player;
+    await player.setSpeed(1);
+    await player.setLoopMode(ready._loopMode);
+    await player.setShuffleModeEnabled(ready._isShuffled);
+    if (!identical(_ready, ready)) return true;
+    ready.isLoaded = await deck.load(
+      [
+        // One source cannot belong to two players
+        for (final AudioSource source in ready._queue)
+          AudioSource.uri((source as UriAudioSource).uri, tag: source.tag),
+      ],
+      index: index,
+      randomOrder: ready._order,
+    );
+    // Interrupted because it is not wanted anymore: not its fault
+    if (ready.isLoaded || !identical(_ready, ready)) return true;
+    Logger.root.info('The next track is not ready for a fade');
+    forget();
+    return false;
   }
 
   /// The other player is not needed after all.

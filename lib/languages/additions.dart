@@ -95,6 +95,33 @@ const additions = {
     'Close the player': 'Réduire le lecteur',
     'Controls of the track being played': 'Commandes du titre en cours',
     'Copy': 'Copier',
+    'Automatic copy': 'Copie automatique',
+    'Folder': 'Dossier',
+    'How often': 'Fréquence',
+    'Every day': 'Tous les jours',
+    'Every week': 'Toutes les semaines',
+    'Every month': 'Tous les mois',
+    'Never': 'Jamais',
+    'Copy now': 'Copier maintenant',
+    'Copy made': 'Copie faite',
+    'Restore a copy': 'Restaurer une copie',
+    'Your copies': 'Vos copies',
+    'Last copy: %s': 'Dernière copie : %s',
+    '%s KB': '%s Ko',
+    'To another phone': 'Vers un autre téléphone',
+    'There is nothing to copy yet.': 'Il n’y a encore rien à copier.',
+    'There is no copy in this folder.': 'Il n’y a pas de copie dans ce dossier.',
+    'The folder is no longer there: choose it again.':
+        'Le dossier n’est plus là : choisissez-le de nouveau.',
+    'The last copy could not be made.': 'La dernière copie n’a pas pu être faite.',
+    'The copy of your library could not be made. See the settings.':
+        'La copie de votre bibliothèque n’a pas pu être faite. Voyez les réglages.',
+    'Your library is only on this phone: let Alchemy keep a copy of it.':
+        'Votre bibliothèque n’est que sur ce téléphone : laissez Alchemy en garder une copie.',
+    'The last five copies of this phone stay in this folder, even if you uninstall Alchemy. Your keys and accounts are not in them, but your listening history is.':
+        'Les cinq dernières copies de ce téléphone restent dans ce dossier, même si vous désinstallez Alchemy. Vos clés et vos comptes n’y sont pas, mais votre historique d’écoute y est.',
+    'Alchemy then keeps a copy of your library there every week. Android refuses its main folders, like Download: create one inside.':
+        'Alchemy y garde ensuite une copie de votre bibliothèque chaque semaine. Android refuse ses dossiers principaux, comme Download : créez-en un à l’intérieur.',
     'Create one with the button above.':
         'Créez-en une avec le bouton ci-dessus.',
     'Delete the playlist': 'Supprimer la playlist',
@@ -221,6 +248,9 @@ const additions = {
     'Recognized': 'Reconnu',
     'Recognized tracks': 'Titres reconnus',
     'Remove from the device': 'Retirer de l’appareil',
+    'Stop this download': 'Arrêter ce téléchargement',
+    'The tracks of "%s" that are already on the device are removed too. It stays in your library.':
+        'Les titres de « %s » déjà sur l’appareil sont retirés aussi. Ce contenu reste dans votre bibliothèque.',
     'Removed from library': 'Retiré de la bibliothèque',
     'Reversed': 'Ordre inversé',
     'Same as the device': 'Comme l’appareil',
@@ -268,6 +298,11 @@ const additions = {
     'The wave is an animated wallpaper: it rises with the song, in the color of its cover, on the lock screen and the home screen. When it reacts to the music, the microphone permission only lets it read what the app itself plays.':
         'La vague est un fond d’écran animé : elle monte avec le titre, à la couleur de sa pochette, sur l’écran verrouillé et l’écran d’accueil. Quand elle réagit à la musique, l’autorisation du micro ne sert qu’à lire ce que l’application joue elle-même.',
     'The wave reacts to the music': 'La vague réagit à la musique',
+    'Lyrics in the notifications': 'Paroles dans les notifications',
+    'The line that is sung, on the lock screen too, when the lyrics are timed':
+        'La ligne chantée, aussi sur l’écran verrouillé, quand les paroles sont synchronisées',
+    'Allow the notifications of Alchemy in the settings of the phone.':
+        'Autorisez les notifications d’Alchemy dans les réglages du téléphone.',
     'These lyrics are not on this device':
         'Ces paroles ne sont pas sur cet appareil',
     'They are saved with each download, and once read.':
@@ -465,8 +500,6 @@ const additions = {
     'They keep their place in your playlists. Tap one to choose what plays instead.':
         'Ils gardent leur place dans vos playlists. Touchez-en un pour choisir ce qui le remplace.',
     'Look for them again': 'Les rechercher à nouveau',
-    'Your library is only on this phone: make a copy from time to time.':
-        'Votre bibliothèque n’est que sur ce téléphone : faites-en une copie de temps en temps.',
     'From Deezer, Spotify, Apple Music, another phone…':
         'Depuis Deezer, Spotify, Apple Music, un autre téléphone…',
     'Privacy': 'Vie privée',
@@ -546,8 +579,62 @@ const additions = {
     'Library, playlists, history': 'Bibliothèque, playlists, historique',
     'Any CSV file': 'N’importe quel fichier CSV',
     'Copy and transfer': 'Copie et transfert',
-    'To change phone, to save, or for another app':
-        'Pour changer de téléphone, sauvegarder, ou pour une autre app',
+    'To change phone, to save, to sync, or for another app':
+        'Pour changer de téléphone, sauvegarder, synchroniser, ou pour une autre app',
+    'On several devices': 'Sur plusieurs appareils',
+    'Sync through your server': 'Synchroniser avec votre serveur',
+    'Nextcloud, a NAS, or anything that speaks WebDAV':
+        'Nextcloud, un NAS, ou tout ce qui parle WebDAV',
+    'The same favorites, playlists, podcasts and history on all your devices. Alchemy has no server and no account: it uses yours, if it speaks WebDAV, like Nextcloud, ownCloud or many NAS.':
+        'Les mêmes favoris, playlists, podcasts et historique sur tous vos appareils. Alchemy n’a ni serveur ni compte : elle utilise le vôtre, s’il parle WebDAV, comme Nextcloud, ownCloud ou beaucoup de NAS.',
+    'The first time, what is on this phone and on the server is put together: nothing is removed. Then what you add or remove on one device changes on the others.':
+        'La première fois, ce qui est sur ce téléphone et sur le serveur est réuni : rien n’est supprimé. Ensuite, ce que vous ajoutez ou retirez sur un appareil change sur les autres.',
+    'Address of the server': 'Adresse du serveur',
+    'Connect': 'Connecter',
+    'With Nextcloud, create an app password in its settings, under Security.':
+        'Avec Nextcloud, créez un mot de passe d’application dans ses réglages, rubrique Sécurité.',
+    'Devices in sync': 'Appareils synchronisés',
+    'Sync now': 'Synchroniser maintenant',
+    'Syncing…': 'Synchronisation…',
+    'Last sync: %s': 'Dernière synchro : %s',
+    'Waits for your answer': 'Attend votre réponse',
+    'Alchemy waits for your answer before it goes on.':
+        'Alchemy attend votre réponse pour continuer.',
+    'Another device has a later version of Alchemy: update this one.':
+        'Un autre appareil a une version plus récente d’Alchemy : mettez celui-ci à jour.',
+    'The favorites, the playlists, the podcasts and where you left them, and what you listened to. The downloads, the files of the phone, the settings and the keys stay on each device.':
+        'Les favoris, les playlists, les podcasts et où vous en étiez, et ce que vous avez écouté. Les téléchargements, les fichiers du téléphone, les réglages et les clés restent sur chaque appareil.',
+    'Stop syncing': 'Ne plus synchroniser',
+    'Stop syncing?': 'Ne plus synchroniser ?',
+    'What is on this phone stays, and what is on the server too. Your other devices go on.':
+        'Ce qui est sur ce téléphone y reste, et sur le serveur aussi. Vos autres appareils continuent.',
+    '%s items were removed on this phone':
+        '%s éléments supprimés sur ce téléphone',
+    '%s items were removed on another device':
+        '%s éléments supprimés sur un autre appareil',
+    'Bring them back': 'Les remettre',
+    'On all your devices': 'Sur tous vos appareils',
+    'Remove them everywhere': 'Les supprimer partout',
+    'Remove them here too': 'Les supprimer ici aussi',
+    'The sync of your library needs you. See the settings.':
+        'La synchro de votre bibliothèque a besoin de vous. Voyez les réglages.',
+    'The server does not answer. If it is only at home, it will work there.':
+        'Le serveur ne répond pas. S’il n’est joignable que chez vous, cela reprendra là-bas.',
+    'The certificate of this server is not recognized by Android.':
+        'Android ne reconnaît pas le certificat de ce serveur.',
+    'Out of your home, the address has to start with https: your password would be readable on the way.':
+        'Hors de chez vous, l’adresse doit commencer par https : votre mot de passe serait lisible en chemin.',
+    'The server refuses this name and password. With Nextcloud, use an app password.':
+        'Le serveur refuse ce nom ou ce mot de passe. Avec Nextcloud, utilisez un mot de passe d’application.',
+    'There is no WebDAV at this address. Copy the one that your server gives for WebDAV.':
+        'Pas de WebDAV à cette adresse. Copiez celle que votre serveur indique pour WebDAV.',
+    'There is no room left on the server.': 'Il n’y a plus de place sur le serveur.',
+    'The server had a problem. Alchemy will try again.':
+        'Le serveur a eu un problème. Alchemy réessaiera.',
+    'Your library and your history are here, on your server and on your other devices. They are left out of the backups of your Google account.':
+        'Votre bibliothèque et votre historique sont ici, sur votre serveur et sur vos autres appareils. Ils sont exclus des sauvegardes de votre compte Google.',
+    'Your library and what you listen to, for your other devices.':
+        'Votre bibliothèque et ce que vous écoutez, pour vos autres appareils.',
     'On the other phone, open Settings, then "Copy and transfer", and send the copy to this one.':
         'Sur l’autre téléphone, ouvrez Réglages, puis « Copie et transfert », et envoyez la copie sur celui-ci.',
     'Mark as listened to': 'Marquer comme écouté',
@@ -602,7 +689,6 @@ const additions = {
     'Mercury': 'Mercure',
     'Silver': 'Argent',
     'Gold': 'Or',
-    'How often': 'Fréquence',
     'Not available in your country': 'Indisponible dans votre pays',
     'YouTube asks for an account, because of the age limit':
         'YouTube demande un compte, à cause de la limite d’âge',

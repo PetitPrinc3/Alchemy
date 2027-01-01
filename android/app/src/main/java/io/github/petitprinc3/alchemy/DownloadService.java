@@ -20,6 +20,7 @@ import android.util.Log;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -39,6 +40,7 @@ public class DownloadService extends Service {
     static final int SETTINGS = 7;
     static final int REGISTER = 8;
     static final int UNREGISTER = 9;
+    static final int CANCEL = 10;
     // To the app
     static final int ON_PROGRESS = 200;
     static final int ON_STATE = 201;
@@ -129,6 +131,9 @@ public class DownloadService extends Service {
                 break;
             case RETRY:
                 retry(data.getBoolean("onlyPrivate"));
+                break;
+            case CANCEL:
+                cancel(data.getIntArray("ids"));
                 break;
             case REGISTER:
                 isListenedTo = true;
@@ -277,6 +282,10 @@ public class DownloadService extends Service {
             if (download.state.isActive()) continue;
             tasks.remove(i);
             ended.add(download);
+            if (download.isCancelled) {
+                forget(download, task.result);
+                continue;
+            }
             if (download.state.isFailed()) onFailure(task);
             if (download.state == Download.State.DONE) done++;
             else if (download.state.isFailed()) failed++;
@@ -331,6 +340,37 @@ public class DownloadService extends Service {
         }
         db.delete(Download.TABLE, "state = ?", new String[]{Integer.toString(state.ordinal())});
         sendState();
+    }
+
+    /** The app took them out of the database: they are no longer wanted. */
+    private void cancel(int[] ids) {
+        if (ids == null) return;
+        for (int id : ids) {
+            int index = indexOf(id);
+            if (index < 0) continue;
+            Download download = queue.remove(index);
+            for (DownloadTask task : tasks) {
+                if (task.download != download) continue;
+                download.isCancelled = true;
+                task.cancel();
+            }
+            if (!download.isCancelled) forget(download, null);
+        }
+        // Tells that it is over if nothing is left
+        if (isRunning) next();
+        else pause();
+    }
+
+    /** @param result the file it had the time to write, if any */
+    private void forget(Download download, File result) {
+        DownloadTask.deleteParts(getCacheDir(), download.id, null);
+        if (download.state == Download.State.DONE && result != null) {
+            boolean isWantedAgain = false;
+            for (Download other : queue) isWantedAgain |= other.path.equals(download.path);
+            if (!isWantedAgain) result.delete();
+        }
+        // For the app, it is not there
+        download.state = Download.State.NONE;
     }
 
     /** @param onlyPrivate leaves the files for the user, which cannot be written */

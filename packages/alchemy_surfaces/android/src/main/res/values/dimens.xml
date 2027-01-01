@@ -1,3 +1,5 @@
 <resources>
     <dimen name="widget_radius">24dp</dimen>
+    <!-- What Android leaves for it in a closed notification -->
+    <dimen name="lyrics_small">40dp</dimen>
 </resources>

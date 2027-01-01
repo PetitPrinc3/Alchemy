@@ -31,6 +31,7 @@ import '../settings.dart';
 import '../translations.i18n.dart';
 import '../ui/android_auto.dart';
 import '../ui/cached_image.dart';
+import '../ui/player_screen.dart' show PlayerCover;
 import '../ui/theme.dart';
 import '../utils/data_use.dart';
 import '../utils/json_file.dart';
@@ -48,6 +49,7 @@ Future<AudioPlayerHandler> initAudioService() async {
       (Object e) => Logger.root.warning('From the service of the player: $e'));
   return await AudioService.init(
     builder: () => AudioPlayerHandler(),
+    cacheManager: imagesDatabase.files,
     config: AudioServiceConfig(
       // The name of an existing channel cannot be changed, hence a new one
       androidNotificationChannelId: 'alchemy.playback',
@@ -93,9 +95,11 @@ class AudioPlayerHandler extends BaseAudioHandler
   final Completer<void> _playerInitializedCompleter = Completer<void>();
   late final Decks _decks;
   AudioPlayer get _player => _decks.current.player;
-  ConcatenatingAudioSource get _playlist => _decks.current.playlist;
   // Prevent MediaItem change while shuffling or otherwise rearranging the queue by just_audio internals
   bool _rearranging = false;
+
+  /// What changed meanwhile was not shown: to look at it again
+  final BehaviorSubject<void> _settled = BehaviorSubject.seeded(null);
 
   LastFm? _lastFm;
   final Completer<void> _queueRestored = Completer<void>();
@@ -111,6 +115,9 @@ class AudioPlayerHandler extends BaseAudioHandler
   QueueState get queueState => _queueStateSubject.value;
   int currentIndex = 0;
   int _requestedIndex = -1;
+
+  /// Counts the queues that were asked for: only the last one matters
+  int _loads = 0;
 
   /// Of the buttons on both sides of the play button, for a podcast
   static const Duration jumpLength = Duration(seconds: 10);
@@ -131,9 +138,11 @@ class AudioPlayerHandler extends BaseAudioHandler
             found.stream.startWith(null), (state, _) => state)
         .map((state) {
           try {
-            return state.effectiveSequence
-                .map((source) => _asFound(source.tag as MediaItem))
-                .toList();
+            return [
+              for (final IndexedAudioSource source in state.effectiveSequence)
+                // Not the silence that opens the player
+                if (source.tag case final MediaItem item) _asFound(item),
+            ];
           } catch (e) {
             if (e is RangeError) {
               // This is caused by just_audio not updating the currentIndex first in the _broadcastSequence method.
@@ -179,11 +188,12 @@ class AudioPlayerHandler extends BaseAudioHandler
 
     // Broadcast media item changes after track or position in queue change,
     // only emit value when different from previous item
-    _mediaItemSub = Rx.combineLatest3<int?, List<MediaItem>, bool, MediaItem?>(
-        _decks.follow((player) => player.currentIndexStream),
-        queue,
-        _decks.follow((player) => player.shuffleModeEnabledStream),
-        (index, queue, shuffleModeEnabled) {
+    _mediaItemSub =
+        Rx.combineLatest4<int?, List<MediaItem>, bool, void, MediaItem?>(
+            _decks.follow((player) => player.currentIndexStream),
+            queue,
+            _decks.follow((player) => player.shuffleModeEnabledStream),
+            _settled, (index, queue, shuffleModeEnabled, _) {
       // Don't broadcast while shuffling to avoid intermediate MediaItem change
       if (_rearranging) return null;
 
@@ -271,6 +281,8 @@ class AudioPlayerHandler extends BaseAudioHandler
         _endTimer?.cancel();
         // The track that was leaving does not come back with the other one
         _decks.cut();
+        // Android can close the app without a word from there
+        _scheduleQueueSave(const Duration(milliseconds: 500));
       }
       _awakeTimer?.cancel();
       _checkAwake();
@@ -291,13 +303,15 @@ class AudioPlayerHandler extends BaseAudioHandler
     });
 
     _decks.follow((player) => player.processingStateStream).listen((state) {
+      if (state == ProcessingState.ready) _failures = 0;
       if (state == ProcessingState.completed && _player.playing) {
         final MediaItem? last = _loadedItem;
         if (last != null && isPodcast(last) && !isListeningPrivately.value) {
           episodeProgress.finish(last.id, _player.duration ?? last.duration);
         }
+        final int first = _player.effectiveIndices.firstOrNull ?? 0;
         stop();
-        _player.seek(Duration.zero, index: 0);
+        _player.seek(Duration.zero, index: first);
       }
     });
   }
@@ -309,7 +323,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       await _queueRestored.future
           .timeout(const Duration(seconds: 8), onTimeout: () {});
     }
-    if (_playlist.children.isEmpty) return;
+    if (_player.audioSources.isEmpty) return;
     unawaited(_player.play());
 
     //Scrobble to LastFM
@@ -489,9 +503,12 @@ class AudioPlayerHandler extends BaseAudioHandler
     _aheadTimer = Timer(const Duration(seconds: 4), () {
       final int? next = _player.nextIndex;
       if (!_player.playing || next == null) return;
-      final AudioSource? source = _playlist.children.elementAtOrNull(next);
+      final AudioSource? source = _player.audioSources.elementAtOrNull(next);
       final Object? item = source is IndexedAudioSource ? source.tag : null;
-      if (item is MediaItem) unawaited(getReady(item, isNext: true));
+      if (item is! MediaItem) return;
+      unawaited(getReady(item, isNext: true));
+      // On a slow network, its cover needs all this time
+      unawaited(PlayerCover.fetch(item));
     });
   }
 
@@ -544,7 +561,7 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   /// Where a source of the player starts, in the order it was given.
   Duration _startOf(int index) {
-    final AudioSource source = _playlist.children[index];
+    final AudioSource source = _player.audioSources[index];
     final Object? item = source is IndexedAudioSource ? source.tag : null;
     return item is MediaItem && isPodcast(item)
         ? episodeProgress.startOf(item.id)
@@ -802,11 +819,8 @@ class AudioPlayerHandler extends BaseAudioHandler
     );
 
     await _player.pause();
-    await _playlist.clear();
-    await _playlist.add(source);
     await setShuffleMode(AudioServiceShuffleMode.none);
-    await skipToQueueItem(0);
-    unawaited(_player.play());
+    await _load([source], 0, isPlayed: true);
   }
 
   @override
@@ -819,6 +833,8 @@ class AudioPlayerHandler extends BaseAudioHandler
   @override
   Future<void> stop() async {
     Logger.root.info('stopping player');
+    // As it is on the screen, and first: Android can close the app before the end
+    final Future<void> saving = _saveQueueToFile();
     _decks.forget();
     _saveEpisode();
     _followListening(null);
@@ -826,49 +842,54 @@ class AudioPlayerHandler extends BaseAudioHandler
     await userLibrary.flush();
     await episodeProgress.flush();
     await _player.stop();
+    await saving;
     await super.stop();
-    Logger.root.info('saving queue');
-    _saveQueueToFile();
   }
 
   @override
   Future<void> addQueueItem(MediaItem mediaItem) async {
     final res = await _itemToSource(mediaItem);
     if (res != null) {
-      await _playlist.add(res);
+      await _player.addAudioSource(res);
     }
   }
 
   @override
   Future<void> addQueueItems(List<MediaItem> mediaItems) async {
-    await _playlist.addAll(await _itemsToSources(mediaItems));
+    await _player.addAudioSources(
+        (await _itemsToSources(mediaItems)).nonNulls.toList());
   }
 
   @override
   Future<void> insertQueueItem(int index, MediaItem mediaItem) async {
-    //-1 == play next
-    if (index == -1) index = currentIndex + 1;
     final res = await _itemToSource(mediaItem);
-    if (res != null) {
-      await _playlist.insert(index, res);
-    }
+    if (res == null) return;
+    //-1 == play next
+    if (index != -1) return _player.insertAudioSource(index, res);
+    index = min((_player.currentIndex ?? -1) + 1, _player.audioSources.length);
+    await _player.insertAudioSource(index, res);
+    if (!_player.shuffleModeEnabled) return;
+    // It took a place at random in the random order
+    final List<int> order = _player.shuffleIndices;
+    final int place = order.indexOf(index);
+    final int current = order.indexOf(index - 1);
+    await moveQueueItem(place, place < current ? current : current + 1);
   }
 
   @override
   Future<void> updateQueue(List<MediaItem> queue) async {
+    if (queue.isNotEmpty) return _loadItems(queue, 0);
+    _loads++; // Nor the one that was on its way
+    _requestedIndex = -1;
     try {
-      await _playlist.clear();
+      await _player.clearAudioSources();
     } catch (e) {
       Logger.root.log(Level.WARNING, 'Unable to clear queue.');
     }
-    if (queue.isNotEmpty) {
-      await _playlist.addAll(await _itemsToSources(queue));
-    } else {
-      try {
-        GetIt.I<AudioHandler>().stop();
-      } catch (e) {
-        Logger.root.warning("Can't stop audioHandler.");
-      }
+    try {
+      GetIt.I<AudioHandler>().stop();
+    } catch (e) {
+      Logger.root.warning("Can't stop audioHandler.");
     }
   }
 
@@ -886,15 +907,15 @@ class AudioPlayerHandler extends BaseAudioHandler
       // Get the shuffled index of the media item
       final shuffledIndex = _player.shuffleIndices[index];
 
-      await _playlist.removeAt(shuffledIndex);
+      await _player.removeAudioSourceAt(shuffledIndex);
     } else {
-      await _playlist.removeAt(index);
+      await _player.removeAudioSourceAt(index);
     }
   }
 
   @override
   Future<void> removeQueueItemAt(int index) async {
-    await _playlist.removeAt(index);
+    await _player.removeAudioSourceAt(index);
   }
 
   /// Moves a track of the queue, as it is shown: in the random order too.
@@ -902,13 +923,13 @@ class AudioPlayerHandler extends BaseAudioHandler
     _rearranging = true;
     try {
       if (_player.shuffleModeEnabled) {
-        _decks.current.order.move(from, to);
-        await _player.shuffle();
+        await _decks.current.moveInOrder(from, to);
       } else {
-        await _playlist.move(from, to);
+        await _player.moveAudioSource(from, to);
       }
     } finally {
       _rearranging = false;
+      _settled.add(null);
     }
     // The current track may have another place now
     currentIndex = _getQueueIndex(_player.currentIndex ?? 0,
@@ -917,10 +938,31 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   @override
-  Future<void> skipToNext() {
+  Future<void> skipToNext() async {
     _decks.cut();
     _saveEpisode();
-    return _player.seekToNext();
+    final int? next = _player.nextIndex;
+    if (next != null) await _goTo(Duration.zero, index: next);
+  }
+
+  Future<void> _goToPrevious() async {
+    final int? previous = _player.previousIndex;
+    if (previous != null) await _goTo(Duration.zero, index: previous);
+  }
+
+  /// Goes somewhere in the queue. The player does not listen as long as the first
+  /// track of a queue loads: it then loads it again from there.
+  Future<void> _goTo(Duration position, {int? index}) async {
+    if (_player.processingState != ProcessingState.loading) {
+      return _player.seek(position, index: index);
+    }
+    final Deck deck = _decks.current;
+    await _load(
+      deck.queue,
+      index ?? _player.currentIndex ?? 0,
+      position: position,
+      randomOrder: List.of(deck.order.indices),
+    );
   }
 
   @override
@@ -930,11 +972,11 @@ class AudioPlayerHandler extends BaseAudioHandler
     // Going back to the beginning of an episode would lose where it was left
     if (item != null && isPodcast(item)) {
       _saveEpisode();
-      await _player.seekToPrevious();
+      await _goToPrevious();
       return;
     }
     if ((_player.position.inSeconds) <= 5) {
-      _player.seekToPrevious();
+      unawaited(_goToPrevious());
     } else {
       _player.seek(Duration.zero);
     }
@@ -942,18 +984,18 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   @override
   Future<void> skipToQueueItem(int index) async {
-    if (index < 0 || index >= _playlist.children.length) return;
+    if (index < 0 || index >= _player.audioSources.length) return;
     _decks.cut();
     _saveEpisode();
     final int source =
         _player.shuffleModeEnabled ? _player.shuffleIndices[index] : index;
-    await _player.seek(_startOf(source), index: source);
+    await _goTo(_startOf(source), index: source);
   }
 
   @override
   Future<void> seek(Duration position) async {
     final MediaItem? item = _loadedItem;
-    await _player.seek(position);
+    await _goTo(position);
     if (item == null || !isPodcast(item) || isListeningPrivately.value) return;
     // Back to the beginning, on purpose this time
     position < const Duration(seconds: 10)
@@ -976,8 +1018,9 @@ class AudioPlayerHandler extends BaseAudioHandler
     await _player.setShuffleModeEnabled(enabled);
     _rearranging = false;
     if (enabled) {
-      await _player.shuffle();
+      await _decks.current.shuffle();
     }
+    _settled.add(null);
     playbackState.add(playbackState.value.copyWith(shuffleMode: shuffleMode));
   }
 
@@ -1038,8 +1081,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       onSessions: equalizer.follow,
     );
 
-    _loadEmptyPlaylist()
-        .then((_) => Logger.root.info('audio player initialized!'));
+    Logger.root.info('audio player initialized!');
   }
 
   // The signs of the app, where Android lets it choose them
@@ -1159,22 +1201,13 @@ class AudioPlayerHandler extends BaseAudioHandler
         : currentIndex;
   }
 
-  Future<void> _loadEmptyPlaylist() async {
-    try {
-      Logger.root.info('Loading empty playlist...');
-      await _player.setAudioSource(_playlist);
-    } catch (e) {
-      Logger.root.severe('Error loading empty playlist: $e');
-    }
-  }
-
-  Future<List<AudioSource>> _itemsToSources(List<MediaItem> mediaItems) async {
+  /// Null for what cannot be played.
+  Future<List<AudioSource?>> _itemsToSources(List<MediaItem> mediaItems) async {
     // The same for the whole queue: asking the platform again for every track
     // made long playlists slow to start.
     final String offlineDirectory = await _getOfflineDirectory();
-    final sources = await Future.wait(mediaItems.map(
+    return Future.wait(mediaItems.map(
         (mi) => _itemToSource(mi, offlineDirectory: offlineDirectory)));
-    return sources.whereType<AudioSource>().toList();
   }
 
   String? _offlineDirectory;
@@ -1229,25 +1262,60 @@ class AudioPlayerHandler extends BaseAudioHandler
     return _streamUrl(mediaItem.id);
   }
 
-  /// Load new queue of MediaItems to just_audio & seek to given index & position
-  Future _loadQueueAtIndex(List<MediaItem> newQueue, int index,
-      {Duration position = Duration.zero}) async {
-    //Set requested index
+  /// Replaces the queue, and only reads the track at [index]. Ends once it can be
+  /// heard, or once it is known that it cannot.
+  Future<void> _loadItems(List<MediaItem> items, int index,
+      {Duration? position, bool isPlayed = false}) async {
+    if (items.isEmpty) return;
+    final int load = ++_loads;
+    // Nothing else is shown in the meantime
     _requestedIndex = index;
-
-    //Clear old playlist from just_audio
-    await _playlist.clear();
-
-    // Convert new queue to AudioSources playlist & add to just_audio (Concurrent approach)
-    await _playlist.addAll(await _itemsToSources(newQueue));
-
-    //Seek to correct position & index
     try {
-      await _player.seek(position, index: index);
-    } catch (e, st) {
-      Logger.root.severe('Error loading tracks', e, st);
+      final List<AudioSource?> sources = await _itemsToSources(items);
+      if (load != _loads) return;
+      final List<AudioSource> queue = sources.nonNulls.toList();
+      final MediaItem first = items[index];
+      await _load(
+        queue,
+        // A file that is no longer on the phone takes no place
+        min(sources.take(index).nonNulls.length, max(0, queue.length - 1)),
+        position: position ??
+            (isPodcast(first)
+                ? episodeProgress.startOf(first.id)
+                : Duration.zero),
+        // As it is on the screen
+        randomOrder: List.generate(queue.length, (i) => i),
+        isPlayed: isPlayed,
+      );
+    } finally {
+      if (load == _loads) _requestedIndex = -1;
     }
-    _requestedIndex = -1;
+  }
+
+  Future<void> _load(List<AudioSource> sources, int index,
+      {Duration position = Duration.zero,
+      List<int>? randomOrder,
+      bool isPlayed = false}) async {
+    final int load = ++_loads;
+    _requestedIndex = index;
+    _decks.cut();
+    try {
+      final bool isLoaded = await _decks.current.load(
+        sources,
+        index: index,
+        position: position,
+        randomOrder: randomOrder,
+        isPlayed: isPlayed,
+      );
+      if (load != _loads) return;
+      final MediaItem? item = _loadedItem;
+      if (isLoaded && item != null) unawaited(_addToHistory(item));
+    } finally {
+      if (load == _loads) {
+        _requestedIndex = -1;
+        _settled.add(null);
+      }
+    }
   }
 
   //Replace queue, play specified item index
@@ -1265,17 +1333,10 @@ class AudioPlayerHandler extends BaseAudioHandler
     await episodeProgress.ready;
     // Pauze platback if playing (Player seems to crash on some devices otherwise)
     await pause();
-    //Set requested index
-    _requestedIndex = index;
-
     queueSource = newQueueSource;
-    await updateQueue(newQueue);
     await setShuffleMode(AudioServiceShuffleMode.none);
-    await skipToQueueItem(index);
-
-    play();
-    _requestedIndex = -1;
     unawaited(_tellStart(newQueue[index], time));
+    await _loadItems(newQueue, index, isPlayed: true);
   }
 
   /// How long the user waited, and why: in the log.
@@ -1368,6 +1429,8 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   bool _isRecovering = false;
+
+  /// In a row, without anything heard between them
   int _failures = 0;
 
   /// Called with a track that could not be played, and why.
@@ -1375,12 +1438,14 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   /// A track could not be played. The player alone would just stop there.
   Future<void> _onPlaybackError(PlayerException error) async {
+    // Something else was asked for before it was loaded
+    if (error.message == 'Connection aborted') return;
     final MediaItem? item = queue.value
         .elementAtOrNull(playbackState.value.queueIndex ?? currentIndex);
     final (String? reason, String? details) = await _whyNot(item);
     Logger.root.severe('Playback error: $error, ${item?.id}: '
         '${details ?? 'nothing from the local server'}');
-    if (error.message == 'Connection aborted' || _isRecovering) return;
+    if (_isRecovering) return;
     _isRecovering = true;
     try {
       await _recover(reason);
@@ -1481,13 +1546,8 @@ class AudioPlayerHandler extends BaseAudioHandler
     }
 
     // From new addresses: local ones, for what is on the device
-    _requestedIndex = next;
     await setShuffleMode(AudioServiceShuffleMode.none);
-    await _playlist.clear();
-    await _playlist.addAll(await _itemsToSources(items));
-    await _player.setAudioSource(_playlist, initialIndex: next);
-    _requestedIndex = -1;
-    if (wasPlaying) unawaited(_player.play());
+    await _loadItems(items, next, isPlayed: wasPlaying);
   }
 
   Future<void> _addToHistory(MediaItem item) async {
@@ -1496,8 +1556,6 @@ class AudioPlayerHandler extends BaseAudioHandler
     if (item.extras?['showUrl'] != null) return;
     // It comes again once it is found
     if (Waiting.owns(item.id)) return;
-
-    _failures = 0;
     if (isListeningPrivately.value) return;
 
     // Scrobble to LastFM, later if there is no network
@@ -1529,9 +1587,9 @@ class AudioPlayerHandler extends BaseAudioHandler
 
   /// Skipping several tracks in a row writes the whole queue once, not each time
   Timer? _queueSaveTimer;
-  void _scheduleQueueSave() {
+  void _scheduleQueueSave([Duration delay = const Duration(seconds: 2)]) {
     _queueSaveTimer?.cancel();
-    _queueSaveTimer = Timer(const Duration(seconds: 2), _saveQueueToFile);
+    _queueSaveTimer = Timer(delay, _saveQueueToFile);
   }
 
   JsonFile? _queueFile;
@@ -1539,20 +1597,33 @@ class AudioPlayerHandler extends BaseAudioHandler
       _queueFile ??= JsonFile(await _getQueueFilePath());
 
   //Export queue to JSON
-  Future _saveQueueToFile() async {
+  Future<void> _saveQueueToFile() async {
     _queueSaveTimer?.cancel();
     // Nothing to save before the previous one is back
-    if (queue.value.isEmpty || !_queueRestored.isCompleted) return;
-    await (await _getQueueFile()).write({
-      'index': _player.currentIndex,
-      'queue': queue.value
-          .map<Map<String, dynamic>>(
-              (mi) => MediaItemConverter.mediaItemToMap(mi))
-          .toList(),
-      'position': _player.position.inMilliseconds,
+    if (!_queueRestored.isCompleted) return;
+    // Before anything else: the player may be about to stop
+    final List<MediaItem> items = queue.value;
+    final MediaItem? current = _loadedItem;
+    // A blind test does not take the place of what was listened to
+    if (current == null || current.id == '0') return;
+    // In the order that is saved, the random one if it is on
+    int index = _getQueueIndex(_player.currentIndex ?? 0,
+        shuffleModeEnabled: _player.shuffleModeEnabled);
+    if (items.elementAtOrNull(index)?.id != current.id) {
+      index = items.indexWhere((item) => item.id == current.id);
+      // Another queue is on its way
+      if (index == -1) return;
+    }
+    // Goes back to the beginning when there is nothing left
+    final bool isOver = _player.processingState == ProcessingState.completed;
+    final Map<String, Object?> state = {
+      'index': isOver ? 0 : index,
+      'queue': items.map(MediaItemConverter.mediaItemToMap).toList(),
+      'position': isOver ? 0 : _player.position.inMilliseconds,
       'queueSource': (queueSource ?? QueueSource()).toJson(),
       'loopMode': LoopMode.values.indexOf(_player.loopMode)
-    });
+    };
+    await (await _getQueueFile()).write(state);
   }
 
   //----------------------------------------------------------------------------------------------
@@ -1581,7 +1652,9 @@ class AudioPlayerHandler extends BaseAudioHandler
     try {
       final Object? json = await (await _getQueueFile()).read();
       // Something was started meanwhile: do not replace it
-      if (json is! Map<String, dynamic> || _playlist.children.isNotEmpty) return;
+      if (json is! Map<String, dynamic> || _player.audioSources.isNotEmpty) {
+        return;
+      }
       final List<MediaItem> savedQueue = [
         for (final dynamic mi in json['queue'] ?? const [])
           // Avoid errors loading blind test tracks
@@ -1604,7 +1677,7 @@ class AudioPlayerHandler extends BaseAudioHandler
       queueSource = QueueSource.fromJson(json['queueSource'] ?? {});
       await _player.setLoopMode(LoopMode.values[(json['loopMode'] ?? 0)]);
       //Restore queue & Broadcast
-      await _loadQueueAtIndex(savedQueue, lastIndex, position: lastPos);
+      await _loadItems(savedQueue, lastIndex, position: lastPos);
       Logger.root.info('saved queue loaded from file!');
     } finally {
       if (!_queueRestored.isCompleted) _queueRestored.complete();
@@ -1662,19 +1735,14 @@ class AudioPlayerHandler extends BaseAudioHandler
   }
 
   Future<void> updateQueueQuality() async {
-    // Update quality by reconverting all items in the queue to new AudioSources
-    if (_player.playing) {
-      // Pauze playback if playing (Player seems to crash on some devices otherwise)
-      await pause();
-      await surfaces.sendQualities();
-      await _loadQueueAtIndex(queue.value, queueState.queueIndex ?? 0,
-          position: _player.position);
-      await _player.play();
-    } else {
-      await surfaces.sendQualities();
-      await _loadQueueAtIndex(queue.value, queueState.queueIndex ?? 0,
-          position: _player.position);
-    }
+    final bool wasPlaying = _player.playing;
+    // Pauze playback if playing (Player seems to crash on some devices otherwise)
+    if (wasPlaying) await pause();
+    await surfaces.sendQualities();
+    // Nothing was read yet
+    if (_player.processingState == ProcessingState.idle) return;
+    await _loadItems(queue.value, queueState.queueIndex ?? 0,
+        position: _player.position, isPlayed: wasPlaying);
   }
 
   //Play track from album

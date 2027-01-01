@@ -15,4 +15,6 @@
     <string name="shortcut_search">Recherche</string>
     <string name="wallpaper_wave">Vague Alchemy</string>
     <string name="wallpaper_description">Un liquide qui monte avec le titre, à la couleur de sa pochette.</string>
+    <string name="lyrics_channel">Paroles</string>
+    <string name="lyrics_channel_description">Les paroles du titre, ligne par ligne, pendant la lecture.</string>
 </resources>

@@ -6,6 +6,7 @@ import '../../api/listening.dart';
 import '../../api/version_finder.dart';
 import '../../fonts/line_icons.dart';
 import '../../service/alerts.dart';
+import '../../service/sync.dart';
 import '../../settings.dart';
 import '../../translations.i18n.dart';
 import '../../utils/service_keys.dart';
@@ -34,6 +35,7 @@ Future<bool> clearHistory(BuildContext context) async {
   cache.history = [];
   await cache.save();
   await listening.clear();
+  await librarySync.eraseHistory();
   return true;
 }
 
@@ -82,8 +84,10 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
       ),
       Group(
         title: 'What stays on this phone'.i18n,
-        note:
-            'Your library and your history are only here. They are left out of the backups of your Google account.'
+        note: librarySync.isOn
+            ? 'Your library and your history are here, on your server and on your other devices. They are left out of the backups of your Google account.'
+                .i18n
+            : 'Your library and your history are only here. They are left out of the backups of your Google account.'
                 .i18n,
         children: [
           SwitchRow(
@@ -161,6 +165,11 @@ class _PrivacyScreenState extends State<PrivacyScreen> {
               (
                 'Podcasts',
                 'Whether there are new episodes, for those you chose. Even with the app closed.',
+              ),
+            if (librarySync.isOn)
+              (
+                librarySync.host,
+                'Your library and what you listen to, for your other devices.',
               ),
             if (settings.checkUpdates)
               ('GitHub', 'Whether there is a new version of Alchemy, once a day.'),

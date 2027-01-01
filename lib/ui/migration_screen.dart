@@ -18,11 +18,14 @@ import '../exports/export_reader.dart';
 import '../exports/foreign_library.dart';
 import '../fonts/line_icons.dart';
 import '../main.dart';
+import '../service/sync.dart';
 import '../settings.dart';
 import '../translations.i18n.dart';
 import 'components.dart';
+import 'copies.dart';
 import 'menu.dart';
 import 'phone_screen.dart';
+import 'settings/sync_screen.dart';
 import 'spotify_screens.dart';
 import 'theme.dart';
 import 'tiles.dart';
@@ -898,7 +901,24 @@ class TransferScreen extends StatelessWidget {
   Widget build(BuildContext context) => AlchemyPage(
     title: 'Copy and transfer'.i18n,
     children: [
+      const AutoCopyGroup(),
+      ListenableBuilder(
+        listenable: librarySync,
+        builder: (context, _) => Group(
+          title: 'On several devices'.i18n,
+          children: [
+            GroupRow(
+              icon: LineIcons.refresh,
+              title: 'Sync through your server'.i18n,
+              subtitle: syncState(context) ??
+                  'Nextcloud, a NAS, or anything that speaks WebDAV'.i18n,
+              onTap: () => push(context, const SyncScreen()),
+            ),
+          ],
+        ),
+      ),
       Group(
+        title: 'To another phone'.i18n,
         note:
             'Your keys and your Last.fm account are left out: the file can go from hand to hand.'
                 .i18n,

@@ -24,11 +24,15 @@ class LyricsScreen extends StatefulWidget {
   final Lyrics? lyrics;
   const LyricsScreen({required this.track, this.lyrics, super.key});
 
+  static bool get isOpen => _LyricsScreenState._count > 0;
+
   @override
   State<LyricsScreen> createState() => _LyricsScreenState();
 }
 
 class _LyricsScreenState extends State<LyricsScreen> {
+  static int _count = 0;
+
   final AudioPlayerHandler _player = GetIt.I<AudioPlayerHandler>();
   late Track _track = widget.track;
   late Lyrics? _lyrics = widget.lyrics;
@@ -39,6 +43,7 @@ class _LyricsScreenState extends State<LyricsScreen> {
   @override
   void initState() {
     super.initState();
+    _count++;
     if (_lyrics == null) _load();
     _updateColors();
     _items = _player.mediaItem.listen((item) {
@@ -56,6 +61,7 @@ class _LyricsScreenState extends State<LyricsScreen> {
 
   @override
   void dispose() {
+    _count--;
     _items?.cancel();
     super.dispose();
   }

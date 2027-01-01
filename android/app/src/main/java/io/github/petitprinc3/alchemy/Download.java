@@ -59,6 +59,8 @@ final class Download {
     int retries;
     /** Not to be tried before that, on the clock of the service */
     long notBefore;
+    /** The user changed their mind while it was read: nothing of it must stay */
+    boolean isCancelled;
 
     private Download(int id, String path, boolean isPrivate, State state, String trackId,
                      String title, String image, String url, String meta, String reason) {

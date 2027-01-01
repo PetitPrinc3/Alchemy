@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'api/backup.dart';
 import 'api/cache.dart';
 import 'api/download.dart';
 import 'api/episode_progress.dart';
@@ -19,8 +20,11 @@ import 'main.dart';
 import 'service/audio_service.dart';
 import 'service/service_locator.dart';
 import 'service/surfaces.dart';
+import 'service/sync.dart';
 import 'settings.dart';
+import 'translations.i18n.dart';
 import 'ui/cached_image.dart';
+import 'ui/menu.dart' show toast;
 import 'utils/connectivity.dart';
 import 'utils/json_file.dart';
 import 'utils/logging.dart';
@@ -75,6 +79,7 @@ Future<void> _startServices() async {
   inBackground('saved queue', player.loadQueueFromFile);
   inBackground('Last.fm', player.authorizeLastFM);
   inBackground('surfaces', () => surfaces.start(player));
+  inBackground('copy', _startCopies);
 }
 
 Future<void> _openLocalLibrary() async {
@@ -92,6 +97,37 @@ Future<void> _openLocalLibrary() async {
   _localLibrary.complete();
   // The files themselves can take a moment: nothing waits for them
   inBackground('music of the phone', refreshPhoneMusic);
+}
+
+/// Once the app has nothing better to do.
+Future<void> _startCopies() async {
+  final String folder = (await getApplicationDocumentsDirectory()).path;
+  await autoCopy.open(JsonFile(p.join(folder, 'copies.json')));
+  await librarySync.open(
+    JsonFile(p.join(folder, 'sync.json')),
+    JsonFile(p.join(folder, 'sync_base.json')),
+  );
+  await Future<void>.delayed(const Duration(seconds: 20));
+  await syncIfDue();
+  await makeCopyIfDue();
+}
+
+/// Tells the user when the sync needs them, and only then.
+Future<void> syncIfDue() async {
+  if (!librarySync.isOn) return;
+  await network.ready;
+  final bool wasWaiting = librarySync.needsUser;
+  await librarySync.syncIfDue();
+  if (librarySync.needsUser && !wasWaiting) {
+    toast('The sync of your library needs you. See the settings.'.i18n);
+  }
+}
+
+/// Tells the user when their copies stop, and only then.
+Future<void> makeCopyIfDue() async {
+  if (await autoCopy.makeIfDue()) {
+    toast('The copy of your library could not be made. See the settings.'.i18n);
+  }
 }
 
 final PhoneMusic _phoneMusic = PhoneMusic();

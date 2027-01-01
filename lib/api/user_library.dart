@@ -53,8 +53,8 @@ class UserLibrary extends ChangeNotifier {
   /// The user changed their mind about it.
   void reorder() => notifyListeners();
 
-  /// How many times two items turned out to be the same one: the pages that show
-  /// them have a row too many.
+  /// How many times the lists changed on their own, because two items were the
+  /// same one, or from another device: the pages that show them are out of date.
   int merged = 0;
 
   Future<void> open(JsonFile file) async {
@@ -129,7 +129,11 @@ class UserLibrary extends ChangeNotifier {
 
   Timer? _saving;
 
+  /// Goes up with each change, to know if there was one meanwhile.
+  int changes = 0;
+
   Future<void> _save() {
+    changes++;
     notifyListeners();
     return _write();
   }
@@ -142,7 +146,10 @@ class UserLibrary extends ChangeNotifier {
 
   /// Items are found one after the other: written once for all of them. Nobody is
   /// told: the lists are the same, and their rows listen to [Waiting].
-  void _saveSoon() => _saving ??= Timer(const Duration(seconds: 3), _write);
+  void _saveSoon() {
+    changes++;
+    _saving ??= Timer(const Duration(seconds: 3), _write);
+  }
 
   /// Writes now what is not yet: the app may be closing.
   Future<void> flush() async {
@@ -163,6 +170,16 @@ class UserLibrary extends ChangeNotifier {
     _playlists.addAll(other._playlists.where((l) => !ids.contains(l.id)));
     _index();
     await _save();
+  }
+
+  /// Takes the place of all that is there: it was put together with what other
+  /// devices have.
+  Future<void> replaceAll(Map<String, dynamic> library) async {
+    _read(library);
+    merged++;
+    final Future<void> saving = _save();
+    if (waitingCount > 0) unawaited(_sign());
+    await saving;
   }
 
   // ---- From another service ----
@@ -672,6 +689,9 @@ class UserLibrary extends ChangeNotifier {
   bool isLoved(LibraryKind kind, String? id) => _ids[kind]!.contains(id);
 
   int count(LibraryKind kind) => _items[kind]!.length;
+
+  bool get isEmpty =>
+      _playlists.isEmpty && _items.values.every((items) => items.isEmpty);
 
   Future<void> setLoved(LibraryKind kind, Object item, bool isLoved) async {
     final Map<String, dynamic> plain = _plain(item);

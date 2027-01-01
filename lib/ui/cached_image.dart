@@ -7,20 +7,32 @@ import 'package:alchemy_surfaces/phone_music.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:photo_view/photo_view.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import '../api/http_client.dart';
 import '../translations.i18n.dart';
 import '../utils/cover_colors.dart';
 import '../utils/cover_url.dart';
 import '../utils/connectivity.dart';
 import '../utils/data_use.dart';
+import 'waiting_cover.dart';
 
 ImagesDatabase imagesDatabase = ImagesDatabase();
 
 /// Where images come from (offline folder, network, assets) and their palettes.
 class ImagesDatabase {
   static const int _maxPalettes = 120;
+
+  /// The pictures that were read, shared with the notification of the player.
+  /// Under the name of the default one, which keeps five times less: the covers
+  /// of a large library were read again and again.
+  late final BaseCacheManager files = CacheManager(Config(
+    DefaultCacheManager.key,
+    maxNrOfCacheObjects: 1000,
+    fileService: HttpFileService(httpClient: pictureClient),
+  ));
 
   String? _offlineDirectory;
   final Set<String> _offlineHashes = {};
@@ -101,7 +113,26 @@ class ImagesDatabase {
     if (!url.startsWith('http')) return AssetImage(url);
     final String? offline = offlinePath(url);
     if (offline != null) return FileImage(File(offline));
-    return CachedNetworkImageProvider(url);
+    return CachedNetworkImageProvider(url, cacheManager: files);
+  }
+
+  /// Reads a picture that is about to be shown. A failure says nothing: it is
+  /// asked for again when its time comes.
+  Future<void> fetch(String url) async {
+    if (!url.startsWith('http') || offlinePath(url) != null) return;
+    try {
+      await files.getSingleFile(url);
+    } catch (_) {}
+  }
+
+  /// Whether it can be shown without asking anyone.
+  Future<bool> isRead(String url) async {
+    if (!url.startsWith('http') || offlinePath(url) != null) return true;
+    try {
+      return await files.getFileFromCache(url) != null;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Colors of an image, shared between every screen showing this cover.
@@ -288,16 +319,25 @@ class CachedImage extends StatelessWidget {
         cacheWidth: decodeWidth,
       );
     } else {
-      image = CachedNetworkImage(
-        imageUrl: dataUse.cover(url, decodeWidth),
-        width: width,
-        height: height,
-        memCacheWidth: decodeWidth,
-        fit: BoxFit.cover,
-        fadeInDuration: const Duration(milliseconds: 180),
-        fadeOutDuration: const Duration(milliseconds: 120),
-        placeholder: (context, url) => _fallback(decodeWidth, full: fullThumb),
-        errorWidget: (context, url, error) => _fallback(decodeWidth),
+      image = Retried(
+        id: url,
+        builder: (context, attempt, isOver, onFailed) => CachedNetworkImage(
+          key: ValueKey(attempt),
+          imageUrl: dataUse.cover(url, decodeWidth),
+          cacheManager: imagesDatabase.files,
+          width: width,
+          height: height,
+          memCacheWidth: decodeWidth,
+          fit: BoxFit.cover,
+          fadeInDuration: const Duration(milliseconds: 180),
+          fadeOutDuration: const Duration(milliseconds: 120),
+          placeholder: (context, url) =>
+              _fallback(decodeWidth, full: fullThumb),
+          errorWidget: (context, url, error) {
+            onFailed(error);
+            return _fallback(decodeWidth);
+          },
+        ),
       );
     }
 

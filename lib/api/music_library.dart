@@ -323,7 +323,16 @@ class MusicLibrary extends ChangeNotifier {
 
   // ---- Lyrics ----
 
-  Future<Lyrics?> lyrics(Track track) async {
+  final Map<String, Future<Lyrics?>> _lyricsAsked = {};
+
+  /// The player and the notification ask for the same ones at the same time.
+  Future<Lyrics?> lyrics(Track track) {
+    final String id = track.id ?? '';
+    return _lyricsAsked[id] ??= _findLyrics(track)
+        .whenComplete(() => unawaited(_lyricsAsked.remove(id)));
+  }
+
+  Future<Lyrics?> _findLyrics(Track track) async {
     final String id = track.id ?? '';
     final Lyrics? saved = await offlineLibrary.lyrics(id);
     if (saved != null) return saved;
@@ -392,7 +401,7 @@ class MusicLibrary extends ChangeNotifier {
   /// Deletes a playlist of the user, and its downloads.
   Future<void> deletePlaylist(Playlist playlist) async {
     await userLibrary.deletePlaylist(playlist.id!);
-    await offlineLibrary.removePlaylist(playlist.id!);
+    await downloadManager.removePlaylist(playlist.id!);
   }
 
   /// Tells Last.fm about a listen, later if needed.

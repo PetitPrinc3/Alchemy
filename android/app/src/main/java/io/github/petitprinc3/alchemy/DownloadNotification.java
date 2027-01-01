@@ -107,7 +107,11 @@ class DownloadNotification {
 
     void showPaused(int left) {
         stopForeground();
-        if (left == 0) return;
+        if (left == 0) {
+            // It may say that some are left
+            if (!isFinished) manager.cancel(ID);
+            return;
+        }
         show(base(service.getString(R.string.downloads_paused))
                 .setContentText(service.getResources()
                         .getQuantityString(R.plurals.downloads_left, left, left))

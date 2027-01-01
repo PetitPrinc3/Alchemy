@@ -1,12 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
+import 'package:alchemy_surfaces/copy_folder.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../service/equalizer.dart';
 import '../settings.dart';
+import 'auto_copy.dart';
 import 'cache.dart';
 import 'definitions.dart';
 import 'download.dart';
@@ -15,6 +18,14 @@ import 'library_csv.dart';
 import 'listening.dart';
 import 'offline_library.dart';
 import 'user_library.dart';
+
+/// The same file, made from time to time in a folder of the user.
+final AutoCopy autoCopy = AutoCopy(
+  folder: CopyFolder(),
+  collect: Backup.collect,
+  isWorthIt: () => !userLibrary.isEmpty || !listening.isEmpty,
+  temporary: getTemporaryDirectory,
+);
 
 /// Everything that makes the app the one of its user, in one file: to change
 /// phone, or to keep somewhere. It is nowhere else, and an uninstalled app takes
@@ -55,7 +66,7 @@ class Backup {
       for (final Playlist list in playlists) ...?list.tracks?.map((t) => t.id),
       for (final Album album in albums) ...?album.tracks?.map((t) => t.id),
     };
-    return const JsonEncoder.withIndent(' ').convert({
+    final Map<String, Object?> all = {
       'kind': _kind,
       'version': 2,
       'date': '${DateTime.now()}',
@@ -85,8 +96,13 @@ class Backup {
             if (!grouped.contains(track.id)) UserLibrary.plainTrack(track),
         ],
       },
-    });
+    };
+    return _write(all);
   }
+
+  /// Years of listening: not on the UI thread, the music may be playing.
+  static Future<String> _write(Map<String, Object?> all) =>
+      Isolate.run(() => const JsonEncoder.withIndent(' ').convert(all));
 
   static Future<void> share() async => _share(
     'alchemy-library-$_today.json',

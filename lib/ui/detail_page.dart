@@ -672,8 +672,12 @@ class DownloadButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-        listenable: Listenable.merge(
-            [offlineLibrary, downloadManager.progress, network]),
+        listenable: Listenable.merge([
+          offlineLibrary,
+          downloadManager.progress,
+          downloadManager.preparing,
+          network,
+        ]),
         builder: (context, _) {
           if (!isRequested()) {
             return IconButton(
@@ -695,12 +699,16 @@ class DownloadButton extends StatelessWidget {
             onPressed: () async {
               final bool isSure = await confirm(
                 context,
-                title: 'Remove from the device'.i18n,
-                message:
-                    '"%s" will no longer be available offline. It stays in your library.'
-                        .i18n
-                        .replaceFirst('%s', name),
-                action: 'Remove'.i18n,
+                title: isDone
+                    ? 'Remove from the device'.i18n
+                    : 'Stop this download'.i18n,
+                message: (isDone
+                        ? '"%s" will no longer be available offline. It stays in your library.'
+                            .i18n
+                        : 'The tracks of "%s" that are already on the device are removed too. It stays in your library.'
+                            .i18n)
+                    .replaceFirst('%s', name),
+                action: isDone ? 'Remove'.i18n : 'Stop'.i18n,
               );
               if (isSure) await onRemove();
             },

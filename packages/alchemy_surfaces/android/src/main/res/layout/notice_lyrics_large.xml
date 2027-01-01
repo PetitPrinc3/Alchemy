@@ -1,0 +1,40 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="136dp"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/lyrics_before"
+        android:layout_width="match_parent"
+        android:layout_height="24dp"
+        android:alpha="0.55"
+        android:ellipsize="end"
+        android:gravity="center_vertical|start"
+        android:singleLine="true"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification" />
+
+    <TextView
+        android:id="@+id/lyrics_now"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:autoSizeMaxTextSize="20sp"
+        android:autoSizeMinTextSize="12sp"
+        android:autoSizeTextType="uniform"
+        android:ellipsize="end"
+        android:gravity="center_vertical|start"
+        android:maxLines="3"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification.Title"
+        tools:targetApi="o" />
+
+    <TextView
+        android:id="@+id/lyrics_after"
+        android:layout_width="match_parent"
+        android:layout_height="24dp"
+        android:alpha="0.75"
+        android:ellipsize="end"
+        android:gravity="center_vertical|start"
+        android:singleLine="true"
+        android:textAppearance="@android:style/TextAppearance.Material.Notification" />
+</LinearLayout>

@@ -70,6 +70,7 @@ class DownloadManager {
   Future<void> openLibrary() => _opening ??= _openLibrary();
 
   Future<void> _openLibrary() async {
+    offlineLibrary.onRemoved = _cancel;
     final Directory storage = await getExternalStorageDirectory() ??
         await getApplicationDocumentsDirectory();
     offlinePath = p.join(storage.path, 'offline/');
@@ -174,6 +175,59 @@ class DownloadManager {
     }
   }
 
+  // ---- When the user changes their mind ----
+
+  /// Albums and playlists on their way to the service: their tracks are looked
+  /// for, then sent a few at a time. It takes a while for a long one.
+  final ValueNotifier<Set<String>> preparing = ValueNotifier(const {});
+  final Map<String, Object> _preparations = {};
+
+  /// Whether the user asked for this album or playlist, even if nothing shows yet.
+  bool isPreparing(String? id) => preparing.value.contains(id);
+
+  /// [task] has to stop once it is no longer wanted.
+  Future<void> _prepare(
+      String? id, Future<void> Function(bool Function() isWanted) task) async {
+    if (id == null) return task(() => true);
+    final Object mine = _preparations[id] = Object();
+    preparing.value = {...preparing.value, id};
+    try {
+      await task(() => identical(_preparations[id], mine));
+    } finally {
+      if (identical(_preparations[id], mine)) _stopPreparing(id);
+    }
+  }
+
+  void _stopPreparing(String id) {
+    _preparations.remove(id);
+    preparing.value = {...preparing.value}..remove(id);
+  }
+
+  /// Removes an album from the device, and stops what is left to download.
+  Future<void> removeAlbum(String id) {
+    _stopPreparing(id);
+    return offlineLibrary.removeAlbum(id);
+  }
+
+  Future<void> removePlaylist(String id) {
+    _stopPreparing(id);
+    return offlineLibrary.removePlaylist(id);
+  }
+
+  /// Those that are not there yet will not come.
+  Future<void> _cancel(List<String> ids) async {
+    for (final String id in ids) {
+      _requested.remove(id);
+      _waiting.remove(id)?.complete(false);
+    }
+    try {
+      await platform.invokeMethod('cancelDownloads', ids);
+    } catch (e) {
+      // Without the app on the screen, for instance. Their files go anyway.
+      Logger.root.info('Still in the queue: $e');
+    }
+  }
+
   // ---- What YouTube refuses ----
 
   /// One after the other: a whole playlist can be refused
@@ -267,6 +321,8 @@ class DownloadManager {
       final Track track = _requested.remove(id) ?? await catalog.track(id);
       if (track.id == null) return;
       track.favorite = userLibrary.isLoved(LibraryKind.tracks, id);
+      // Removed as soon as it was there
+      if (!await File(p.join(offlinePath!, id)).exists()) return;
       // Visible at once, then completed with what takes more time
       await offlineLibrary.saveTrack(track);
       await _saveImage(track.image);
@@ -496,28 +552,44 @@ class DownloadManager {
 
   Future<void> addOfflineAlbum(Album album, {bool private = true}) async {
     if (!private && !await checkPermission()) return;
+    await _prepare(private ? album.id : null,
+        (isWanted) => _addAlbum(album, isWanted, isPrivate: private));
+  }
+
+  Future<void> _addAlbum(Album album, bool Function() isWanted,
+      {required bool isPrivate}) async {
     if (Waiting.owns(album.id)) {
       final Object? found = await waiting.find(waiting.now(album).id!);
       if (found is! Album) return;
       album = found;
     }
     if (album.tracks?.isEmpty ?? true) album = await catalog.album(album.id!);
-    if (private) {
+    if (isPrivate) {
       await _saveImage(album.image);
+      if (!isWanted()) return;
       await offlineLibrary.saveAlbum(album);
+      if (!isWanted()) return offlineLibrary.removeAlbum(album.id!);
     }
     _albums[album.id] = Future.value(album);
-    await _addAll(album.tracks ?? const [], isPrivate: private);
+    await _addAll(album.tracks ?? const [],
+        isPrivate: isPrivate, isWanted: isWanted);
   }
 
   Future<void> addOfflinePlaylist(Playlist playlist,
       {bool private = true}) async {
     if (!private && !await checkPermission()) return;
+    await _prepare(private ? playlist.id : null,
+        (isWanted) => _addPlaylist(playlist, isWanted, isPrivate: private));
+  }
+
+  Future<void> _addPlaylist(Playlist playlist, bool Function() isWanted,
+      {required bool isPrivate}) async {
     if ((playlist.tracks?.length ?? 0) < (playlist.trackCount ?? 1)) {
       playlist = await _whole(playlist);
     }
     if (playlist.tracks?.any((t) => Waiting.owns(t.id)) ?? false) {
-      final List<Track> found = await waiting.findAll(playlist.tracks!);
+      final List<Track> found = await waiting.findAll(playlist.tracks!,
+          isStopped: () => !isWanted());
       playlist = Playlist(
         id: playlist.id,
         title: playlist.title,
@@ -527,12 +599,14 @@ class DownloadManager {
         library: playlist.library,
       );
     }
-    if (private) {
+    if (isPrivate) {
       await _saveImage(playlist.image);
+      if (!isWanted()) return;
       await offlineLibrary.savePlaylist(playlist);
+      if (!isWanted()) return offlineLibrary.removePlaylist(playlist.id!);
     }
     await _addAll(playlist.tracks ?? const [],
-        isPrivate: private, playlist: playlist.title);
+        isPrivate: isPrivate, playlist: playlist.title, isWanted: isWanted);
   }
 
   /// Tracks that go with no album or playlist.
@@ -553,7 +627,10 @@ class DownloadManager {
           : await catalog.wholePlaylist(playlist.id!);
 
   Future<void> _addAll(List<Track> tracks,
-      {required bool isPrivate, String? playlist}) async {
+      {required bool isPrivate,
+      String? playlist,
+      bool Function()? isWanted}) async {
+    bool isStopped() => !(isWanted?.call() ?? true);
     final List<Map<String, Object?>> requests = [];
     for (final (int i, Track track) in tracks.indexed) {
       // Already a file of the phone
@@ -565,11 +642,13 @@ class DownloadManager {
       final Map<String, Object?> request = await _requestOf(track,
           isPrivate: isPrivate, playlist: playlist, position: i + 1);
       if (!await _isThere(request)) requests.add(request);
+      if (isStopped()) return;
       // The first ones do not wait for a long playlist to be read
       if (requests.length == 10) {
         await platform.invokeMethod('addDownloads', List.of(requests));
         requests.clear();
         await start();
+        if (isStopped()) return;
       }
     }
     if (requests.isNotEmpty) {
@@ -672,7 +751,8 @@ class DownloadManager {
           const []) t.id
     ];
     final List<String?> after = [for (final Track t in latest.tracks!) t.id];
-    if (listEquals(before, after)) return;
+    // It may have been removed in the meantime
+    if (listEquals(before, after) || !offlineLibrary.hasPlaylist(id)) return;
 
     // Also downloads what is new
     await addOfflinePlaylist(latest);

@@ -195,4 +195,21 @@ void main() {
         'suivantes ${watch.elapsedMilliseconds} ms');
     expect(read < 3000, true);
   });
+
+  test('tells which tracks are no longer wanted, even those on their way',
+      () async {
+    final List<(List<String>, bool)> told = [];
+    library.onRemoved = (ids) async => told.add((ids, hasFile('101')));
+    Playlist list(String id, List<String> tracks) => Playlist(
+        id: id, title: id, tracks: [for (final t in tracks) track(t, t)]);
+    await library.savePlaylist(list('p1', ['101', '102', '103']));
+    await library.savePlaylist(list('p2', ['103']));
+    await save(track('101', 'Halo')); // The others are still to come
+
+    await library.removePlaylist('p1');
+    // Before the files go: one of them may be being written
+    expect(told.single.$1, unorderedEquals(['101', '102']));
+    expect(told.single.$2, true);
+    expect(hasFile('101'), false);
+  });
 }

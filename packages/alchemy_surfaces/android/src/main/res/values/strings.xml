@@ -17,4 +17,6 @@
     <string name="wallpaper_wave">Alchemy wave</string>
     <string name="wallpaper_author" translatable="false">PetitPrince</string>
     <string name="wallpaper_description">A liquid that rises with the song, in the color of its cover.</string>
+    <string name="lyrics_channel">Lyrics</string>
+    <string name="lyrics_channel_description">The words of the song, line by line, while it plays.</string>
 </resources>

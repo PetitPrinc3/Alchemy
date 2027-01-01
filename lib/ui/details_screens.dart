@@ -148,11 +148,13 @@ class _AlbumDetailsState extends State<AlbumDetails>
             onChanged: (value) => musicLibrary.loveAlbum(album, value),
           ),
           DownloadButton(
-            isRequested: () => offlineLibrary.hasAlbum(album.id),
+            isRequested: () =>
+                offlineLibrary.hasAlbum(album.id) ||
+                downloadManager.isPreparing(album.id),
             tracks: _tracks,
             name: album.title ?? '',
             onAdd: () => downloadManager.addOfflineAlbum(album, private: true),
-            onRemove: () => offlineLibrary.removeAlbum(album.id!),
+            onRemove: () => downloadManager.removeAlbum(album.id!),
           ),
           _shareButton(album),
         ],
@@ -574,7 +576,7 @@ class _PlaylistDetailsState extends State<PlaylistDetails>
 
   int _merged = userLibrary.merged;
 
-  /// Two tracks were the same one: only one is left.
+  /// Two tracks were the same one, or another device changed the playlist.
   void _onMerged() {
     if (_merged == userLibrary.merged) return;
     _merged = userLibrary.merged;
@@ -673,13 +675,15 @@ class _PlaylistDetailsState extends State<PlaylistDetails>
           ),
         if (_tracks.any((t) => !PhoneLibrary.owns(t.id)))
           DownloadButton(
-            isRequested: () => offlineLibrary.hasPlaylist(playlist.id),
+            isRequested: () =>
+                offlineLibrary.hasPlaylist(playlist.id) ||
+                downloadManager.isPreparing(playlist.id),
             tracks: _tracks,
             total: playlist.trackCount,
             name: playlist.title ?? '',
             onAdd: () =>
                 downloadManager.addOfflinePlaylist(playlist, private: true),
-            onRemove: () => offlineLibrary.removePlaylist(playlist.id!),
+            onRemove: () => downloadManager.removePlaylist(playlist.id!),
           ),
         if (_tracks.length > 10)
           IconButton(

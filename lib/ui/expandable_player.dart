@@ -98,6 +98,7 @@ class _ExpandablePlayerState extends State<ExpandablePlayer>
     if (playerSheet._state == this) playerSheet._state = null;
     playerBarState.removeListener(_onVisibility);
     _mediaItemSub?.cancel();
+    _lateColors?.cancel();
     _clock.dispose();
     _tint.dispose();
     _expansion.dispose();
@@ -119,24 +120,41 @@ class _ExpandablePlayerState extends State<ExpandablePlayer>
     if (mounted && !_isFullBuilt) setState(() => _isFullBuilt = true);
   }
 
+  Timer? _lateColors;
+
+  /// The cover that gave the current colors, null for the ones of the app
+  String? _colored;
+
   Future<void> _updateColors(MediaItem? item) async {
     if (item == null || !settings.colorGradientBackground) return;
-    final String url = item.extras?['thumb'] ?? item.artUri?.toString() ?? '';
+    final String url = PlayerCover.thumbnailOf(item);
+    // The ones of the app if the cover is late: not those of another track
+    _lateColors?.cancel();
+    if (_colored == url) return;
+    _lateColors = Timer(const Duration(milliseconds: 600),
+        () => _setColors(null, CoverColors.plain));
     try {
       final CoverColors colors = await imagesDatabase.colorsOf(url);
       if (!mounted || _audioHandler.mediaItem.value?.id != item.id) return;
-      setState(() {
-        final LiquidColors? to = _to;
-        // Starts from what is on screen, even in the middle of a transition
-        if (to != null) {
-          _from = LiquidColors.lerp(_from ?? to, to, _tint.value);
-        }
-        _to = LiquidColors.of(colors);
-      });
-      _tint.forward(from: 0);
+      _lateColors?.cancel();
+      if (_colored != url) _setColors(url, colors);
     } catch (_) {
-      // No cover: keep the current colors
+      // Asked for again once the cover is there
     }
+  }
+
+  void _setColors(String? cover, CoverColors colors) {
+    if (_to != null && cover == null && _colored == null) return;
+    _colored = cover;
+    setState(() {
+      final LiquidColors? to = _to;
+      // Starts from what is on screen, even in the middle of a transition
+      if (to != null) {
+        _from = LiquidColors.lerp(_from ?? to, to, _tint.value);
+      }
+      _to = LiquidColors.of(colors);
+    });
+    _tint.forward(from: 0);
   }
 
   // ---- Movement ----
@@ -293,6 +311,7 @@ class _ExpandablePlayerState extends State<ExpandablePlayer>
             builder: (context, _) => PlayerCover(
               _audioHandler.mediaItem.value,
               size: cover.width,
+              onShown: () => _updateColors(_audioHandler.mediaItem.value),
             ),
           ),
           builder: (context, child) {
@@ -561,17 +580,24 @@ class _BlurredCover extends StatelessWidget {
       child: StreamBuilder<MediaItem?>(
         stream: audioHandler.mediaItem,
         builder: (context, _) {
-          final MediaItem? item = audioHandler.mediaItem.value;
           final String url =
-              item?.extras?['thumb'] ?? item?.artUri?.toString() ?? '';
+              PlayerCover.thumbnailOf(audioHandler.mediaItem.value);
           // Blurred anyway: a tiny image is enough, and much faster to filter
           return ImageFiltered(
             imageFilter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
             child: Image(
+              // Rather nothing than the cover of the former track
+              key: ValueKey(url),
               image: ResizeImage(imagesDatabase.getProvider(url), width: 64),
               fit: BoxFit.cover,
-              gaplessPlayback: true,
               opacity: const AlwaysStoppedAnimation(0.5),
+              frameBuilder: (context, child, frame, isImmediate) => isImmediate
+                  ? child
+                  : AnimatedOpacity(
+                      opacity: frame == null ? 0 : 1,
+                      duration: const Duration(milliseconds: 300),
+                      child: child,
+                    ),
               errorBuilder: (context, error, stackTrace) =>
                   const SizedBox.shrink(),
             ),

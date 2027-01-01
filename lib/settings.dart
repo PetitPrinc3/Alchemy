@@ -53,6 +53,10 @@ class Settings {
   @JsonKey(defaultValue: false)
   bool reactiveWave = false;
 
+  /// The words of the song in the notifications, line by line
+  @JsonKey(defaultValue: false)
+  bool lyricsNotice = false;
+
   /// New episodes of the podcasts
   @JsonKey(defaultValue: EpisodeAlerts.new)
   EpisodeAlerts episodeAlerts = const EpisodeAlerts();

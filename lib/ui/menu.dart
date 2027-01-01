@@ -357,9 +357,10 @@ class MenuSheet {
             (value) => musicLibrary.loveAlbum(album, value), onRemove),
         _device(
           context,
-          isThere: offlineLibrary.hasAlbum(album.id),
+          isThere: offlineLibrary.hasAlbum(album.id) ||
+              downloadManager.isPreparing(album.id),
           add: () => downloadManager.addOfflineAlbum(album, private: true),
-          remove: () => offlineLibrary.removeAlbum(album.id!),
+          remove: () => downloadManager.removeAlbum(album.id!),
         ),
         downloadAlbum(album, context),
         for (final Artist artist in album.artists ?? const [])
@@ -523,10 +524,11 @@ class MenuSheet {
               (value) => musicLibrary.lovePlaylist(playlist, value), onRemove),
         _device(
           context,
-          isThere: offlineLibrary.hasPlaylist(id),
+          isThere: offlineLibrary.hasPlaylist(id) ||
+              downloadManager.isPreparing(id),
           add: () =>
               downloadManager.addOfflinePlaylist(playlist, private: true),
-          remove: () => offlineLibrary.removePlaylist(id),
+          remove: () => downloadManager.removePlaylist(id),
         ),
         _option(
           context,

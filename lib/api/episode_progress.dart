@@ -119,6 +119,17 @@ class EpisodeProgress extends ChangeNotifier {
     await _write();
   }
 
+  /// Takes the place of all that is there: it was put together with what other
+  /// devices have.
+  Future<void> replaceAll(Map<String, dynamic> episodes) async {
+    await ready;
+    _episodes.clear();
+    _about.clear();
+    _add(episodes);
+    notifyListeners();
+    await _write();
+  }
+
   Listened? of(String? id) => _episodes[id];
 
   /// Where to start: the beginning if it was never opened, or finished.
